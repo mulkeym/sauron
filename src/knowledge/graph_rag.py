@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 import numpy as np
+from openai import Omit
 
 from lightrag import QueryParam
 from src.knowledge.resilient_lightrag import ResilientLightRAG as LightRAG, FAILURES_KEY
@@ -59,6 +60,10 @@ async def _llm_func(
     from src.generation.llm_client import outbound_llm_headers
     extra_headers = dict(kwargs.get("extra_headers") or {})
     extra_headers.update(outbound_llm_headers())
+    if not settings.vllm_api_key:
+        # The client insists on a key. Leave the header out rather than send a
+        # placeholder: gateways that accept no key still reject a made-up one.
+        extra_headers["Authorization"] = Omit()
     if extra_headers:
         kwargs["extra_headers"] = extra_headers
     from src.generation.llm_client import _is_reasoning_model
