@@ -112,8 +112,9 @@ def numbered_citations(answer, citations):
         number = numbers.get(match['id'] or match['numbers'])
         if number:
             return f"[{number}]"
-        # Escape the first bracket only: \[3\] would be read as mathematics.
-        return "\\" + match[0] if match['numbers'] else match[0]
+        # Escape the last bracket only: Open WebUI looks for mathematics at every \[
+        # and breaks the line there.
+        return match[0][:-1] + "\\]" if match['numbers'] else match[0]
     return _NUMBERED.sub(replace, answer)
 
 

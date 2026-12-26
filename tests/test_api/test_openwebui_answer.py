@@ -23,11 +23,11 @@ def test_numbers_match_the_source_order():
 
 def test_literal_brackets_do_not_become_sources():
     answer = 'Use interface [3] `x[1]` and [a link](/x) [E7].\n```\nport[2]\n```'
-    assert numbered_citations(answer, [cite('E7')]) == 'Use interface \\[3] `x[1]` and [a link](/x) [1].\n```\nport[2]\n```'
+    assert numbered_citations(answer, [cite('E7')]) == 'Use interface [3\\] `x[1]` and [a link](/x) [1].\n```\nport[2]\n```'
 
 
 def test_older_answers_that_cite_by_number_keep_working():
-    assert numbered_citations('Up [2], not [3].', [cite(''), cite('')]) == 'Up [2], not \\[3].'
+    assert numbered_citations('Up [2], not [3].', [cite(''), cite('')]) == 'Up [2], not [3\\].'
 
 
 def test_source_event_has_name_and_passage_but_no_address():

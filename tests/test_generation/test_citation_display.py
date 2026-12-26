@@ -86,11 +86,12 @@ def test_side_by_side_citations_are_not_mistaken_for_a_link():
 
 
 @pytest.mark.parametrize('answer, expected', [
-    # Only the first bracket is escaped: Open WebUI reads \\[3\\] as mathematics.
-    ('Use port[3].', 'Use port\\[3].'),
-    ('VLANs [10, 20] and [1,2]', 'VLANs \\[10, 20] and \\[1,2]'),
-    ('Slots [3][4] are free [Eaa1].', 'Slots \\[3]\\[4] are free [1].'),
-    ('Port [3][Eaa1] and [Eaa1][3].', 'Port \\[3][1] and [1]\\[3].'),
+    # Only the last bracket is escaped: Open WebUI breaks the line before any \\[
+    # and reads \\[3\\] as mathematics.
+    ('Use port[3].', 'Use port[3\\].'),
+    ('VLANs [10, 20] and [1,2]', 'VLANs [10, 20\\] and [1,2\\]'),
+    ('Slots [3][4] are free [Eaa1].', 'Slots [3\\][4\\] are free [1].'),
+    ('Port [3][Eaa1] and [Eaa1][3].', 'Port [3\\][1] and [1][3\\].'),
     ('See [detail][Eaa1].', 'See [detail][1].'),
     ('On [Ethernet1] or [eth0]', 'On [Ethernet1] or [eth0]'),
     ('`x[1]` and [3](https://x.example) and\n```\nport[2]\n```', '`x[1]` and [3](https://x.example) and\n```\nport[2]\n```'),
