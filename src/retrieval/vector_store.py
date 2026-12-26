@@ -239,6 +239,13 @@ class VectorStore:
         self.table.add(records)
         return [r["id"] for r in records]
 
+    def docs_without_summary(self, user_groups: list[str], doc_ids: list[str] | None = None) -> list[str]:
+        """Documents the user may read that have text but no summary."""
+        def docs(tier):
+            return {row["doc_id"] for row in self.table.search().where(
+                self._build_filter(user_groups, tier, doc_ids)).select(["doc_id"]).limit(None).to_list()}
+        return sorted(docs("xlarge") - docs("summary"))
+
     def passages_without_page(self, doc_id: str) -> list[dict]:
         """Text passages and table rows of one document that have no page."""
         return (self.table.search().where(

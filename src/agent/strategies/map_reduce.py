@@ -19,6 +19,7 @@ from src.agent.strategies.document_reading import (
 from src.citations import page_label
 from src.generation.llm_client import generate, LLMConnectionError
 from src.ingestion.embedder import embed_query
+from src.retrieval.discovery import find_documents
 from src.retrieval.feedback import get_feedback_boosts
 from src.retrieval.models import RetrievedChunk, ChunkMetadata
 from src.retrieval.vector_store import VectorStore
@@ -223,21 +224,14 @@ async def retrieve_map_reduce(
         logger.info(f"Map-reduce: date filter found {len(date_filter_docs)} docs mentioning the date")
 
     # Phase 1: Search summary embeddings for fast document discovery
-    summary_results = vector_store.search(
-            vector=query_vector, user_groups=user_groups,
-            top_k=top_k, tier="summary", doc_ids=doc_ids,
-        )
-    # Fallback to xlarge if no summary embeddings exist yet
-    if not summary_results:
-        summary_results = vector_store.hybrid_search(
-            vector=query_vector, text_query=question,
-            user_groups=user_groups, top_k=top_k, tier="xlarge", doc_ids=doc_ids,
-        )
-        logger.info("Map-reduce: no summary embeddings found, falling back to xlarge search")
+    summary_results = await asyncio.to_thread(
+        find_documents, vector_store, query_vector, question, user_groups=user_groups, top_k=top_k, doc_ids=doc_ids)
 
     candidate_doc_ids = list({c.metadata.doc_id for c in summary_results})
     doc_filenames = {c.metadata.doc_id: c.metadata.filename for c in summary_results}
-    doc_scores = {c.metadata.doc_id: c.score for c in summary_results}
+    doc_scores = {}
+    for c in summary_results:  # a document found by its text can match more than once
+        doc_scores[c.metadata.doc_id] = max(c.score, doc_scores.get(c.metadata.doc_id, c.score))
     logger.info(f"Map-reduce: {len(candidate_doc_ids)} candidate docs from summary/xlarge search")
 
     # PRF: expand query with terms from top results, search again to find more docs
