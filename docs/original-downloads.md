@@ -54,7 +54,7 @@ python -m scripts.add_page_numbers          # report only
 python -m scripts.add_page_numbers --apply  # store the pages
 ```
 
-Run it while nothing is being uploaded, then restart Sauron so that it reads the new pages. It asks no model, doesn't embed anything again, and changes only the page fields, so existing citations and permissions stay valid. `without_page` in the report counts passages whose page can't be told for certain, such as a picture description or text repeated on several pages. A PDF reported as `no stored original` must be uploaded again, or its original restored with `scripts.backfill_original` first.
+Run it while nothing is being uploaded, then restart Sauron so that it reads the new pages. It asks no model, doesn't embed anything again, and changes only the page fields, so existing citations and permissions stay valid. `without_page` in the report counts passages whose page can't be told for certain, such as the same picture on two pages in a row. They keep their passage number. A PDF reported as `no stored original` must be uploaded again, or its original restored with `scripts.backfill_original` first.
 
 ## Delivery behavior and limits
 

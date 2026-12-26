@@ -21,7 +21,7 @@ async def run(apply):
     finally:
         await metadata.engine.dispose()
     print(json.dumps(reports, indent=2) if reports else "Every loaded PDF already has its pages.")
-    return any(r["status"] not in ("added pages", "would add pages") for r in reports)
+    return any(r["status"].startswith(("no stored", "original could")) for r in reports)
 
 
 if __name__ == "__main__":

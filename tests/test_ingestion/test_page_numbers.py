@@ -204,6 +204,8 @@ async def test_text_that_is_not_in_the_original_gets_no_page(library):
     [report] = await fill_page_numbers(library.records, library.vectors, apply=True)
     assert report["without_page"] == 1
     assert [r["id"] for r in library.rows(doc_id) if r["page"] is None] == [odd]
+    [report] = await fill_page_numbers(library.records, library.vectors)
+    assert report["status"] == "no more pages can be told for certain" and report["without_page"] == 1
 
 
 def test_a_table_row_is_found_by_the_cells_its_sentence_gives():
@@ -217,6 +219,58 @@ def test_a_table_row_is_found_by_the_cells_its_sentence_gives():
     assert _row_page("Site=Example-1, Note=(not specified)", [plan]) == (2, 2)
     assert _row_page("Note=Yes", [plan]) is None  # on two pages
     assert _row_page("Site=Example-2, Owner=Someone else", [plan]) is None  # another table's row
+    commands = SheetGrid("page5_table1", [["Command", "Effect"], ["set mtu=1400", "The limit is lower"], ["set mtu=1500", "The limit is lower"]], [5, 5, 6])
+    assert _row_page("Lists commands. — Command=set mtu=1500, Effect=The limit is lower", [plan, commands]) == (6, 6)
+    assert _row_page("Lists commands. — Command=set mtu=9000, Effect=The limit is lower", [plan, commands]) is None
+
+
+@pytest.mark.parametrize("size, overlap", TIERS[:3])
+def test_a_picture_repeated_on_several_pages_is_placed_by_the_passages_around_it(size, overlap):
+    from types import SimpleNamespace
+    from src.ingestion.page_numbers import _match, passages_with_pages
+    from src.ingestion.pdf_extract import ProseBlock
+    prose = ["\n".join(guide_page(n, 30)) for n in range(1, 13)]
+    picture = "[Figure]\n" + "\n\n".join(f"Part {i} of the drawing links box {i} to box {i + 1} with a dashed line." for i in range(90)) + "\n[/Figure]"
+    shown_on = (3, 6, 7, 11)
+    pages = [(text + ("\n\n" + picture if n in shown_on else ""), n) for n, text in enumerate(prose, 1)]
+    loaded = passages_with_pages(pages, "\n\n", size, overlap)
+    rows = [{"id": str(p.index), "text": p.text, "chunk_size_tier": "small", "chunk_index": p.index} for p in loaded]
+    prepared = SimpleNamespace(parsed=SimpleNamespace(blocks=[]), pdf=SimpleNamespace(
+        table_grids=[], prose_blocks=[ProseBlock(text, page=n) for n, text in enumerate(prose)]))
+    found = _match(rows[::-1], prepared, [(picture, n) for n in shown_on])
+    known = {str(p.index): (p.page, p.page_end) for p in loaded}
+    assert sum("Part" in r["text"] and "on sheet" not in r["text"] for r in rows) >= 4  # nothing but picture
+    for i, (first, last) in found.items():
+        assert known[i][0] <= first <= last <= known[i][1]
+    # The same picture on two pages in a row can't always be told apart. No page then.
+    assert all(known[i][0] in (6, 7) for i in set(known) - set(found))
+
+
+def test_a_passage_from_text_into_a_picture_on_the_next_page_names_both_pages():
+    from types import SimpleNamespace
+    from src.ingestion.page_numbers import _match
+    from src.ingestion.pdf_extract import ProseBlock
+    pages = ["\n".join(guide_page(n, 40)) for n in range(1, 6)]
+    picture = "\n".join(f"Box {i} of the drawing is linked to a switch in rack {i}." for i in range(12))
+    # The picture stood at the top of page 3, before the text of that page.
+    text = pages[1][-400:] + "\n\n[Figure]\n" + picture + "\n[/Figure]\n\n"
+    prepared = SimpleNamespace(parsed=SimpleNamespace(blocks=[]), pdf=SimpleNamespace(
+        table_grids=[], prose_blocks=[ProseBlock(t, page=n) for n, t in enumerate(pages)]))
+    rows = [{"id": "a", "text": text, "chunk_size_tier": "small", "chunk_index": 0},
+            {"id": "b", "text": text + pages[2][:300], "chunk_size_tier": "medium", "chunk_index": 0},
+            # A phrase in the picture that is printed on a distant page doesn't count.
+            {"id": "c", "text": text + "Rule 5-7 on sheet 5 keeps segment 507 apart from guest traffic.", "chunk_size_tier": "large", "chunk_index": 0}]
+    assert _match(rows, prepared, [(picture, 3)]) == {"a": (2, 3), "b": (2, 3), "c": (2, 3)}
+
+
+def test_repeated_text_with_no_passage_to_place_it_by_gets_no_page():
+    from types import SimpleNamespace
+    from src.ingestion.page_numbers import _match
+    picture = "The drawing links box one to box two with a dashed line, and box two to box three."
+    prepared = SimpleNamespace(parsed=SimpleNamespace(blocks=[]), pdf=None)
+    rows = [{"id": "a", "text": picture, "chunk_size_tier": "small", "chunk_index": 0}]
+    assert _match(rows, prepared, [(picture, 3), (picture, 6)]) == {}
+    assert _match(rows, prepared, [(picture, 3), (picture, 3)]) == {"a": (3, 3)}
 
 
 def test_a_picture_description_inside_a_passage_does_not_change_its_pages():

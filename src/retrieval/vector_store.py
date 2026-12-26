@@ -250,7 +250,7 @@ class VectorStore:
         """Text passages and table rows of one document that have no page."""
         return (self.table.search().where(
             f"doc_id = '{doc_id}' AND page IS NULL AND content_type = 'text' AND chunk_size_tier != 'summary'")
-            .select(["id", "text", "chunk_size_tier"]).limit(None).to_list())
+            .select(["id", "text", "chunk_size_tier", "chunk_index"]).limit(None).to_list())
 
     def set_pages(self, pages: dict[str, tuple[int, int]]) -> None:
         """Set the first and last page of passages, by row ID. Nothing else changes."""
