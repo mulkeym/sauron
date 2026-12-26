@@ -14,6 +14,10 @@ Use **Check thinking support** for the selected endpoint/model. These settings a
 
 This is an answer preference. Classification, document ingestion, vision descriptions and LightRAG enrichment keep their existing request settings and budgets. Wide-table SQL has its separate `sql_thinking_on_wide_table` preference; its best-effort hint now uses the appropriate supported adapter instead of sending a vLLM extension to every non-OpenAI endpoint.
 
+## Thinking level
+
+Some models cannot turn thinking off but accept a level. **Thinking level** (`LLM_REASONING_EFFORT`: `default`, `low`, `medium`, `high`) sends the top-level field `reasoning_effort` with every model request: answers, classification, SQL, vision and knowledge graph extraction. Provider default omits it. Sauron does not check whether the server supports it; an unsupported level may be ignored or rejected. Lower levels answer faster and may miss detail, so compare answers on your own documents before changing it.
+
 ## Provider handling
 
 For `https://openrouter.ai/api/v1`, Sauron checks the exact selected model in `/models` for `supported_parameters` and reasoning metadata (cached for five minutes, keyed by model and endpoint). An explicit request sends:

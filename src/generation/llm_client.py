@@ -161,6 +161,8 @@ def _build_payload(messages: list, model: str, temperature: float, max_tokens: i
         payload["temperature"] = temperature
         payload["max_tokens"] = max_tokens
         payload["seed"] = settings.llm_seed
+    if settings.llm_reasoning_effort != "default":
+        payload["reasoning_effort"] = settings.llm_reasoning_effort
 
     from src.generation.reasoning import reasoning_parameters, ReasoningConfigurationError
     if reasoning_mode not in {None, "default", "enabled", "disabled"}:

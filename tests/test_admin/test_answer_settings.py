@@ -178,6 +178,16 @@ def test_answer_thinking_admin_controls_persist_without_changing_other_settings(
     assert client.post('/admin/api/settings', data={'llm_answer_thinking':'invented'}).status_code == 422
 
 
+def test_thinking_level_saves_and_rejects_unknown_values(client):
+    login(client)
+    assert 'name="llm_reasoning_effort"' in client.get('/admin/settings/models').text
+    assert client.post('/admin/api/settings', data={'llm_reasoning_effort': 'low'}).status_code == 200
+    assert json.loads(catalog.SETTINGS_PATH.read_text())['llm_reasoning_effort'] == 'low'
+    assert settings.llm_reasoning_effort == 'low'
+    assert client.post('/admin/api/settings', data={'llm_reasoning_effort': 'invented'}).status_code == 422
+    assert settings.llm_reasoning_effort == 'low'
+
+
 def test_reasoning_capability_is_authenticated_and_truthful(client, monkeypatch):
     from src.generation import reasoning
     lookup = __import__('unittest.mock', fromlist=['MagicMock']).MagicMock(return_value={

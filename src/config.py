@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     llm_reasoning_adapter: Literal["auto", "vllm_template"] = Field(
         default="auto", title="Reasoning request adapter",
         description="Auto verifies OpenRouter model metadata. Select vLLM template only when your server and chat template support enable_thinking; this cannot override server restrictions.")
+    llm_reasoning_effort: Literal["default", "low", "medium", "high"] = Field(
+        default="default", title="Thinking level",
+        description="How long the model thinks before it writes. Lower is faster and may miss detail. Applies to answers, question sorting and the knowledge graph. Leave at Provider default if your model server doesn't support levels.")
 
     # Embeddings
     embedding_mode: Literal["local", "api"] = "local"  # local model or external endpoint

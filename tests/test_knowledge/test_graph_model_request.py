@@ -46,3 +46,11 @@ async def test_graph_step_only_sends_a_configured_key(model_server, monkeypatch,
     monkeypatch.setattr(settings, 'vllm_api_key', key)
     await graph_rag._llm_func('Synthetic text')
     assert model_server.requests[0].headers.get('Authorization') == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('level, expected', [('default', None), ('low', 'low')])
+async def test_graph_step_uses_the_thinking_level(model_server, monkeypatch, level, expected):
+    monkeypatch.setattr(settings, 'llm_reasoning_effort', level)
+    await graph_rag._llm_func('Synthetic text')
+    assert model_server.requests[0].body.get('reasoning_effort') == expected

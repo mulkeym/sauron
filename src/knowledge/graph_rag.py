@@ -72,6 +72,8 @@ async def _llm_func(
     requested_limit = kwargs.pop("max_tokens", kwargs.pop("max_completion_tokens", settings.kg_llm_max_output_tokens))
     kwargs[token_key] = min(int(requested_limit), settings.kg_llm_max_output_tokens)
     kwargs["enable_cot"] = False  # Never index reasoning as source evidence.
+    if settings.llm_reasoning_effort != "default":
+        kwargs["reasoning_effort"] = settings.llm_reasoning_effort
     if settings.kg_llm_disable_thinking:
         try:
             controls = await asyncio.to_thread(reasoning_parameters, False, model=settings.vllm_model_name)
