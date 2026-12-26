@@ -65,9 +65,9 @@ def halves(text: str) -> list[str]:
     return [marker + piece for piece in split_text(text[len(marker):], middle + 1)]
 
 
-def cite_passages(notes: str, evidence_ids: list[str]) -> tuple[str, list[int]]:
-    """Turn ``[Passage 3]`` into the evidence ID of the third passage. A number that
-    was never given is dropped. Returns the notes and the indexes of the passages."""
+def cite_passages(notes: str, evidence_ids: list[str], pages=()) -> tuple[str, list[int]]:
+    """Turn ``[Passage 3]`` into the page and evidence ID of the third passage. A number
+    that was never given is dropped. Returns the notes and the indexes of the passages."""
     used = []
 
     def replace(match):
@@ -77,7 +77,7 @@ def cite_passages(notes: str, evidence_ids: list[str]) -> tuple[str, list[int]]:
             numbers += span if len(span) <= 20 else [int(first)]
         known = [n - 1 for n in dict.fromkeys(numbers) if 0 < n <= len(evidence_ids)]
         used.extend(known)
-        return " ".join(f"[{evidence_ids[i]}]" for i in known)
+        return " ".join((f"({pages[i]}) " if pages and pages[i] else "") + f"[{evidence_ids[i]}]" for i in known)
     notes = re.sub(r"\[Passages? \d[^\[\]\n]{0,200}\]", replace, notes)
     return notes, list(dict.fromkeys(used))
 

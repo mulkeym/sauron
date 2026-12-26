@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import hashlib
 import re
 from src.ingestion.chunker import Chunk
+from src.ingestion.page_numbers import PagedChunk
 
 ROLE_WORDS = {
     'prerequisites': r'prerequisites?|before you (?:begin|start)|requirements?',
@@ -55,13 +56,12 @@ def build_technical_chunks(prepared, chunk_size):
         for i,b in enumerate(prepared.pdf.prose_blocks):
             if b.content_type!='figure':units.append((b.text,[],b.page+1,i,'paragraph'))
         for grid in prepared.pdf.table_grids:
-            match=re.match(r'p(\d+)',grid.sheet_name)
-            page=int(match[1])+1 if match else None
             rows=[' | '.join('' if c is None else str(c) for c in row) for row in grid.rows]
             if rows:
                 # Repeat the first source row for each bounded table fragment.
                 for j in range(1,max(2,len(rows)),max(1,chunk_size//200)):
                     body='\n'.join([rows[0]]+rows[j:j+max(1,chunk_size//200)])
+                    page=grid.row_pages[min(j,len(rows)-1)] if grid.row_pages else None
                     units.append((body,[grid.sheet_name],page,len(units),'table'))
         units.sort(key=lambda u:((u[2] or 0),u[3]))
     elif parsed.blocks:
@@ -104,6 +104,7 @@ def build_technical_chunks(prepared, chunk_size):
 
 
 def chunk_metadata(chunk):
+    if isinstance(chunk,PagedChunk):return {'page':chunk.page,'page_end':chunk.page_end}
     if not isinstance(chunk,TechnicalChunk):return {}
     return {'section_id':chunk.section_id,'section_path':chunk.section_path,
             'evidence_role':chunk.evidence_role,'page':chunk.page,'body_index':chunk.body_index,

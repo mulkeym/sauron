@@ -63,6 +63,7 @@ class CitationResponse(BaseModel):
     doc_type: str
     chunk_index: int
     page: int | None = None
+    page_end: int | None = None
     snippet: str
     relevance: float
     source_url: str = ""

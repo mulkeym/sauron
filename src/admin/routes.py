@@ -1,4 +1,4 @@
-from src.citations import render_citations
+from src.citations import page_label, render_citations
 import asyncio
 import hashlib
 import json
@@ -874,7 +874,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                 chunks_html = ""
                 for c in chunks_list:
                     snippet = _h.escape(c.text)
-                    page = f" (page {c.metadata.page})" if c.metadata.page else ""
+                    page = f" ({page_label(c.metadata.page, c.metadata.page_end)})" if c.metadata.page else ""
                     chunks_html += f'<div style="margin:0.3rem 0; padding:0.4rem 0.6rem; background:#1e293b; border-radius:4px; font-size:0.8rem;"><strong>Chunk {c.metadata.chunk_index}{page}</strong> <span style="opacity:0.6;">score: {c.score:.3f}</span><pre style="white-space:pre-wrap; margin:0.2rem 0 0 0; color:#e2e8f0;">{snippet}</pre></div>'
                 detail += f'<details style="margin-top:0.4rem;"><summary style="cursor:pointer; font-weight:600; font-size:0.9rem;">{_h.escape(header)}</summary>{chunks_html}</details>'
 
@@ -1229,7 +1229,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                         chunks_html = ""
                         for c in chunks_list:
                             snippet = html_mod.escape(c.text)
-                            page = f" (page {c.metadata.page})" if c.metadata.page else ""
+                            page = f" ({page_label(c.metadata.page, c.metadata.page_end)})" if c.metadata.page else ""
                             chunks_html += f'<div style="margin:0.3rem 0; padding:0.4rem 0.6rem; background:#1e293b; border-radius:4px; font-size:0.8rem;"><strong>Chunk {c.metadata.chunk_index}{page}</strong> <span style="opacity:0.6;">score: {c.score:.3f}</span><pre style="white-space:pre-wrap; margin:0.2rem 0 0 0; color:#e2e8f0;">{snippet}</pre></div>'
                         detail += f'<details style="margin-top:0.4rem;"><summary style="cursor:pointer; font-weight:600; font-size:0.9rem;">{html_mod.escape(header)}</summary>{chunks_html}</details>'
 

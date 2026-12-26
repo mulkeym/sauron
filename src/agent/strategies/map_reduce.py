@@ -16,6 +16,7 @@ from src.agent.state import AgentState, chunk_key
 from src.agent.strategies.document_reading import (
     cite_passages, condense, labelled, read_section, sections, unread_warning,
 )
+from src.citations import page_label
 from src.generation.llm_client import generate, LLMConnectionError
 from src.ingestion.embedder import embed_query
 from src.retrieval.feedback import get_feedback_boosts
@@ -28,7 +29,7 @@ MAP_PROMPT = """Extract ONLY the information relevant to this question from the 
 If the document contains no relevant information, respond with "NO_RELEVANT_DATA".
 Be specific — include names, amounts, dates, locations, and contract numbers.
 After each item, name the passage it came from, in the form [Passage 3].
-A passage number is not a page number. Give a page only where the document's own text states it.
+A passage number is not a page number. Don't give page numbers or say they are missing: they are added afterwards.
 This may be one section of a longer document, so don't comment on what is missing from it.
 
 Question: {question}
@@ -38,7 +39,7 @@ Document ({filename}):
 
 REDUCE_PROMPT = """Combine these per-document extractions into one shorter set of notes.
 Include ALL items found — do not omit any. Shorten by removing repetition and extra wording.
-Cite the source filename for each item, and keep the [E...] reference that follows it.
+Cite the source filename for each item, and keep the page and the [E...] reference that follow it.
 Keep the result under {target} characters.
 
 Question: {question}
@@ -481,7 +482,9 @@ async def retrieve_map_reduce(
             unread.append((name, complete, total))
         text = "\n\n".join(r["extraction"] for r in read if r["extraction"])
         if text:
-            text, used = cite_passages(text, [_evidence_id(repr(chunk_key(c)), c.text) for c in passages[did]])
+            text, used = cite_passages(
+                text, [_evidence_id(repr(chunk_key(c)), c.text) for c in passages[did]],
+                [page_label(c.metadata.page, c.metadata.page_end) for c in passages[did]])
             cited[did] = [passages[did][i] for i in used]
             notes.append((name, text if complete == total else f"(Only {complete} of {total} sections were read.)\n{text}"))
         logger.info(f"  {name}: read {complete}/{total} sections, {len(text):,} characters of notes")

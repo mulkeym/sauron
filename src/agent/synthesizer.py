@@ -2,6 +2,7 @@ import json
 import logging
 import re
 from src.agent.state import AgentState
+from src.citations import page_label
 from src.generation.llm_client import generate
 from src.retrieval.models import Citation
 
@@ -300,7 +301,7 @@ def original_evidence_fallback(state, pack):
     for c in sources:
         text = primary_text(c.snippet).strip()
         excerpt = text[:1200]
-        label = c.filename + (f" — page {c.page}" if c.page is not None else '')
+        label = c.filename + (f" — {page_label(c.page, c.page_end)}" if c.page is not None else '')
         rows.append(f"**{literal(label)}** [{c.evidence_id}]\n\n" +
             '\n'.join('> ' + literal(line) for line in excerpt.splitlines()) +
             ('\n\n*Excerpt truncated; open the reference for the complete passage.*' if len(text) > len(excerpt) else ''))
@@ -474,6 +475,23 @@ def _resolve_sql_source_docs(trace: dict) -> list:
         return []
 
 
+def _name_tables(text: str, doc) -> str:
+    """Replace the internal names of a document's tables with its filename and the page."""
+    from src.ingestion.tabular_store import duckdb_table_name, table_source
+
+    def name(match):
+        return f"{doc.filename}, {table_source(match[1])[0]}"
+    text = re.sub(re.escape(duckdb_table_name(doc.doc_id, "")) + r"(\w+)", name, text)
+    return re.sub(rf"Sheet '([^'\n]+)' from document {re.escape(doc.doc_id)}", name, text)
+
+
+def _table_page(sql: str, doc) -> int | None:
+    """The page of the tables a query read from one document, if they share one."""
+    from src.ingestion.tabular_store import duckdb_table_name, table_source
+    pages = {table_source(sheet)[1] for sheet in re.findall(re.escape(duckdb_table_name(doc.doc_id, "")) + r"(\w+)", sql)}
+    return pages.pop() if len(pages) == 1 else None
+
+
 from dataclasses import dataclass, field
 import hashlib
 
@@ -626,7 +644,7 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
         if complete_figures and native_text is not None and figure_key in seen_native:
             continue
         kind = source_kind(c)
-        locations = [f"page {m.page}" if m.page is not None else "",
+        locations = [page_label(m.page, m.page_end),
                      m.section_title or "", f"slide {m.slide}" if m.slide is not None else "",
                      m.source_locator or ""]
         label = f"[{eid}] Source: {m.filename} ({kind}); " + "; ".join(x for x in locations if x)
@@ -665,7 +683,7 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             derived_used += required
         pack.citations.append(Citation(
             doc_id=m.doc_id, filename=m.filename, doc_type=m.doc_type,
-            chunk_index=m.chunk_index, page=m.page, snippet=evidence_text,
+            chunk_index=m.chunk_index, page=m.page, page_end=m.page_end, snippet=evidence_text,
             relevance=c.score, source_url=urls.get(m.doc_id, ""),
             figure_id=m.figure_id, section_title=m.section_title,
             caption=m.caption, slide=m.slide, evidence_id=eid, source_kind=kind,
@@ -686,6 +704,8 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             if trace.get("sql"):
                 body += "\nExecuted SQL:\n" + trace["sql"]
             body += f"\nResult rows (showing {len(shown)} of {len(rows)}):\n" + json.dumps(shown, default=str)
+            for doc in docs:
+                body = _name_tables(body, doc)
             eid = _evidence_id(trace.get("sql", "database-results"), body)
             part = f"[{eid}] " + body
             if used + len(part) + (2 if parts else 0) <= budget:
@@ -698,6 +718,7 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
                     doc_id=doc.doc_id if doc else "database-results",
                     filename=doc.filename if doc else names,
                     doc_type=getattr(doc, "doc_type", "database"), chunk_index=0,
+                    page=_table_page(trace.get("sql", ""), doc) if doc else None,
                     snippet=body, relevance=1.0, evidence_id=eid, source_kind="query_result",
                     source_url=getattr(doc, "source_url", "") or ""))
         if len(shown) < len(rows):

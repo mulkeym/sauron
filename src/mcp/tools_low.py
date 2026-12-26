@@ -54,6 +54,7 @@ def search_documents(
                 "doc_id": chunk.metadata.doc_id,
                 "doc_type": chunk.metadata.doc_type,
                 "page": chunk.metadata.page,
+                "page_end": chunk.metadata.page_end,
                 "relevance": chunk.score,
                 "content_type": chunk.metadata.content_type,
                 "figure_id": chunk.metadata.figure_id,

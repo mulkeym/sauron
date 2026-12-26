@@ -53,6 +53,20 @@ def duckdb_table_name(doc_id: str, sheet_name: str) -> str:
     return f"doc_{safe_doc}_{safe_sheet}".lower()
 
 
+def table_source(sheet_name: str) -> tuple[str, int | None]:
+    """How to name a loaded table to a reader, and the PDF page it starts on.
+
+    PDFs loaded before pages were stored counted them from zero: "p11_table0" is the
+    first table of page 12, now named "page12_table1".
+    """
+    now = re.fullmatch(r"page(\d+)_[a-z]+(\d+)", sheet_name)
+    before = re.fullmatch(r"p(\d+)_(?:table|ocr)(\d+)", sheet_name)
+    if not (now or before):
+        return f"table {sheet_name}", None
+    page, number = (int(n) + bool(before) for n in (now or before).groups()[:2])
+    return f"table {number}, which starts on page {page}", page
+
+
 def referenced_source_docs(sql: str, live_doc_ids: list[str]) -> list[str]:
     """Source document ids whose DuckDB tables the SQL references.
 

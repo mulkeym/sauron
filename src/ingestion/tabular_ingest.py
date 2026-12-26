@@ -59,23 +59,31 @@ def _resolve_column_glossaries(schema, category, dataset_id, hint_store):
         return {}
 
 
+def _with_pages(narratives, row_pages):
+    """Pair each non-empty narrative with its row's PDF page, if every row has one."""
+    if len(row_pages) != len(narratives):
+        row_pages = [None] * len(narratives)
+    return [(n, page) for n, page in zip(narratives, row_pages) if n.strip()]
+
+
 async def _save_and_embed_clean(metadata_store, vector_store, schema, col_names, profile,
                                 data_rows, doc_id, filename, doc_type, acl_groups, category,
-                                chunk_index, column_glossaries=None):
+                                chunk_index, column_glossaries=None, row_pages=()):
     """Persist a clean sheet's schema and embed its per-row narratives. Returns
     the next chunk_index."""
     await metadata_store.save_schema(schema)
-    narratives = [n for n in build_row_narratives(
+    rows = _with_pages(build_row_narratives(
         col_names, profile, data_rows, context=profile.table_description,
-        column_glossaries=column_glossaries) if n.strip()]
+        column_glossaries=column_glossaries), row_pages)
+    narratives = [n for n, _ in rows]
     if narratives:
         vectors = embed_texts(narratives)
         metadatas = []
-        for _ in narratives:
+        for _, page in rows:
             metadatas.append(ChunkMetadata(
                 doc_id=doc_id, filename=filename, doc_type=doc_type,
                 chunk_index=chunk_index, start_char=0, acl_groups=acl_groups,
-                category=category, chunk_size_tier="table_row",
+                category=category, chunk_size_tier="table_row", page=page, page_end=page,
             ))
             chunk_index += 1
         vector_store.upsert(texts=narratives, vectors=vectors, metadatas=metadatas)
@@ -131,7 +139,8 @@ async def ingest_grids(grids, doc_id, filename, doc_type, acl_groups, category,
                     chunk_index = await _save_and_embed_clean(
                         metadata_store, vector_store, schema, col_names, profile,
                         data_rows, doc_id, filename, doc_type, acl_groups, category,
-                        chunk_index, column_glossaries=column_glossaries)
+                        chunk_index, column_glossaries=column_glossaries,
+                        row_pages=grid.row_pages[cls.header_row_index + 1:])
                     ingested.add(grid.sheet_name)
                     logger.info(
                         f"Tabular ingest [{filename}]: sheet '{grid.sheet_name}' CLEAN -> "
@@ -160,12 +169,13 @@ async def ingest_grids(grids, doc_id, filename, doc_type, acl_groups, category,
                         f"Tabular ingest [{filename}]: sheet '{grid.sheet_name}' MESSY -> "
                         f"region rows {region}, {len(narratives)} region narrative(s) + "
                         f"full-text chunks")
+                    rows = _with_pages(narratives, grid.row_pages[region[0] + 1:region[1]])
                     vectors = embed_texts(narratives)
                     metadatas = [ChunkMetadata(
                         doc_id=doc_id, filename=filename, doc_type=doc_type,
                         chunk_index=chunk_index + i, start_char=0, acl_groups=acl_groups,
-                        category=category, chunk_size_tier="table_row",
-                    ) for i in range(len(narratives))]
+                        category=category, chunk_size_tier="table_row", page=page, page_end=page,
+                    ) for i, (_, page) in enumerate(rows)]
                     chunk_index += len(narratives)
                     vector_store.upsert(texts=narratives, vectors=vectors, metadatas=metadatas)
                 except Exception as e:

@@ -328,3 +328,43 @@ def test_prompts_require_evidence_and_preserve_procedures():
     assert "In an answer, state evidence gaps or conflicts" in SYSTEM_PROMPT
     assert "[E...]" in SYSTEM_PROMPT
     assert "Use the response policy above" in USER_PROMPT_TEMPLATE
+
+
+@pytest.mark.parametrize("sheet, says, page", [
+    ("page12_table1", "handbook.pdf, table 1, which starts on page 12", 12),
+    ("p11_table0", "handbook.pdf, table 1, which starts on page 12", 12),  # loaded when pages counted from zero
+    ("circuit_list", "handbook.pdf, table circuit_list", None),
+])
+def test_a_table_answer_names_the_file_and_page_not_the_internal_table(monkeypatch, sheet, says, page):
+    from types import SimpleNamespace
+    from src.agent import synthesizer
+    from src.citations import citation_label
+    from src.ingestion.tabular_store import duckdb_table_name
+    doc = SimpleNamespace(doc_id="5531-ab", filename="handbook.pdf", doc_type="pdf", source_url="")
+    table = duckdb_table_name(doc.doc_id, sheet)
+    monkeypatch.setattr(synthesizer, "_resolve_sql_source_docs", lambda trace: [doc])
+    monkeypatch.setattr(synthesizer, "_source_urls", lambda ids: {})
+    pack = synthesizer.build_evidence_pack({
+        "question": "address of Example-1?", "retrieved_chunks": [], "sql_results": [{"site": "Example-1", "source": table}],
+        "structured_trace": {"status": "ran", "row_count": 1, "sql": f"SELECT site, '{table}' AS source FROM {table}",
+                             "schema_context": f"Table {table} — Sheet '{sheet}' from document {doc.doc_id}"}})
+    [citation] = pack.citations
+    assert table not in citation.snippet and doc.doc_id not in citation.snippet and "p11_" not in citation.snippet
+    assert f'"source": "{says}"' in citation.snippet
+    assert citation.page == page
+    assert citation_label(citation) == ("handbook.pdf — page 12, query result" if page else "handbook.pdf — query result")
+
+
+def test_a_query_over_tables_on_different_pages_claims_no_single_page(monkeypatch):
+    from types import SimpleNamespace
+    from src.agent import synthesizer
+    doc = SimpleNamespace(doc_id="d1", filename="handbook.pdf", doc_type="pdf", source_url="")
+    monkeypatch.setattr(synthesizer, "_resolve_sql_source_docs", lambda trace: [doc])
+    monkeypatch.setattr(synthesizer, "_source_urls", lambda ids: {})
+    pack = synthesizer.build_evidence_pack({
+        "question": "sites?", "retrieved_chunks": [], "sql_results": [{"site": "Example-1"}],
+        "structured_trace": {"status": "ran", "row_count": 1,
+                             "sql": "SELECT site FROM doc_d1_page3_table1 UNION ALL SELECT site FROM doc_d1_page9_table2"}})
+    assert pack.citations[0].page is None
+    assert "table 1, which starts on page 3" in pack.citations[0].snippet
+    assert "table 2, which starts on page 9" in pack.citations[0].snippet

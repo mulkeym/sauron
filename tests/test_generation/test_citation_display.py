@@ -32,6 +32,13 @@ def test_no_invented_urls_and_fallback_descriptors():
     assert 'slide 3, diagram' in citation_label(source(page=None, slide=3, figure_id='hidden-hash', section_title=None))
 
 
+def test_a_passage_across_a_page_break_names_both_pages():
+    assert citation_label(source(page=4, page_end=5, section_title=None)) == 'sdwan-for-gov.pdf — pages 4–5'
+    assert citation_label(source(page=4, page_end=4, section_title=None)) == 'sdwan-for-gov.pdf — page 4'
+    opened = citation_url(source(page=4, page_end=5, source_url='https://docs.test/guide.pdf'))
+    assert opened == 'https://docs.test/guide.pdf#page=4'
+
+
 def test_distinct_documents_and_passages_get_distinct_targets():
     a, b = source(), source(doc_id='d2', page=8, evidence_id='Eother')
     rendered = render_citations('First [E6c6a058d49b3], second [Eother].', [a,b], local_links=True)

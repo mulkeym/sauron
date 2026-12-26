@@ -190,12 +190,12 @@ def _parse_pdf(path: Path) -> ParsedDocument:
         from pypdf import PdfReader
         reader = PdfReader(str(path))
         pages = []
-        for page in reader.pages:
+        for number, page in enumerate(reader.pages):
             page_text = page.extract_text() or ""
             if page_text.strip():
-                pages.append(page_text)
-        text = "\n".join(pages)
-        return ParsedDocument(filename=path.name, doc_type="pdf", text=text)
+                pages.append(DocumentBlock("paragraph", len(pages), page_text, page=number))
+        text = "\n".join(page.text for page in pages)
+        return ParsedDocument(filename=path.name, doc_type="pdf", text=text, blocks=pages)
     except Exception:
         from unstructured.partition.pdf import partition_pdf
         elements = partition_pdf(str(path))

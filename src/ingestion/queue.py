@@ -384,6 +384,7 @@ class IngestQueue:
         from src.ingestion.isolation import extract_in_worker
         from src.ingestion.prepared_index import index_prepared
         from src.ingestion.chunker import chunk_text
+        from src.ingestion.page_numbers import pdf_passages
         from src.ingestion.embedder import embed_texts
         from src.ingestion.tabular_ingest import SPREADSHEET_DOC_TYPES
         from src.ingestion.tabular_chunker import build_tier_chunks
@@ -538,7 +539,9 @@ class IngestQueue:
                 elif settings.technical_structure_enabled and parsed.doc_type in ('pdf', 'docx', 'vsdx', 'markdown', 'text'):
                     from src.ingestion.technical_chunks import build_technical_chunks
                     tier_chunks = build_technical_chunks(prepared, tier_size)
-                elif is_pdf or is_docx or is_pptx or enriched_prose:
+                elif is_pdf:
+                    tier_chunks = pdf_passages(prepared, enriched_prose, tier_size, tier_overlap)
+                elif is_docx or is_pptx or enriched_prose:
                     tier_chunks = chunk_text(chunk_source_text or "", chunk_size=tier_size, chunk_overlap=tier_overlap)
                 else:
                     tier_chunks = chunk_text(parsed.text, chunk_size=tier_size, chunk_overlap=tier_overlap)

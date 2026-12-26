@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 
+from src.citations import page_label
 from src.ingestion.embedder import embed_query
 from src.generation.llm_client import generate
 from src.retrieval.models import Citation, RetrievedChunk
@@ -44,7 +45,7 @@ def rag_query(question, user_groups, vector_store, top_k=10):
     for i, chunk in enumerate(chunks, 1):
         source = f"[{i}] {chunk.metadata.filename}"
         if chunk.metadata.page is not None:
-            source += f", page {chunk.metadata.page}"
+            source += f", {page_label(chunk.metadata.page, chunk.metadata.page_end)}"
         if chunk.metadata.figure_id:
             source += f", figure {chunk.metadata.figure_id}"
         if chunk.metadata.slide is not None:
@@ -61,6 +62,7 @@ def rag_query(question, user_groups, vector_store, top_k=10):
             doc_type=c.metadata.doc_type,
             chunk_index=c.metadata.chunk_index,
             page=c.metadata.page,
+            page_end=c.metadata.page_end,
             snippet=c.text[:200],
             relevance=c.score,
             figure_id=c.metadata.figure_id,

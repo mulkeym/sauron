@@ -1290,8 +1290,10 @@ def strategy_table(region: ImageRegion) -> tuple[list[SheetGrid], list[ProseBloc
             return [], [ProseBlock(text=merged, page=region.page)]
         return strategy_ocr(region)
 
-    name = f"p{region.page}_imgtable{region.index}"
-    grid = normalize_grid(rows, sheet_name=name)
+    # Only a PDF image has a page; Office images carry a placeholder.
+    page = region.page + 1 if region.source in ("embedded", "page_render") else None
+    name = f"page{page}_imgtable{region.index + 1}" if page else f"p{region.page}_imgtable{region.index}"
+    grid = normalize_grid(rows, sheet_name=name, page=page)
     if not grid.rows or len(grid.rows) < 2:
         return strategy_ocr(region)
 
@@ -1627,13 +1629,7 @@ def merge_pdf_prose_by_position(
 
 def pages_with_digital_tables(extracted: ExtractedPdf) -> set[int]:
     """Page indices that already have pdfplumber tables (avoid double table extract)."""
-    pages: set[int] = set()
-    for g in extracted.table_grids or []:
-        # sheet names like p0_table0
-        m = re.match(r"p(\d+)_", g.sheet_name or "")
-        if m:
-            pages.add(int(m.group(1)))
-    return pages
+    return {page - 1 for g in extracted.table_grids or [] for page in g.row_pages}
 
 
 # ---------------------------------------------------------------------------

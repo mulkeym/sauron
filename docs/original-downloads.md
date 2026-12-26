@@ -45,6 +45,17 @@ python -m scripts.backfill_original --doc-id DOCUMENT_ID --file /private/path/or
 
 The CLI reads the authoritative catalog and refuses bytes that do not match `content_hash`. It does not reindex or change document permissions. Empty/legacy hashes require verified re-ingestion; do not attach an arbitrary replacement to an old citation. Byte-identical originals are required. Deleting a catalog document also deletes its retained directory. Back up catalog and originals together. Interrupted ingestion can leave inaccessible orphan bytes that require administrator cleanup; there is no automatic retention expiry or external-object garbage collector.
 
+## Adding page numbers to PDFs already loaded
+
+PDFs loaded by an earlier version have no page numbers on their passages. If their originals are retained, add the pages inside the Sauron container without uploading again:
+
+```sh
+python -m scripts.add_page_numbers          # report only
+python -m scripts.add_page_numbers --apply  # store the pages
+```
+
+Run it while nothing is being uploaded, then restart Sauron so that it reads the new pages. It asks no model, doesn't embed anything again, and changes only the page fields, so existing citations and permissions stay valid. `without_page` in the report counts passages whose page can't be told for certain, such as a picture description or text repeated on several pages. A PDF reported as `no stored original` must be uploaded again, or its original restored with `scripts.backfill_original` first.
+
 ## Delivery behavior and limits
 
 PDFs with a PDF signature use inline viewing; Word and Visio use attachments. Other supported Office types use conservative attachment MIME types. Filenames are sanitized and encoded. All deliveries have `private, no-store`, `nosniff`, a sandbox policy, and no-referrer headers. Unauthorized and unknown documents share a 404 response. An authorized user requesting a mismatched revision receives 409; unavailable/corrupt original bytes produce 410. Single byte ranges, suffix ranges, HEAD and If-Range are supported; multiple ranges return 416. Conditional 304 caching is deliberately not used.

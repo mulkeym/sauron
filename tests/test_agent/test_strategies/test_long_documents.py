@@ -230,7 +230,7 @@ async def test_the_passages_behind_the_notes_lead_the_evidence(library, monkeypa
     assert {c.doc_id for c in originals[:2]} == {"north", "south"}  # every document gets its turn
     # Each note points at the original, under the name the model will see for it.
     for fact in wanted:
-        [alias] = re.findall(rf"- {fact} \[(E\d+)\]", evidence.model_context)
+        [alias] = re.findall(rf"- {fact} \(page {int(fact[-3:]) + 1}\) \[(E\d+)\]", evidence.model_context)
         [cited] = [c for c in evidence.citations if c.evidence_id == evidence.aliases[alias]]
         assert cited.source_kind == "document" and fact in cited.snippet
     assert "[Passage" not in evidence.context and "999" not in evidence.context
@@ -244,6 +244,26 @@ def test_the_ways_a_model_names_passages(written, used):
     text, found = cite_passages(f"10G {written}.", ["Ea", "Eb", "Ec", "Ed"])
     assert found == used
     assert text == "10G " + " ".join(f"[{'Ea Eb Ec Ed'.split()[i]}]" for i in used) + "."
+
+
+def test_notes_give_the_page_of_each_passage_they_name():
+    from src.agent.strategies.document_reading import cite_passages
+    text, _ = cite_passages("10G [Passage 1]. 5G [Passages 2, 3].", ["Ea", "Eb", "Ec"], ["page 7", "pages 8–9", ""])
+    assert text == "10G (page 7) [Ea]. 5G (pages 8–9) [Eb] [Ec]."
+
+
+@pytest.mark.asyncio
+async def test_the_answer_is_given_the_pages_of_what_was_read(library, monkeypatch):
+    monkeypatch.setattr(synthesizer, "_source_urls", lambda ids: {})
+    library.docs["north"] = document("north", 3)
+    library.docs["north"][1].metadata.page_end = 3
+    monkeypatch.setattr(map_reduce, "generate", lambda system_prompt, user_prompt, **k:
+                        "YES" if "[Passage 2]" not in user_prompt else "uplink is 10G [Passage 2]")
+    found = await read(library)
+    assert "uplink is 10G (pages 2–3) [E" in found["retrieved_chunks"][0].text
+    evidence = synthesizer.build_evidence_pack({"question": QUESTION, **found})
+    assert "Source: north.pdf (document); pages 2–3" in evidence.model_context
+    assert [(c.page, c.page_end) for c in evidence.citations if c.doc_id == "north"] == [(2, 3)]
 
 
 def test_a_note_whose_passage_did_not_fit_names_no_passage(monkeypatch):

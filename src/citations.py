@@ -10,12 +10,19 @@ def _record(citation):
     return citation.model_dump() if hasattr(citation, "model_dump") else citation
 
 
+def page_label(page, page_end=None) -> str:
+    """"page 4", or "pages 4–5" for a passage that runs over a page break."""
+    if page is None:
+        return ""
+    return f"pages {page}–{page_end}" if page_end is not None and page_end > page else f"page {page}"
+
+
 def citation_label(citation) -> str:
     c = _record(citation)
     filename = str(c.get("filename") or "Source")
     parts = []
     if c.get("page") is not None:
-        parts.append(f"page {c['page']}")
+        parts.append(page_label(c["page"], c.get("page_end")))
     if c.get("slide") is not None:
         parts.append(f"slide {c['slide']}")
     section = " ".join(str(c.get("section_title") or "").split())

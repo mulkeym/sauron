@@ -84,6 +84,7 @@ class VectorStore:
             pa.field("category", pa.string()),
             pa.field("chunk_size_tier", pa.string()),
             pa.field("page", pa.int32()),
+            pa.field("page_end", pa.int32()),
             pa.field("speaker", pa.string()),
             pa.field("utterance_type", pa.string()),
             pa.field("content_type", pa.string()),
@@ -114,6 +115,7 @@ class VectorStore:
         try:
             existing = set(table.schema.names)
             expressions = {
+                "page_end": "CAST(NULL AS INT)",
                 "content_type": "'text'",
                 "figure_id": "CAST(NULL AS STRING)",
                 "figure_kind": "CAST(NULL AS STRING)",
@@ -196,7 +198,7 @@ class VectorStore:
                 acl_groups=row["acl_groups"],
                 category=row.get("category", ""),
                 chunk_size_tier=row.get("chunk_size_tier", "medium"),
-                page=row.get("page"),
+                page=row.get("page"), page_end=row.get("page_end"),
                 speaker=row.get("speaker"),
                 utterance_type=row.get("utterance_type"),
                 content_type=row.get("content_type") or "text",
@@ -236,6 +238,20 @@ class VectorStore:
             records.append({k: v for k, v in record.items() if k in schema_names})
         self.table.add(records)
         return [r["id"] for r in records]
+
+    def passages_without_page(self, doc_id: str) -> list[dict]:
+        """Text passages and table rows of one document that have no page."""
+        return (self.table.search().where(
+            f"doc_id = '{doc_id}' AND page IS NULL AND content_type = 'text' AND chunk_size_tier != 'summary'")
+            .select(["id", "text", "chunk_size_tier"]).limit(None).to_list())
+
+    def set_pages(self, pages: dict[str, tuple[int, int]]) -> None:
+        """Set the first and last page of passages, by row ID. Nothing else changes."""
+        if not pages:
+            return
+        schema = pa.schema([("id", pa.string()), ("page", pa.int32()), ("page_end", pa.int32())])
+        self.table.merge_insert("id").when_matched_update_all().execute(pa.Table.from_pylist(
+            [{"id": row_id, "page": first, "page_end": last} for row_id, (first, last) in pages.items()], schema))
 
     def search(self, vector: list[float], user_groups: list[str], top_k: int = 10, tier: str | None = None, doc_ids: list[str] | None = None) -> list[RetrievedChunk]:
         """Semantic-only vector search."""
@@ -464,7 +480,7 @@ class VectorStore:
                         doc_id=row["doc_id"], filename=row["filename"],
                         doc_type=row["doc_type"], chunk_index=row["chunk_index"],
                         start_char=row.get("start_char", 0), acl_groups=row["acl_groups"],
-                        category=row.get("category", ""), page=row.get("page"),
+                        category=row.get("category", ""), page=row.get("page"), page_end=row.get("page_end"),
                         speaker=row.get("speaker"), utterance_type=row.get("utterance_type"),
                         content_type=row.get("content_type") or "text",
                         figure_id=row.get("figure_id"), figure_kind=row.get("figure_kind"),

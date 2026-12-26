@@ -38,9 +38,9 @@ class ExtractedPdf:
     figure_records: list = field(default_factory=list)
 
 
-def normalize_grid(raw_rows: list[list], sheet_name: str) -> SheetGrid:
+def normalize_grid(raw_rows: list[list], sheet_name: str, page: int | None = None) -> SheetGrid:
     """Coerce a raw extracted table into a SheetGrid: None -> "", drop
-    fully-empty rows and fully-empty columns."""
+    fully-empty rows and fully-empty columns. ``page`` is the PDF page, from 1."""
     rows = [["" if c is None else str(c).strip() for c in row] for row in raw_rows]
     rows = [r for r in rows if any(c != "" for c in r)]
     if not rows:
@@ -49,7 +49,7 @@ def normalize_grid(raw_rows: list[list], sheet_name: str) -> SheetGrid:
     rows = [r + [""] * (width - len(r)) for r in rows]   # pad ragged rows
     keep = [i for i in range(width) if any(r[i] != "" for r in rows)]
     rows = [[r[i] for i in keep] for r in rows]
-    return SheetGrid(sheet_name=sheet_name, rows=rows)
+    return SheetGrid(sheet_name=sheet_name, rows=rows, row_pages=[page] * len(rows) if page else [])
 
 
 def stitch_tables(grids: list[SheetGrid]) -> list[SheetGrid]:
@@ -62,8 +62,10 @@ def stitch_tables(grids: list[SheetGrid]) -> list[SheetGrid]:
             continue
         if out and out[-1].rows and out[-1].rows[0] == g.rows[0]:
             out[-1].rows.extend(g.rows[1:])      # append data rows, drop dup header
+            out[-1].row_pages.extend(g.row_pages[1:])
         else:
-            out.append(SheetGrid(sheet_name=g.sheet_name, rows=[list(r) for r in g.rows]))
+            out.append(SheetGrid(sheet_name=g.sheet_name, rows=[list(r) for r in g.rows],
+                                 row_pages=list(g.row_pages)))
     return out
 
 
@@ -119,7 +121,8 @@ def _page_tables(page, page_no: int) -> tuple[list[SheetGrid], list[tuple]]:
             logger.info("PDF page %s: inferred table columns split words; retaining original prose", page_no)
             continue
         raw = table.extract()
-        g = normalize_grid(raw, sheet_name=f"p{page_no}_table{n}")
+        # The model sees this name, so it counts pages from 1 like a PDF viewer.
+        g = normalize_grid(raw, sheet_name=f"page{page_no + 1}_table{n + 1}", page=page_no + 1)
         if g.rows:
             # Check integrity on the RAW table (before normalize pads it), so a
             # sheared/mis-aligned extraction is visible rather than silently
@@ -224,7 +227,7 @@ def _page_prose(page, table_bboxes: list[tuple]) -> str:
         filtered.close()
 
 
-def _html_to_grid(html: str, sheet_name: str) -> SheetGrid | None:
+def _html_to_grid(html: str, sheet_name: str, page: int | None = None) -> SheetGrid | None:
     """Parse an unstructured Table element's text_as_html into a SheetGrid."""
     from html.parser import HTMLParser
 
@@ -244,7 +247,7 @@ def _html_to_grid(html: str, sheet_name: str) -> SheetGrid | None:
             if self._in: self._cell.append(data)
 
     p = _T(); p.feed(html or "")
-    g = normalize_grid(p.rows, sheet_name)
+    g = normalize_grid(p.rows, sheet_name, page)
     return g if g.rows else None
 
 
@@ -285,7 +288,7 @@ def _extract_scanned_page(path: Path, page_no: int):
         cat = getattr(el, "category", "")
         if cat == "Table":
             html = getattr(getattr(el, "metadata", None), "text_as_html", None)
-            g = _html_to_grid(html, f"p{page_no}_ocr{n}") if html else None
+            g = _html_to_grid(html, f"page{page_no + 1}_ocr{n + 1}", page_no + 1) if html else None
             if g:
                 grids.append(g); n += 1
         else:
