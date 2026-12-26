@@ -568,6 +568,10 @@ Services:
 
 ### OpenWebUI Integration
 
+**For chatting with documents, use [Sauron as a model in Open WebUI](docs/openwebui-model.md).** People see
+Sauron's checked answer with its sources and diagrams, on a standard Open WebUI install. The MCP connection below
+suits people who want Open WebUI's own model to use Sauron as one of several tools.
+
 To connect with an **API key, username, and groups without a shared JWT secret**,
 check **Trust OpenWebUI user headers** in Sauron's **Settings -> All Settings** (enabled by default)
 (or set `MCP_OPENWEBUI_TRUST_HEADERS=true`). In OpenWebUI, use MCP Streamable

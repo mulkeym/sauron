@@ -56,6 +56,11 @@ If none of the session headers are set, Sauron mints a UUID for that question
 only. Demo chat and OpenWebUI should forward their chat/session id when they
 have one. See the [session-headers design](superpowers/specs/2026-08-15-llm-session-headers-design.md).
 
+## Open WebUI model connection
+
+To offer Sauron in the Open WebUI model list, create its own application such as `openwebui-model` and follow
+[Use Sauron as a model in Open WebUI](openwebui-model.md).
+
 ## OpenWebUI native MCP application
 
 Create a dedicated application such as `openwebui-mcp` and generate a key for

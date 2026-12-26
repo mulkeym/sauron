@@ -1,0 +1,96 @@
+# Use Sauron as a model in Open WebUI
+
+People pick **sauron** in the Open WebUI model list and ask questions about your documents. Sauron's checked answer is shown as it was written, with numbered sources and the relevant diagrams beside the text. It works with a standard Open WebUI install and was built against version 0.14.3.
+
+Use this instead of the [MCP tool connection](MCP_OPENAPI_SETUP.md) when people mainly want answers from documents. With the tool connection, Open WebUI's own model rewrites Sauron's answer and can drop sources, commands or diagrams.
+
+## Before you start
+
+- Open WebUI's **server** must be able to reach Sauron. People's browsers don't need to.
+- In Sauron, **Trust OpenWebUI user headers** must be on (**Settings → All Settings**). It is on by default.
+- Group names in Open WebUI must match the groups on your Sauron documents exactly, including capitals. They can contain accents but not commas.
+
+## 1. Create a key in Sauron
+
+In **Settings → Security → Applications & API Keys**, add an application such as `openwebui-model`, generate a key and copy it. It is shown once.
+
+Anyone who has this key can ask as any user, so keep it on the Open WebUI server. Don't reuse it for other apps.
+
+## 2. Add the connection in Open WebUI
+
+In **Admin Panel → Settings → Connections**, add an OpenAI API connection:
+
+| Field | Value |
+|---|---|
+| URL | `http://<sauron-address>:8880/v1` |
+| Auth | **None** |
+| Headers | The text below, with your key |
+
+```json
+{
+  "X-API-Key": "<application key>",
+  "X-Sauron-Username": "{{USER_EMAIL}}",
+  "X-Sauron-User-Groups": "{{USER_GROUPS}}",
+  "X-Sauron-Task": "{{TASK}}",
+  "X-OpenWebUI-Chat-Id": "{{CHAT_ID}}"
+}
+```
+
+Copy the parts in double braces exactly. Open WebUI fills them in for each question. All five are needed:
+
+| Header | What it does |
+|---|---|
+| `X-API-Key` | Proves the request comes from your Open WebUI |
+| `X-Sauron-Username` | Records who asked |
+| `X-Sauron-User-Groups` | Limits answers to documents that person may read |
+| `X-Sauron-Task` | Turns on progress, sources, diagrams and follow-up questions. It also stops chat titles from searching your documents |
+| `X-OpenWebUI-Chat-Id` | Keeps the questions of one chat together in model server logs |
+
+Auth must be **None**. Any other choice sends an `Authorization` header, and Sauron then ignores the user and group headers and refuses the request.
+
+## 3. Give people access
+
+Open WebUI shows a new model to administrators only. In **Admin Panel → Settings → Models**, open **sauron** and share it with the groups that should use it.
+
+On the same page:
+
+- Leave **Citations** and **Status Updates** on. They show the sources and the progress.
+- Turn **File Upload** and **Vision** off. Sauron answers from the documents stored in Sauron. It can't read pictures, and text from an attached file would be mixed into the search.
+
+## 4. Turn on diagrams
+
+1. On the Open WebUI server, set `ENABLE_CHAT_RESPONSE_BASE64_IMAGE_URL_CONVERSION=true` and restart it.
+2. In Sauron, turn on **Send diagrams to Open WebUI** (**Settings → All Settings**, or `OPENWEBUI_INLINE_DIAGRAMS=true`).
+
+Do them in that order. Without the first step, each diagram is stored in the chat as very long text, which makes chats slow.
+
+Open WebUI saves the diagrams with the chat, so they are still there when it is reopened. That also means a person keeps the diagrams already in their chats if they later lose access to the document. If that isn't acceptable, leave this setting off. Sauron then uses [expiring links](inline-diagrams.md) if you have set them up.
+
+## 5. Check it
+
+Sign in as someone who is **not** an administrator, start a new chat with **sauron**, and ask something your documents answer. You should see:
+
+1. Progress: "Reading your question", "Searching your documents", "Writing and checking the answer".
+2. The whole answer at once, with numbered sources. Selecting one shows the passage.
+3. Any relevant diagram, right after the paragraph it belongs to.
+
+Then ask a follow-up such as "explain step 2". Finally, ask the same question as someone in a different group. They should get nothing from documents they can't read.
+
+## Good to know
+
+- **The answer appears all at once** because Sauron checks it against the sources first. This can take a minute or two with a model that thinks at length. **Settings → Models → Thinking level** can shorten it; see [thinking](thinking.md).
+- **Follow-up questions** are rewritten as complete questions before searching. Earlier answers only help Sauron understand what is being asked. They are never used as evidence.
+- **Stop** ends the search and any later steps. A model request that is already running finishes on the model server.
+- **Other apps** can use the same address without `X-Sauron-Task`. They get the answer and sources as plain Markdown, and can set `"stream": true`.
+
+## If something is wrong
+
+| What you see | Likely cause |
+|---|---|
+| **sauron** isn't in the list for some people | The model isn't shared with their group (step 3) |
+| Error 403 | The key is wrong, revoked, or its application is inactive |
+| Error 401 | Auth isn't **None**, or `X-Sauron-Username` is missing |
+| "I could not find any relevant information" for everyone but administrators | Group names don't match, or the person is in no group |
+| No progress and sources as plain text at the end | `X-Sauron-Task` is missing or misspelled |
+| Chat titles look like answers from your documents | `X-Sauron-Task` is missing or misspelled |
+| Very long text instead of a diagram | `ENABLE_CHAT_RESPONSE_BASE64_IMAGE_URL_CONVERSION` isn't on (step 4) |
