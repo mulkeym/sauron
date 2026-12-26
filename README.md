@@ -534,8 +534,9 @@ and extraction behavior; it does not reduce the image's total size.
 
 - **Base:** [Wolfi](https://github.com/wolfi-dev) (`cgr.dev/chainguard/wolfi-base`,
   glibc, continuously patched) with Python 3.13, pinned by digest via the
-  `WOLFI_IMAGE` build arg; the runtime stage runs `apk upgrade`. Mirror the base
-  image for air-gapped builds.
+  `WOLFI_IMAGE` build arg; the runtime stage runs `apk upgrade`. That doesn't
+  update the base's own OpenSSL and glibc, so bump the digest regularly. Mirror
+  the base image for air-gapped builds.
 - **Source-built Python packages:** `pikepdf` and OpenCV are compiled against
   Wolfi's patched libraries (`docker/source-built-wheels.txt`), because their
   PyPI wheels bundle outdated native copies (libjpeg-turbo 1.5.3; OpenSSL 1.1.1k,

@@ -1,10 +1,15 @@
 # Base image: Wolfi (glibc, rolling, continuously patched). Debian's slim
 # images carried ~300 Critical/High/Medium OS findings with no fix available;
 # the same package set on Wolfi scans clean. Override with a digest-pinned
-# mirror copy for reproducible/air-gapped builds. Pinned by digest (bump it
-# periodically). The runtime stage runs `apk upgrade`, so every shipped package
-# comes from the current Wolfi repository with the latest security fixes.
-ARG WOLFI_IMAGE=cgr.dev/chainguard/wolfi-base@sha256:08df5982c3d27e70a4ce1607e3bb9af09d746f8722cf135a7694afef879fc5a2
+# mirror copy for reproducible/air-gapped builds.
+#
+# Pinned by digest: bump it periodically. Packages added below come from the
+# current Wolfi repository, but the base locks its own libraries (glibc,
+# OpenSSL, zlib) to exact versions, which `apk upgrade` leaves alone. Only a new
+# digest updates those. If the base falls too far behind, new packages stop
+# working with it: the 2026-09 base's OpenSSL 4.0.2 has no SHA-224, which pip
+# needs, and the 2026-12 Python package has no copy of its own.
+ARG WOLFI_IMAGE=cgr.dev/chainguard/wolfi-base@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc
 
 # Stage 0: native document renderers that Wolfi does not package:
 #   - Inkscape 1.4.x (EMF -> PNG), with the gtkmm-3 C++ binding stack it needs
