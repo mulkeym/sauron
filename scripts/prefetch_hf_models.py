@@ -27,6 +27,9 @@ import time
 import traceback
 from pathlib import Path
 
+# Run as a file during the image build, so the project folder isn't on the path.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 # Markers consumed by scripts/entrypoint.sh
 _READY_MARKER = Path("/app/.pdf_models_ready")
 _FAILED_MARKER = Path("/app/.pdf_models_prefetch_failed")
@@ -195,7 +198,9 @@ def _download_snapshots(attempts: int) -> None:
 
 
 def _load_sentence_transformers(attempts: int, *, local_only: bool = False) -> None:
-    from sentence_transformers import SentenceTransformer, CrossEncoder
+    from sentence_transformers import CrossEncoder
+
+    from src.ingestion.embedding_model import load_embedding_model
 
     seen: set[str] = set()
     for mid in _ST_MODELS:
@@ -215,12 +220,7 @@ def _load_sentence_transformers(attempts: int, *, local_only: bool = False) -> N
                     flush=True,
                 )
             else:
-                m = SentenceTransformer(
-                    model_id,
-                    device="cpu",
-                    trust_remote_code=True,
-                    local_files_only=local_only,
-                )
+                m = load_embedding_model(model_id, local_files_only=local_only)
                 _ = m.encode(["warmup"], show_progress_bar=False)
                 dim = (
                     m.get_embedding_dimension()

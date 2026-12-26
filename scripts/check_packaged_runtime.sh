@@ -40,12 +40,15 @@ outdated = [n for n in bundled if re.search(r"^lib(ssl|crypto)\b.*\.so\.1\.|^lib
 assert not outdated, f"outdated bundled native libraries: {outdated}"
 '
 # The offline embedding model (remote code via transformers' module cache)
-# must load as the unprivileged user.
+# must load as the unprivileged user. Batched with a longer text, a short one
+# is padded, and must still get the vector it gets on its own.
 docker run --rm --network none --entrypoint python "$image" -c '
 import os
-from sentence_transformers import SentenceTransformer
-model = SentenceTransformer(os.environ["EMBEDDING_MODEL_NAME"], trust_remote_code=True, device="cpu")
-assert model.encode(["non-root smoke"]).shape[-1] > 0
+from src.ingestion.embedding_model import load_embedding_model
+model = load_embedding_model(os.environ["EMBEDDING_MODEL_NAME"])
+alone = model.encode(["non-root smoke"], normalize_embeddings=True)[0]
+padded = model.encode(["non-root smoke", "a much longer passage " * 40], normalize_embeddings=True)[0]
+assert alone @ padded > 0.9999, f"padding changes the vector: {alone @ padded}"
 '
 docker run -d --name "$container" --network none \
   -e API_KEYS=release-smoke-key -e JWT_SECRET_KEY=release-smoke-jwt \
