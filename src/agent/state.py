@@ -22,6 +22,22 @@ def _merge_chunks(existing: list[RetrievedChunk], new: list[RetrievedChunk]) -> 
     return merged
 
 
+def _merge_warnings(existing: list[str], new: list[str]) -> list[str]:
+    """Keep every step's warnings, once each. A later step never hides an earlier one's."""
+    return list(dict.fromkeys([*(existing or []), *(new or [])]))
+
+
+def accumulate(state: dict, update: dict) -> None:
+    """Apply one step's output to a state followed from the graph's stream, the way
+    the graph itself does."""
+    merged = {
+        "retrieved_chunks": _merge_chunks(state.get("retrieved_chunks", []), update.get("retrieved_chunks", [])),
+        "warnings": _merge_warnings(state.get("warnings", []), update.get("warnings", [])),
+    }
+    state.update(update)
+    state.update(merged)
+
+
 class QueryType(StrEnum):
     PROCEDURE = "procedure"
     TROUBLESHOOTING = "troubleshooting"
@@ -48,7 +64,9 @@ class AgentState(TypedDict, total=False):
     reformulated_query: str  # alternative query for retry
     answer: str
     citations: list[Citation]
-    warnings: list[str]
+    warnings: Annotated[list[str], _merge_warnings]
+    read_in_full: list[str]  # doc_ids a broad question read to the end
+    relevant_doc_ids: list[str]  # doc_ids that reading found something in
     answer_profile: dict  # immutable request snapshot of one published/draft profile
     response_kind: str  # answer, clarification, or insufficient_evidence
     conversation: list[dict]
@@ -58,7 +76,7 @@ class AgentState(TypedDict, total=False):
     graph_retrieval_hints: list[dict]
     graph_retrieval_trace: dict
     technical_coverage: dict
-    technical_context_keys: list[str]  # bounded original neighbors retained through final reranking
+    technical_context_keys: list[str]  # original passages that lead the evidence whatever their score
     preview: bool
     preview_evidence: list[dict]
     skip_graph: bool

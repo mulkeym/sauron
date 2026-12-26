@@ -107,7 +107,7 @@ async def retrieve_sweep(state: AgentState, vector_store: VectorStore, top_k: in
 
     # Step 2: Retrieve large-tier chunks from relevant documents in parallel
     async def get_doc(doc_id):
-        chunks = await asyncio.to_thread(vector_store.get_chunks_by_doc, doc_id, 200, "large")
+        chunks = await asyncio.to_thread(vector_store.get_chunks_by_doc, doc_id, None, "large")
         if not chunks:
             chunks = await asyncio.to_thread(vector_store.get_chunks_by_doc, doc_id)
         return chunks

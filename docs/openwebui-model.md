@@ -80,6 +80,9 @@ Then ask a follow-up such as "explain step 2". Finally, ask the same question as
 
 - **The answer appears all at once** because Sauron checks it against the sources first. This can take a minute or two with a model that thinks at length. **Settings → Models → Thinking level** can shorten it; see [thinking](thinking.md).
 - **Changing the model Sauron uses:** choose it in **Settings → Models** and select **Test Connection** before you save. That asks the chosen model a short question the way Sauron does. If the model refuses an optional setting, such as a fixed seed, Sauron leaves it out and carries on. Passages from your documents are sent to whichever model you choose, so check where it runs first.
+- **Broad questions**, such as "compare every site", make Sauron read each matching document to the end, in sections. It then answers from the passages where it found something. This takes longer than a question about one fact.
+- **Evidence limitations** at the end of an answer lists anything that could not be read or included. If the model runs out of room for the answer, you get an error, never half an answer. The room is **Settings → Retrieval & Processing → Max Output Tokens**.
+- **If the model server is briefly busy or restarting**, Sauron waits a few seconds and asks again, up to three times.
 - **Follow-up questions** are rewritten as complete questions before searching. Earlier answers only help Sauron understand what is being asked. They are never used as evidence.
 - **Stop** ends the search and all later steps. If the model is writing at that moment, that one request finishes on the model server and its result is thrown away.
 - **Nothing loads from other sites.** Sauron sends sources without web addresses, and turns any outside picture in an answer or passage into a plain link.
@@ -91,6 +94,7 @@ Then ask a follow-up such as "explain step 2". Finally, ask the same question as
 |---|---|
 | **sauron** isn't in the list for some people | The model isn't shared with their group (step 3) |
 | Every answer fails after a model change | The model refuses something Sauron needs. **Settings → Models → Test Connection** shows its reason |
+| "Some documents were not read to the end" | The model failed or was too slow for part of a document. Ask again, or ask about fewer documents |
 | Error 403 | The key is wrong, revoked, or its application is inactive |
 | Error 401 | Auth isn't **None**, or `X-Sauron-Username` is missing |
 | "I could not find enough usable evidence in the documents you have access to" for some people | Their group names don't match the documents, or they are in no group |

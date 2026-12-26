@@ -31,13 +31,17 @@ def literal_spans(text):
         yield match[1] or match[2], bool(match[1])
 
 
-def unsupported_quotes(answer, citations, question=""):
+def unsupported_quotes(answer, citations, question="", documents=None):
+    """Quotations not found in the original they cite. ``documents`` holds, by
+    evidence ID, the original passages that a cited set of notes was taken from."""
     # Mermaid strings are generated drawing syntax, not asserted verbatim quotes.
     # Other code (especially commands) remains subject to literal validation.
     answer = re.sub(r"(?m)^\s*(`{3,}|~{3,})mermaid[^\n]*\n[\s\S]*?^\s*\1\s*$", "", answer)
     by_id = {c.evidence_id: c for c in citations}
     normalized = {eid: normalize_quote(primary_text(c.snippet)) for eid, c in by_id.items()
                   if c.source_kind in {"document", "query_result"}}
+    normalized.update({eid: "\n".join(normalize_quote(primary_text(text)) for text in texts)
+                       for eid, texts in (documents or {}).items()})
     failures = []
     for paragraph in re.split(r"\n\s*\n", answer):
         ids = set(re.findall(r"\[(E[A-Za-z0-9_-]+)\]", paragraph))

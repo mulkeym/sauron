@@ -1,7 +1,7 @@
 """Map-Reduce strategy for exhaustive queries spanning many documents.
 
-Map:    Extract relevant data from each document individually
-Reduce: Combine all extractions into a final answer
+Map:    Extract relevant data from each document individually, section by section
+Reduce: Combine the extractions if they are too long for the answer
 
 This avoids the problem of dumping 100+ chunks into one LLM call
 where details get lost in the noise.
@@ -9,8 +9,13 @@ where details get lost in the noise.
 import asyncio
 import logging
 import math
+import time
+from itertools import chain, zip_longest
 
-from src.agent.state import AgentState
+from src.agent.state import AgentState, chunk_key
+from src.agent.strategies.document_reading import (
+    cite_passages, condense, labelled, read_section, sections, unread_warning,
+)
 from src.generation.llm_client import generate, LLMConnectionError
 from src.ingestion.embedder import embed_query
 from src.retrieval.feedback import get_feedback_boosts
@@ -22,14 +27,19 @@ logger = logging.getLogger(__name__)
 MAP_PROMPT = """Extract ONLY the information relevant to this question from the document below.
 If the document contains no relevant information, respond with "NO_RELEVANT_DATA".
 Be specific — include names, amounts, dates, locations, and contract numbers.
+After each item, name the passage it came from, in the form [Passage 3].
+A passage number is not a page number. Give a page only where the document's own text states it.
+This may be one section of a longer document, so don't comment on what is missing from it.
 
 Question: {question}
 
 Document ({filename}):
 {content}"""
 
-REDUCE_PROMPT = """Combine these per-document extractions into a complete, thorough answer.
-Include ALL items found — do not summarize or omit any. Cite the source filename for each item.
+REDUCE_PROMPT = """Combine these per-document extractions into one shorter set of notes.
+Include ALL items found — do not omit any. Shorten by removing repetition and extra wording.
+Cite the source filename for each item, and keep the [E...] reference that follows it.
+Keep the result under {target} characters.
 
 Question: {question}
 
@@ -126,14 +136,6 @@ def _classify_failure(exc: Exception) -> str:
     return "transient" if isinstance(exc, LLMConnectionError) else "permanent"
 
 
-def _cap_content(content: str, budget: int) -> str:
-    """Truncate per-document MAP content to a char budget so no single call can
-    run to the request timeout."""
-    if len(content) > budget:
-        return content[:budget] + "\n... [truncated]"
-    return content
-
-
 async def _prefilter_by_summary(summaries, question, judge, concurrency: int) -> list:
     """Keep doc_ids whose summary a cheap judge deems relevant.
 
@@ -155,7 +157,7 @@ async def _prefilter_by_summary(summaries, question, judge, concurrency: int) ->
 
 async def _map_documents(doc_ids, map_one, concurrency: int, retry_concurrency: int, max_retries: int = 1):
     """Run ``map_one`` over ``doc_ids``, re-attempting only *transient* failures
-    before returning.
+    before returning. An id may stand for one section of a document.
 
     ``map_one(doc_id)`` must return a dict with a ``status`` of ``"ok"``,
     ``"empty"`` (read fine, no relevant content), or ``"failed"``. A failed
@@ -182,7 +184,7 @@ async def _map_documents(doc_ids, map_one, concurrency: int, retry_concurrency: 
     retries = 0
     while retryable and retries < max_retries:
         retries += 1
-        logger.info(f"Map-reduce: retrying {len(retryable)} transient-failure docs (attempt {retries}) at concurrency {retry_concurrency}")
+        logger.info(f"Map-reduce: retrying {len(retryable)} transient failures (attempt {retries}) at concurrency {retry_concurrency}")
         retry_results = await run(retryable, retry_concurrency)
         for r in retry_results:
             by_id[r["doc_id"]] = r
@@ -198,6 +200,9 @@ async def retrieve_map_reduce(
     top_k: int = 500,
 ) -> dict:
     """Map-reduce: extract from each doc individually, then combine."""
+    from src.config import settings as _settings
+    # Start no more reading after half the time allowed, so there is still time to answer.
+    read_until = time.monotonic() + _settings.async_query_timeout_seconds / 2
     question = state["question"]
     from src.agent.profiles import retrieval_limit
     top_k = retrieval_limit(state, "discovery", top_k)
@@ -372,8 +377,6 @@ async def retrieve_map_reduce(
     for did in relevant_doc_ids:
         logger.info(f"  - {doc_filenames.get(did, did)}")
 
-    from src.config import settings as _settings
-
     # Pre-MAP relevance gate: a cheap YES/NO judgment on each doc's summary so
     # we don't spend a full extraction call on clearly-irrelevant docs. Docs
     # without a summary, and date-matched docs, bypass the gate. The gate fails
@@ -395,6 +398,7 @@ async def retrieve_map_reduce(
                 ),
                 temperature=0.0,
                 max_tokens=4,
+                extend=False,  # a model that thinks first gives no verdict, and the document is read
             )
             return verdict.strip().upper().startswith("Y")
 
@@ -404,161 +408,126 @@ async def retrieve_map_reduce(
         relevant_doc_ids = [d for d in relevant_doc_ids if d in kept or d in gate_exempt]
         logger.info(f"Map-reduce: pre-MAP relevance gate kept {len(relevant_doc_ids)}/{before} docs")
 
-    # Step 2: MAP — extract relevant data from each document in parallel
-    async def map_document(doc_id: str) -> dict:
-        chunks = await asyncio.to_thread(
-            vector_store.get_chunks_by_doc, doc_id, 200, "large"
-        )
-        if not chunks:
-            return {"doc_id": doc_id, "filename": doc_filenames.get(doc_id, "unknown"), "extraction": "", "status": "empty"}
+    # Step 2: MAP — extract relevant data from every section of each document in parallel
+    fetch_gate = asyncio.Semaphore(8)
 
-        filename = chunks[0].metadata.filename
-        content = "\n\n".join(c.text for c in chunks)
+    async def fetch(doc_id):
+        async with fetch_gate:
+            return await asyncio.to_thread(vector_store.get_chunks_by_doc, doc_id, None, "large")
 
-        # Truncate if too long for a single LLM call
-        content = _cap_content(content, _settings.map_doc_char_budget)
+    passages = dict(zip(relevant_doc_ids, await asyncio.gather(*[fetch(d) for d in relevant_doc_ids])))
+    texts = {(did, i): text for did in relevant_doc_ids
+             for i, text in enumerate(sections(passages[did], _settings.map_doc_char_budget))}
+    totals = {did: sum(1 for d, _ in texts if d == did) for did in relevant_doc_ids}
+    out_of_time = False
 
-        try:
-            extraction = await asyncio.to_thread(
+    async def map_section(key) -> dict:
+        nonlocal out_of_time
+        doc_id, index = key
+        filename = passages[doc_id][0].metadata.filename
+        result = {"doc_id": key, "extraction": "", "complete": False}
+        if time.monotonic() >= read_until:
+            out_of_time = True
+            return {**result, "status": "failed", "failure_kind": "permanent"}
+        part = f"{filename}, section {index + 1} of {totals[doc_id]}" if totals[doc_id] > 1 else filename
+
+        async def extract(text):
+            return await asyncio.to_thread(
                 generate,
                 system_prompt="You extract specific data from documents. Be thorough and precise.",
-                user_prompt=MAP_PROMPT.format(
-                    question=question,
-                    filename=filename,
-                    content=content,
-                ),
+                user_prompt=MAP_PROMPT.format(question=question, filename=part, content=text),
                 temperature=0.0,
                 max_tokens=8192,
             )
+        try:
+            extraction, complete = await read_section(texts[key], extract)
         except Exception as e:
             # A timeout/error is NOT "no data" — flag its kind so transient
             # failures are retried and permanent ones (timeouts) are reported
             # instead of being re-run into another timeout.
             kind = _classify_failure(e)
-            logger.warning(f"Map {kind} failure for {filename}: {e}")
-            return {"doc_id": doc_id, "filename": filename, "extraction": "", "status": "failed", "failure_kind": kind}
-
-        if "NO_RELEVANT_DATA" in extraction:
-            return {"doc_id": doc_id, "filename": filename, "extraction": "", "status": "empty"}
-        return {"doc_id": doc_id, "filename": filename, "extraction": extraction.strip(), "status": "ok"}
+            logger.warning(f"Map {kind} failure for {part}: {e}")
+            return {**result, "status": "failed", "failure_kind": kind}
+        return {**result, "extraction": extraction, "complete": complete, "status": "ok" if extraction else "empty"}
 
     # Run MAP with a retry queue: only *transient* failures are re-attempted (at
     # full concurrency) before reduce. Permanent failures (timeouts) are reported,
-    # not re-run, so a too-large doc can't waste a second full timeout.
-    map_results, still_failed = await _map_documents(
-        relevant_doc_ids,
-        map_document,
+    # not re-run, so a too-large section can't waste a second full timeout.
+    map_results, _ = await _map_documents(
+        list(texts),
+        map_section,
         concurrency=_settings.llm_concurrency,
         retry_concurrency=_settings.llm_concurrency,  # full concurrency; only transient failures are retried
         max_retries=1,
     )
+    by_section = {r["doc_id"]: r for r in map_results}
 
-    valid_extractions = [r for r in map_results if r["status"] == "ok"]
-    logger.info(f"Map-reduce: {len(valid_extractions)}/{len(map_results)} documents had relevant data")
-    for r in map_results:
-        logger.info(f"  [{r['status'].upper()}] {r['filename']}")
+    from src.agent.synthesizer import _evidence_id
+    notes, read_in_full, unread, cited = [], [], [], {}
+    for did in relevant_doc_ids:
+        total = totals[did]
+        if not total:
+            # A spreadsheet has rows instead of passages, and those are searched
+            # separately. A document with nothing stored at all could not be read.
+            if not await asyncio.to_thread(vector_store.get_chunks_by_doc, did, 1):
+                unread.append((doc_filenames.get(did, did), 0, 1))
+            continue
+        name = passages[did][0].metadata.filename
+        read = [by_section[did, i] for i in range(total)]
+        complete = sum(r["complete"] for r in read)
+        if complete == total:
+            read_in_full.append(did)
+        else:
+            unread.append((name, complete, total))
+        text = "\n\n".join(r["extraction"] for r in read if r["extraction"])
+        if text:
+            text, used = cite_passages(text, [_evidence_id(repr(chunk_key(c)), c.text) for c in passages[did]])
+            cited[did] = [passages[did][i] for i in used]
+            notes.append((name, text if complete == total else f"(Only {complete} of {total} sections were read.)\n{text}"))
+        logger.info(f"  {name}: read {complete}/{total} sections, {len(text):,} characters of notes")
+    logger.info(f"Map-reduce: {len(notes)}/{len(relevant_doc_ids)} documents had relevant data")
 
-    # Build a user-visible notice for docs that could not be analyzed even
-    # after retry, so an incomplete answer never looks like a complete one.
-    incomplete_note = ""
-    if still_failed:
-        failed_names = [doc_filenames.get(d, d) for d in still_failed]
-        logger.warning(f"Map-reduce: {len(still_failed)} docs could not be analyzed after retry: {failed_names}")
-        shown = ", ".join(failed_names[:10]) + ("..." if len(failed_names) > 10 else "")
-        incomplete_note = (
-            f"⚠️ NOTE: {len(still_failed)} document(s) could not be analyzed "
-            f"(LLM timeouts/errors) and are NOT reflected in this answer; results may be "
-            f"incomplete: {shown}\n\n"
+    # An incomplete answer must never look like a complete one.
+    warnings = []
+    if unread:
+        warnings.append(unread_warning(unread, out_of_time))
+        logger.warning(f"Map-reduce: {warnings[0]}")
+
+    # Step 3: REDUCE — combine the notes if they would leave no room for original passages
+    async def combine(text, target):
+        return await asyncio.to_thread(
+            generate,
+            system_prompt="You combine document extractions into comprehensive notes. Include ALL items — do not omit any. Cite source filenames.",
+            user_prompt=REDUCE_PROMPT.format(question=question, extractions=text, target=target),
+            temperature=0.0,
+            max_tokens=_settings.llm_max_output_tokens,
         )
 
-    if not valid_extractions:
-        chunks = []
-        if incomplete_note:
-            chunks = [RetrievedChunk(
-                text=incomplete_note.strip(), score=1.0,
-                metadata=ChunkMetadata(
-                    doc_id="map-reduce", filename="map_reduce_synthesis",
-                    doc_type="synthesis", chunk_index=0, start_char=0, acl_groups=["ALL"],
-                ),
-            )]
-        return {
-            "retrieved_chunks": chunks,
-            "retrieval_attempts": state.get("retrieval_attempts", 0) + 1,
-            "warnings": [incomplete_note.strip()] if incomplete_note else [],
-            "doc_relevance": doc_relevance,
-        }
+    notes, cut = await condense(notes, int(_settings.llm_max_context * 0.6), combine, _settings.llm_concurrency)
+    if cut:
+        read_in_full = []
+        warnings.append("The notes from the documents were too long to use in full, so this answer may be "
+                        "incomplete. A narrower question will give a more complete answer.")
 
-    # Step 3: REDUCE — hierarchical reduce if extractions are too large
-    from src.config import settings as _cfg
-    MAX_REDUCE_CHARS = int(_cfg.llm_max_context * 0.6)  # 60% of context for reduce batches
-
-    extraction_text = "\n\n".join(
-        f"[{r['filename']}]:\n{r['extraction']}"
-        for r in valid_extractions
-    )
-
-    if len(extraction_text) > MAX_REDUCE_CHARS:
-        # Hierarchical reduce: batch extractions, reduce each batch, then combine
-        logger.info(f"Map-reduce: extraction too large ({len(extraction_text):,} chars), running hierarchical reduce")
-
-        # Split into batches that fit in the LLM context
-        batches = []
-        current_batch = []
-        current_size = 0
-        for r in valid_extractions:
-            entry = f"[{r['filename']}]:\n{r['extraction']}"
-            if current_size + len(entry) > MAX_REDUCE_CHARS and current_batch:
-                batches.append(current_batch)
-                current_batch = []
-                current_size = 0
-            current_batch.append(entry)
-            current_size += len(entry)
-        if current_batch:
-            batches.append(current_batch)
-
-        logger.info(f"Map-reduce: reducing {len(valid_extractions)} extractions in {len(batches)} batches")
-
-        # Reduce each batch in parallel
-        async def reduce_batch(batch_entries, batch_num):
-            batch_text = "\n\n".join(batch_entries)
-            try:
-                summary = await asyncio.to_thread(
-                    generate,
-                    system_prompt="You combine document extractions into a comprehensive summary. Include ALL items — do not omit any. Cite source filenames.",
-                    user_prompt=REDUCE_PROMPT.format(question=question, extractions=batch_text),
-                    temperature=0.0,
-                    max_tokens=8192,
-                )
-                return summary.strip()
-            except Exception as e:
-                logger.warning(f"Reduce batch {batch_num} failed: {e}")
-                return batch_text[:MAX_REDUCE_CHARS]  # fallback: return raw
-
-        batch_results = await asyncio.gather(
-            *[reduce_batch(b, i) for i, b in enumerate(batches)]
-        )
-        extraction_text = "\n\n".join(batch_results)
-        logger.info(f"Map-reduce: hierarchical reduce complete, {len(extraction_text):,} chars")
-
-    # Create a synthetic chunk containing the combined map results. Any
-    # incompleteness notice is prepended so synthesis carries it into the answer.
-    reduce_chunk = RetrievedChunk(
-        text=f"{incomplete_note}Map-Reduce Results ({len(valid_extractions)} documents processed):\n\n{extraction_text}",
-        score=1.0,
-        metadata=ChunkMetadata(
-            doc_id="map-reduce",
-            filename="map_reduce_synthesis",
-            doc_type="synthesis",
-            chunk_index=0,
-            start_char=0,
-            acl_groups=["ALL"],
-        ),
-    )
+    # The passages behind the notes go first in the evidence, one document at a time
+    # in turn, so that every document can be cited even if they don't all fit.
+    originals = [c for c in chain.from_iterable(zip_longest(*cited.values())) if c is not None]
+    for c in originals:
+        c.score = doc_relevance.get(c.metadata.doc_id, c.score)
 
     return {
-        "retrieved_chunks": [reduce_chunk],
+        "retrieved_chunks": [RetrievedChunk(
+            text=labelled(name, text), score=1.0,
+            metadata=ChunkMetadata(
+                doc_id="map-reduce", filename=name, doc_type="synthesis",
+                chunk_index=i, start_char=0, acl_groups=["ALL"],
+            ),
+        ) for i, (name, text) in enumerate(notes)] + originals,
+        "technical_context_keys": [repr(chunk_key(c)) for c in originals],
         "retrieval_attempts": state.get("retrieval_attempts", 0) + 1,
-        "warnings": [incomplete_note.strip()] if incomplete_note else [],
+        "warnings": warnings,
         "doc_relevance": doc_relevance,
         "feedback_boosts": feedback_boosts,
+        "read_in_full": read_in_full,
+        "relevant_doc_ids": list(cited),
     }

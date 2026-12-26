@@ -380,8 +380,8 @@ class VectorStore:
             c.score = base + norm + boosts.get(c.metadata.doc_id, 0.0)
         return chunks
 
-    def get_chunks_by_doc(self, doc_id: str, limit: int = 200, tier: str | None = None) -> list[RetrievedChunk]:
-        """Retrieve chunks for a document, optionally filtered by tier."""
+    def get_chunks_by_doc(self, doc_id: str, limit: int | None = 200, tier: str | None = None) -> list[RetrievedChunk]:
+        """Retrieve chunks for a document, optionally filtered by tier. ``limit=None`` returns all of them."""
         try:
             where = "doc_id = '" + doc_id.replace("'", "''") + "'"
             if tier:

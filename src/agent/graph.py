@@ -1,7 +1,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from langgraph.graph import StateGraph, END
-from src.agent.state import AgentState, QueryType, chunk_key
+from src.agent.state import AgentState, QueryType, accumulate, chunk_key
 from src.agent.classifier import _classify_node_factory
 from src.agent.synthesizer import synthesize_answer
 from src.agent.strategies.lookup import retrieve_lookup
@@ -16,6 +16,9 @@ from src.generation.rag_chain import RAGResponse
 from src.retrieval.models import RetrievedChunk, ChunkMetadata
 from src.retrieval.vector_store import VectorStore
 from src.agent.profiles import active_snapshot, profile_for_state, retrieval_limit, structured_enabled
+
+
+GRAPH_UNAVAILABLE = "The knowledge graph could not be searched, so links it holds between documents may be missing."
 
 
 def _query_type_str(value) -> str:
@@ -73,6 +76,8 @@ async def _lookup_then_structured(retry_state, vector_store, schema_registry) ->
             result["sql_results"] = struct["sql_results"]
             result["structured_trace"] = struct.get("structured_trace")
             result.setdefault("retrieved_chunks", []).extend(struct.get("retrieved_chunks", []))
+        if struct.get("warnings"):
+            result["warnings"] = result.get("warnings", []) + struct["warnings"]
     return result
 
 
@@ -186,16 +191,16 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
                 result["structured_trace"] = struct_result["structured_trace"]
             if mr_result.get("feedback_boosts"):
                 result["feedback_boosts"] = mr_result["feedback_boosts"]
+            result["technical_context_keys"] = mr_result.get("technical_context_keys", [])
+            result["read_in_full"] = mr_result.get("read_in_full", [])
+            result["relevant_doc_ids"] = mr_result.get("relevant_doc_ids", [])
+            result["warnings"] = mr_result.get("warnings", []) + struct_result.get("warnings", [])
             # Add lightweight metadata context from documents not fully MAP'd
             try:
                 from src.api.routes_ingest import get_metadata_store
                 _ms = get_metadata_store()
                 sweep_doc_ids = {c.metadata.doc_id for c in sweep_result.get("retrieved_chunks", [])}
-                mr_doc_ids = set()
-                for c in mr_result.get("retrieved_chunks", []):
-                    if c.metadata.doc_id != "map-reduce":
-                        mr_doc_ids.add(c.metadata.doc_id)
-                extra_doc_ids = sweep_doc_ids - mr_doc_ids - {"map-reduce", "knowledge-graph"}
+                extra_doc_ids = sweep_doc_ids - set(result["read_in_full"])
                 if extra_doc_ids:
                     meta_parts = []
                     for did in list(extra_doc_ids)[:20]:
@@ -308,6 +313,8 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             ds_id = state.get("dataset_id", 0)
             result = await query_graph(question, mode="mix", user_groups=user_groups, dataset_id=ds_id, allowed_doc_ids=state.get("allowed_doc_ids"))
             kg_context = result.get("context", "")
+            if result.get("error"):
+                return {"warnings": [GRAPH_UNAVAILABLE]}
 
             if not kg_context or len(kg_context.strip()) < 20:
                 return {}
@@ -326,7 +333,7 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
         except Exception as e:
             import logging
             logging.getLogger("knowledge_graph").warning(f"Graph enrichment failed: {e}")
-            return {}
+            return {"warnings": [GRAPH_UNAVAILABLE]}
 
     graph.add_node("enrich", enrich_with_graph)
 
@@ -435,10 +442,7 @@ async def run_agent_streamed(
     async for event in graph.astream(initial_state, stream_mode="updates"):
         for node_name, node_output in event.items():
             if isinstance(node_output, dict):
-                from src.agent.state import _merge_chunks
-                merged = _merge_chunks(final_state.get("retrieved_chunks", []), node_output.get("retrieved_chunks", []))
-                final_state.update(node_output)
-                final_state["retrieved_chunks"] = merged
+                accumulate(final_state, node_output)
             # "classify" self-reports finer sub-steps via the injected progress
             # reporter; emitting its post-node label too would duplicate
             # "classifying question" in the timeline. Other nodes keep the label.
@@ -488,7 +492,7 @@ async def run_agent_with_trace(question: str, user_groups: list[str], vector_sto
             step_start = now
 
             if isinstance(node_output, dict):
-                result.update(node_output)
+                accumulate(result, node_output)
 
             # Capture metadata from node outputs
             if node_name == "classify":

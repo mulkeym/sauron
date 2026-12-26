@@ -424,7 +424,14 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
     from src.agent.quote_support import unsupported_quotes, has_source_quote, repair_quotation_punctuation
     answer = repair_quotation_punctuation(answer, citations)
     asked = state.get("typed_question") or state.get("question", "")
-    failures = unsupported_quotes(answer, citations, asked)
+    # Notes name no passage where the original didn't fit, so a quote cited to them
+    # is checked against the document they were taken from.
+    from src.agent.strategies.document_reading import SEVERAL
+    readable = set(state.get("read_in_full") or []) | set(state.get("relevant_doc_ids") or [])
+    failures = unsupported_quotes(answer, citations, asked, documents={
+        c.evidence_id: [x.text for x in state.get("retrieved_chunks", []) if x.metadata.doc_id in readable
+                        and (x.metadata.filename == c.filename or c.filename == SEVERAL)]
+        for c in citations if c.doc_id == "map-reduce"})
     if require_quotes and not has_source_quote(answer, asked, citations):
         failures.append({"quote": "", "evidence_ids": sorted(ids)})
     if failures:
@@ -478,6 +485,10 @@ class EvidencePack:
     aliases: dict[str, str] = field(default_factory=dict)
     citations: list[Citation] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+
+
+NOTES_LABEL = ("notes from reading the whole document. Paraphrase them, and cite the original passage "
+               "that follows an item where there is one")
 
 
 def _evidence_id(identity, text):
@@ -567,7 +578,9 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
     budget = max(0, settings.llm_max_context)
     used = 0
     omitted = 0
+    noted = 0  # passages that did not fit, from documents whose notes did
     derived_omitted = 0
+    read_in_full = set(state.get("read_in_full") or [])
     protected = {key: i for i, key in enumerate(state.get('technical_context_keys', []))}
     all_chunks = state.get("retrieved_chunks", [])
     chunks = _filter_relevant_chunks(all_chunks, state["question"])
@@ -578,7 +591,8 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
               or c.metadata.doc_id in synthetic]
     complete_figures = bool(re.search(r'\bmermaid\b', state['question'], re.I))
     native = native_figure_passages(chunks, complete=complete_figures)
-    if (native and re.search(r'\b(?:diagram|mermaid)\b', state['question'], re.I)
+    broad = any(c.metadata.doc_id == "map-reduce" for c in chunks)
+    if (native and not broad and re.search(r'\b(?:diagram|mermaid)\b', state['question'], re.I)
             and not re.search(r'\b(?:compare|versus|difference)\b', state['question'], re.I)):
         # A native diagram request should not drift into unrelated KG context.
         native_docs = {key[0] for key in native}
@@ -596,6 +610,10 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
     # Figures remain available as visual evidence, even without nearby prose.
     derived_budget = budget
     derived_used = 0
+    # Notes from reading whole documents cover more than the passages that fit, so
+    # keep room for them. The allowance is for each one's label.
+    reserved = 0 if technical and original_chars else min(budget, sum(
+        len(c.text) + len(c.metadata.filename) + len(NOTES_LABEL) + 60 for c in chunks if c.metadata.doc_id == "map-reduce"))
     urls = _source_urls({c.metadata.doc_id for c in chunks if c.metadata.doc_id not in synthetic})
     seen_native = set()
     for c in chunks:
@@ -618,19 +636,31 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
         if edition.get("family"):
             label += f"; document revision {edition.get('revision') or 'unknown'}; applicability {edition.get('applicability') or 'not stated'}"
         evidence_text = native_text if native_text is not None else c.text
+        if m.doc_id == "map-reduce":
+            label += "; " + NOTES_LABEL
+            # Originals are packed first, so a reference to one that didn't fit goes.
+            packed = {cited.evidence_id for cited in pack.citations}
+            evidence_text = re.sub(r" ?\[(E[0-9a-f]{12})\]", lambda ref: ref.group() if ref[1] in packed else "", evidence_text)
         part = label + "\n" + evidence_text
         required = len(part) + (2 if parts else 0)
         if kind == "derived" and (derived_used + required > derived_budget
                 or (technical and original_chars and m.content_type != "figure")):
             derived_omitted += 1
             continue
-        if used + required > budget:
-            omitted += 1
+        if used + required > (budget if m.doc_id == "map-reduce" else budget - reserved):
+            if m.doc_id == "map-reduce":
+                read_in_full = set()
+            if m.doc_id in read_in_full:
+                noted += 1
+            else:
+                omitted += 1
             continue
         parts.append(part)
         if native_text is not None:
             seen_native.add(figure_key)
         used += required
+        if m.doc_id == "map-reduce":
+            reserved = max(0, reserved - required)
         if kind == "derived":
             derived_used += required
         pack.citations.append(Citation(
@@ -674,6 +704,9 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             pack.warnings.append(f"Structured evidence includes {len(shown)} of {len(rows)} result rows.")
     if derived_omitted:
         pack.warnings.append("Supplemental generated context was limited to prioritize original source passages.")
+    if noted:
+        pack.warnings.append(f"The documents were too long to include word for word, so {noted} passages "
+                             "were read and used as notes.")
     if omitted:
         pack.warnings.append(f"Context budget excluded {omitted} retrieved passages; coverage may be incomplete.")
     pack.context = "\n\n".join(parts)
@@ -685,7 +718,11 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
         canonical = part[1:part.index("]")]
         alias = f"E{index}"
         pack.aliases[alias] = canonical
-        model_parts.append(f"[{alias}]" + part[part.index("]") + 1:])
+        body = part[part.index("]") + 1:]
+        if NOTES_LABEL in body.split("\n", 1)[0]:
+            names = {canonical: alias for alias, canonical in pack.aliases.items()}
+            body = re.sub(r"\[(E[0-9a-f]{12})\]", lambda ref: f"[{names.get(ref[1], ref[1])}]", body)
+        model_parts.append(f"[{alias}]" + body)
     pack.model_context = "\n\n".join(model_parts)
     return pack
 

@@ -109,3 +109,4 @@ async def test_hard_error_still_falls_back_to_map_reduce(monkeypatch):
     out = await analytical.retrieve_analytical(_state(), vector_store=object(), schema_registry=_Registry())
     assert out["retrieved_chunks"] == [{"id": "mr"}]
     assert out["structured_trace"]["status"] == "error"
+    assert structured.LOOKUP_FAILED in out["warnings"]

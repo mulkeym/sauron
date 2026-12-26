@@ -881,7 +881,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
             # Show map-reduce synthesis if present
             mr_chunks = [c for c in synthetic if c.metadata.doc_id == "map-reduce"]
             if mr_chunks:
-                mr_text = mr_chunks[0].text
+                mr_text = "\n\n".join(c.text for c in mr_chunks)
                 detail += f'<br><details open><summary style="cursor:pointer; font-weight:600;">Map-Reduce Extraction ({len(mr_text):,} chars)</summary><pre style="font-size:0.8rem; white-space:pre-wrap; max-height:500px; overflow-y:auto; background:#1e293b; color:#e2e8f0; padding:0.5rem; border-radius:4px;">{_h.escape(mr_text)}</pre></details>'
             return detail
         elif node_name == "enrich":
@@ -1155,11 +1155,8 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
                     step_start = now
                     if isinstance(node_output, dict):
-                        from src.agent.state import _merge_chunks
-                        merged = _merge_chunks(final_state.get("retrieved_chunks", []), node_output.get("retrieved_chunks", []))
-                        final_state.update(node_output)
-                        final_state["retrieved_chunks"] = merged
-
+                        from src.agent.state import accumulate
+                        accumulate(final_state, node_output)
 
             # Use the same synthesis and structured clarification contract as the
             # API and profile preview. Do not stream the model's JSON envelope.
@@ -1238,7 +1235,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
                     mr_chunks = [c for c in synthetic if c.metadata.doc_id == "map-reduce"]
                     if mr_chunks:
-                        mr_text = mr_chunks[0].text
+                        mr_text = "\n\n".join(c.text for c in mr_chunks)
                         detail += f'<br><details open><summary style="cursor:pointer; font-weight:600;">Map-Reduce Extraction ({len(mr_text):,} chars)</summary><pre style="font-size:0.8rem; white-space:pre-wrap; max-height:500px; overflow-y:auto; background:#1e293b; color:#e2e8f0; padding:0.5rem; border-radius:4px;">{html_mod.escape(mr_text)}</pre></details>'
                     return detail
                 elif step_name == "enrich":
@@ -1337,15 +1334,8 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                 all_doc_ids = {c.metadata.doc_id for c in chunks if c.metadata.doc_id not in SYNTHETIC_IDS}
                 metrics.docs_discovered = len(all_doc_ids)
 
-                # Check map-reduce results for MAP precision
-                mr_chunks = [c for c in chunks if c.metadata.doc_id == "map-reduce"]
-                if mr_chunks:
-                    mr_text = mr_chunks[0].text
-                    # Count "[filename]:" entries in map-reduce output
-                    import re
-                    mr_entries = re.findall(r'\[([^\]]+\.(?:md|pdf|docx))\]:', mr_text)
-                    metrics.docs_relevant = len(set(mr_entries))
-                    metrics.docs_map_read = metrics.docs_discovered  # approximate
+                metrics.docs_relevant = len(final_state.get("relevant_doc_ids") or [])
+                metrics.docs_map_read = len(final_state.get("read_in_full") or [])
 
                 # Extract step timings
                 for s in steps_data:
@@ -1366,27 +1356,13 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
                 cited_ids = [c.doc_id for c in citations]
 
-                # Build filename→doc_id map
-                fn_to_docid = {}
-                doc_fn_map = {}
-                for c in chunks:
-                    if c.metadata.doc_id not in SYNTHETIC_IDS:
-                        fn_to_docid[c.metadata.filename] = c.metadata.doc_id
-                        doc_fn_map[c.metadata.doc_id] = c.metadata.filename
+                doc_fn_map = {c.metadata.doc_id: c.metadata.filename for c in chunks
+                              if c.metadata.doc_id not in SYNTHETIC_IDS}
 
-                # Parse map-reduce to find relevant vs irrelevant docs
-                mr_relevant_ids = []
-                mr_irrelevant_ids = []
-                mr_chunks = [c for c in chunks if c.metadata.doc_id == "map-reduce"]
-                if mr_chunks:
-                    import re as _re
-                    mr_text = mr_chunks[0].text
-                    mr_filenames = set(_re.findall(r'\[([^\]]+\.(?:md|pdf|docx))\]:', mr_text))
-                    mr_relevant_ids = [fn_to_docid[fn] for fn in mr_filenames if fn in fn_to_docid]
-                    # Discovered docs NOT in MAP-relevant results = irrelevant
-                    # (Don't include cited_ids — citations come from sweep raw chunks too)
-                    relevant_set = set(mr_relevant_ids)
-                    mr_irrelevant_ids = [did for did in doc_fn_map if did not in relevant_set]
+                # A document is only irrelevant if all of it was read and nothing was found.
+                mr_relevant_ids = list(final_state.get("relevant_doc_ids") or [])
+                mr_irrelevant_ids = [did for did in final_state.get("read_in_full") or [] if did not in mr_relevant_ids]
+                if mr_relevant_ids or mr_irrelevant_ids:
                     import logging as _fb_log
                     _fb_log.getLogger(__name__).info(
                         f"Feedback: {len(mr_relevant_ids)} relevant, {len(mr_irrelevant_ids)} irrelevant, {len(cited_ids)} cited"

@@ -147,6 +147,14 @@ async def test_retrieve_structured_returns_sql_and_narratives(monkeypatch):
     assert out["sql_results"] == [{"salary": 86415.0}]
     assert out["structured_trace"]["status"] == "ran"
     assert out["structured_trace"]["gate"] == [["t_pay", 0.71, True]]
+    assert out["warnings"] == []
+
+    # A failed lookup is not "no matching rows", and the person asking is told.
+    monkeypatch.setattr(structured, "run_structured_lookup",
+                        lambda *a, **k: StructuredLookupTrace(query_type="sweep", status="error", error="bad sql"))
+    out = await structured.retrieve_structured(
+        {"question": "gs pay", "user_groups": ["ALL"]}, vector_store=_VS(), schema_registry=_Reg())
+    assert out["warnings"] == [structured.LOOKUP_FAILED]
 
 
 @pytest.mark.asyncio
@@ -389,6 +397,7 @@ async def test_structured_applies_feedback_boosts_to_narratives(monkeypatch):
     monkeypatch.setattr(st, "tables_relevant_scored", lambda q, schemas: [(S(), 0.9, True)])
 
     class FakeTrace:
+        status = "ran"
         rows = [{"x": 1}]
         def to_dict(self):
             return {"status": "ran"}

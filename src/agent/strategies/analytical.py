@@ -39,6 +39,9 @@ async def retrieve_analytical(state: AgentState, vector_store, schema_registry: 
         from src.agent.strategies.map_reduce import retrieve_map_reduce
         result = await retrieve_map_reduce(state, vector_store=vector_store)
         result["structured_trace"] = trace.to_dict()
+        if trace.status == "error":
+            from src.agent.strategies.structured import LOOKUP_FAILED
+            result["warnings"] = result.get("warnings", []) + [LOOKUP_FAILED]
         return result
 
     # Runnable-but-empty SQL (e.g. WHERE col_0='officer' when values are O-1..O-10)
@@ -55,6 +58,7 @@ async def retrieve_analytical(state: AgentState, vector_store, schema_registry: 
         from src.agent.strategies.map_reduce import retrieve_map_reduce
         result = await retrieve_map_reduce(state, vector_store=vector_store)
         result["structured_trace"] = trace.to_dict()
+        result["warnings"] = result.get("warnings", []) + structured.get("warnings", [])
         return result
 
     return {

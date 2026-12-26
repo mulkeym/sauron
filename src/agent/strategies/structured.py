@@ -574,6 +574,9 @@ async def resolve_hints_for_schemas(schemas, hint_store, metadata_store) -> dict
     return out
 
 
+LOOKUP_FAILED = "The lookup in spreadsheet tables failed, so figures from them may be missing."
+
+
 async def retrieve_structured(state, vector_store, schema_registry) -> dict:
     """Gated structured retrieval for the SWEEP branch. Returns exact SQL rows +
     top-k row-narrative chunks when a registered table is relevant, plus a
@@ -632,4 +635,5 @@ async def retrieve_structured(state, vector_store, schema_registry) -> dict:
         pass
 
     return {"sql_results": trace.rows, "retrieved_chunks": chunks,
-            "structured_trace": trace.to_dict(), "feedback_boosts": _boosts}
+            "structured_trace": trace.to_dict(), "feedback_boosts": _boosts,
+            "warnings": [LOOKUP_FAILED] if trace.status == "error" else []}
