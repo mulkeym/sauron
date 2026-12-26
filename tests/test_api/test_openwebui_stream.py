@@ -293,3 +293,14 @@ async def test_background_job_can_be_streamed(query, monkeypatch):
     items = events((await post({**OPEN_WEBUI, "X-Sauron-Task": "title_generation"}, stream=True)).text)
     assert [kind(e) for e in items] == ["role", "text", "stop", "[DONE]"] and content(items) == "Failover"
     assert query.calls == []
+
+
+@pytest.mark.asyncio
+async def test_line_characters_in_a_document_do_not_split_the_answer():
+    """Word and Visio text can hold U+2028, which many programs treat as the end of a line."""
+    text = "Café tunnels.\u2028Then\u2029check\x85the hub."
+
+    events = "".join([event async for event in stream.stream_text("sauron", text)])
+
+    chunks = [json.loads(line[6:]) for line in events.splitlines() if line.startswith("data: {")]
+    assert "".join(c["choices"][0]["delta"].get("content", "") for c in chunks) == text

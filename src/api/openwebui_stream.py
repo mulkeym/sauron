@@ -34,7 +34,9 @@ _running: set[asyncio.Task] = set()
 
 
 def _line(data: dict) -> str:
-    return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+    # Escaped, because document text can hold characters that some programs
+    # treat as the end of a line. They would cut the event in two.
+    return f"data: {json.dumps(data)}\n\n"
 
 
 def _status(description: str, *, done: bool = False) -> str:
