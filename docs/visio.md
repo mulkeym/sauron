@@ -144,3 +144,15 @@ The Zero Trust Overview poster now wraps its summary, poster links and nested
 architecture labels within their saved text boxes. Source text and connector
 geometry are preserved. Unsupported bullet types, transforms and first-line
 indents still retain the converter output; minimum-size overflow is flagged.
+
+## Pictures beside answers
+
+Text passages from a drawing keep the page they come from. When an answer cites such a
+passage, Sauron shows the picture of that page beside it, in the Playground, the API and
+Open WebUI. Pictures the answer cites itself come first, and the usual limits and document
+permissions apply. A passage that covers three or more short pages shows none, because
+it doesn't tell which page the answer is about. This applies to Visio only: a PDF page can
+hold pictures that have nothing to do with the cited text.
+
+Drawings loaded by an earlier version need their pages added once, see
+[original-downloads.md](original-downloads.md).

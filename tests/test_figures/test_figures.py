@@ -489,3 +489,50 @@ async def test_figure_search_uses_current_document_acl(tmp_path, figures_root, m
         assert vs.search_figures([1., 0., 0.], "topology", [], ["doc-1"], authorized_doc_ids=["doc-1"]) == []
     finally:
         await ms.engine.dispose()
+
+
+async def drawn_pages(tmp_path, *pages, doc_type="vsdx", source="visio_page_render"):
+    """A drawing with a stored picture of each page given, counted from 1."""
+    ms = MetadataStore("sqlite+aiosqlite:///" + str(tmp_path / "metadata.db"))
+    await ms.init()
+    staging, record = staged_record(tmp_path)
+    records = [FigureRecord(f"visio-page-{n}", f"Page {n}", "diagram", page=n - 1, caption=f"Site {n}",
+                            source=source, assets=record.assets) for n in pages]
+    await ms.put_figures("doc-1", storage.FigureStore().publish("doc-1", records, staging))
+    await ms.add_document("doc-1", f"topology.{doc_type}", doc_type, ["network"], 1, "tester", content_hash="source-v1")
+    storage.FigureStore().discard(staging)
+    return ms
+
+
+def text_citation(evidence_id, page, page_end=None, **changes):
+    return {"doc_id": "doc-1", "doc_type": "vsdx", "figure_id": None, "evidence_id": evidence_id,
+            "page": page, "page_end": page_end or page, **changes}
+
+
+@pytest.mark.asyncio
+async def test_citing_the_text_of_a_drawn_page_shows_that_page(tmp_path, figures_root):
+    ms = await drawn_pages(tmp_path, 2, 3, 4)
+    try:
+        async def shown(*citations, groups=("network",)):
+            images = await service.answer_images("Topology", list(citations), list(groups), ms)
+            return [(i["page"], i["evidence_ids"]) for i in images]
+        assert await shown(text_citation("E1", 3)) == [(3, ["E1"])]
+        assert await shown(text_citation("E1", 3), text_citation("E2", 3)) == [(3, ["E1", "E2"])]
+        assert await shown(text_citation("E1", 2, 3)) == [(2, ["E1"]), (3, ["E1"])]
+        # A page the answer names by its picture comes first.
+        figure = {**text_citation("E2", 4), "figure_id": "visio-page-4"}
+        assert await shown(text_citation("E1", 3), figure, text_citation("E3", 4)) == [(4, ["E2", "E3"]), (3, ["E1"])]
+        # No picture was stored, the page isn't known, or it could be any of several.
+        assert await shown(text_citation("E1", 1), text_citation("E2", None), text_citation("E3", 2, 4)) == []
+        assert await shown(text_citation("E1", 3), groups=["finance"]) == []
+    finally:
+        await ms.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_citing_the_text_of_a_pdf_page_does_not_show_every_picture_on_it(tmp_path, figures_root):
+    ms = await drawn_pages(tmp_path, 3, doc_type="pdf", source="embedded")
+    try:
+        assert await service.answer_images("Topology", [text_citation("E1", 3, doc_type="pdf")], ["network"], ms) == []
+    finally:
+        await ms.engine.dispose()

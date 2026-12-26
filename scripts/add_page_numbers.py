@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add page numbers to PDFs that were loaded before Sauron kept them.
+"""Add page numbers to PDFs and Visio drawings that were loaded before Sauron kept them.
 
 Run inside the Sauron container: python -m scripts.add_page_numbers [--apply]
 Uses the stored originals. Asks no model, and changes nothing without --apply.
@@ -20,7 +20,7 @@ async def run(apply):
         reports = await fill_page_numbers(metadata, VectorStore(), apply=apply)
     finally:
         await metadata.engine.dispose()
-    print(json.dumps(reports, indent=2) if reports else "Every loaded PDF already has its pages.")
+    print(json.dumps(reports, indent=2) if reports else "Every loaded PDF and drawing already has its pages.")
     return any(r["status"].startswith(("no stored", "original could")) for r in reports)
 
 

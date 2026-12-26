@@ -6,7 +6,7 @@ from pathlib import Path
 from src.ingestion.isolation import extract_in_worker
 from src.ingestion.prepared_index import index_prepared
 from src.ingestion.chunker import chunk_text
-from src.ingestion.page_numbers import pdf_passages
+from src.ingestion.page_numbers import PAGED_TYPES, paged_passages
 from src.ingestion.technical_chunks import build_technical_chunks, chunk_metadata, index_text
 from src.config import settings
 from src.ingestion.embedder import embed_texts
@@ -18,10 +18,6 @@ from src.db.metadata import MetadataStore
 from src.knowledge.categorizer import categorize_document
 
 logger = logging.getLogger(__name__)
-
-
-def _is_structured_pdf(doc_type: str) -> bool:
-    return doc_type == "pdf"
 
 
 @dataclass
@@ -110,7 +106,6 @@ async def ingest_document(
         chunks = []  # medium-tier chunks, retained for the return/entity count
 
         is_spreadsheet = parsed.doc_type in SPREADSHEET_DOC_TYPES
-        is_pdf = _is_structured_pdf(parsed.doc_type)
         is_docx = parsed.doc_type == "docx"
         is_pptx = parsed.doc_type == "pptx"
         text_sheets, enriched_prose, figure_records = await index_prepared(
@@ -156,8 +151,8 @@ async def ingest_document(
                             )
             elif settings.technical_structure_enabled and parsed.doc_type in ('pdf', 'docx', 'vsdx', 'markdown', 'text'):
                 tier_chunks = build_technical_chunks(prepared, tier_size)
-            elif is_pdf:
-                tier_chunks = pdf_passages(prepared, enriched_prose, tier_size, tier_overlap)
+            elif parsed.doc_type in PAGED_TYPES:
+                tier_chunks = paged_passages(prepared, enriched_prose, tier_size, tier_overlap)
             elif is_docx or is_pptx or enriched_prose:
                 tier_chunks = chunk_text(chunk_source or "", chunk_size=tier_size, chunk_overlap=tier_overlap)
             else:

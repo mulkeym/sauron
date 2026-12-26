@@ -1,6 +1,7 @@
 """Every passage from a PDF knows which page or pages it is on."""
 import random
 import re
+from pathlib import Path
 
 import pytest
 
@@ -98,7 +99,7 @@ def library(tmp_path, monkeypatch):
         async def load(self, pages, how="queue", name="guide.pdf"):
             await self.records.init()
             path = tmp_path / name
-            path.write_bytes(make_pdf(pages))
+            path.write_bytes(pages.read_bytes() if isinstance(pages, Path) else make_pdf(pages))
             if how == "direct":
                 from src.ingestion.pipeline import ingest_document
                 return (await ingest_document(path, acl_groups=["engineering"], uploaded_by="t", category="cat",
@@ -298,3 +299,34 @@ async def test_a_document_without_its_original_is_reported_and_left_alone(librar
     assert reports["lost.pdf"]["status"] == "no stored original"
     assert reports["kept.pdf"]["status"] == "added pages"
     assert all(r["page"] is None for r in library.rows(doc_id))
+
+
+# --- Visio drawings ---------------------------------------------------------------
+
+def drawing(tmp_path):
+    """Page 1 is the background of page 2, so its text is on both."""
+    from tests.test_ingestion.test_visio import fixture
+    return fixture(tmp_path / "source.vsdx")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["queue", "direct"])
+async def test_a_loaded_drawing_has_its_pages(library, tmp_path, how):
+    doc_id = await library.load(drawing(tmp_path), how, "branches.vsdx")
+    rows = [r for r in library.rows(doc_id) if r["chunk_size_tier"] != "summary"]
+    assert rows and all(r["page"] for r in rows)
+    for row in rows:
+        pages = range(row["page"], row["page_end"] + 1)
+        assert ("Visio page 1:" not in row["text"] or 1 in pages) and ("BRANCH B" not in row["text"] or 2 in pages)
+    assert {r["page_end"] for r in rows} >= {2}
+
+
+@pytest.mark.asyncio
+async def test_pages_can_be_added_to_a_loaded_drawing(library, tmp_path):
+    from src.ingestion.page_numbers import fill_page_numbers
+    doc_id, known = await load_without_pages(library, drawing(tmp_path), "branches.vsdx")
+    [report] = await fill_page_numbers(library.records, library.vectors, apply=True)
+    assert report["status"] == "added pages"
+    pages = {r["id"]: (r["page"], r["page_end"]) for r in library.rows(doc_id)}
+    added = {i: p for i, p in pages.items() if p[0]}
+    assert added and all(known[i] == p for i, p in added.items())

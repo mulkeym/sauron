@@ -13,9 +13,3 @@ async def test_worker_crash_does_not_fall_back_to_api_parser(monkeypatch, tmp_pa
         await pipeline.ingest_document(tmp_path / "bad.pdf", [], "tester", vector_store, metadata_store)
     vector_store.upsert.assert_not_called()
     metadata_store.add_document.assert_not_awaited()
-
-
-def test_queue_recognizes_pdf_as_structured():
-    from src.ingestion import queue as q
-    assert q._is_structured_pdf("pdf") is True
-    assert q._is_structured_pdf("xlsx") is False

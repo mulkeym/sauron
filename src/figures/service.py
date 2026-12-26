@@ -126,28 +126,44 @@ async def search_diagrams(query, groups, vector_store, metadata_store, top_k=5, 
     return result
 
 
+async def _drawn_pages(citation, metadata_store):
+    """The stored pictures of the drawing pages that a cited text passage was taken from.
+
+    A drawing's text and picture show the same page. A PDF page can hold pictures that
+    have nothing to do with the text, so those need to be cited themselves. A passage
+    from three or more pages doesn't tell which one the answer is about.
+    """
+    first, last = citation.get("page"), citation.get("page_end") or citation.get("page")
+    if citation.get("figure_id") or citation.get("doc_type") != "vsdx" or first is None or last - first > 1:
+        return []
+    drawn = [f for f in await metadata_store.list_figures([citation["doc_id"]])
+             if f.get("source") == "visio_page_render" and f.get("page") is not None and first <= f["page"] + 1 <= last]
+    return [(citation["doc_id"], f["figure_id"]) for f in sorted(drawn, key=lambda f: f["page"])]
+
+
 async def answer_images(question, citations, groups, metadata_store, profile=None):
     limit = image_policy(question, profile)
     if not limit:
         return []
-    images, seen = [], set()
+    images = []
     records = [c.model_dump() if hasattr(c, "model_dump") else c for c in citations]
+    # The citations that lead to each picture. Pictures cited themselves come first.
+    cited = {}
     for c in records:
-        if not c.get("figure_id"):
-            continue
-        key = (c["doc_id"], c["figure_id"])
-        if key in seen:
-            continue
-        seen.add(key)
+        if c.get("figure_id"):
+            cited.setdefault((c["doc_id"], c["figure_id"]), []).append(c)
+    for c in records:
+        for key in await _drawn_pages(c, metadata_store):
+            cited.setdefault(key, []).append(c)
+    for key, by in cited.items():
         try:
             doc, figure = await authorized_figure(*key, groups, metadata_store)
-            ref = reference(doc, figure, c.get("relevance"))
+            ref = reference(doc, figure, by[0].get("relevance"))
         except (FileNotFoundError, ValueError, OSError):
             continue
         if ref:
-            ref["evidence_id"] = c.get("evidence_id", "")
-            ref["evidence_ids"] = list(dict.fromkeys(r.get("evidence_id", "") for r in records
-                if (r.get("doc_id"), r.get("figure_id")) == key))
+            ref["evidence_id"] = by[0].get("evidence_id", "")
+            ref["evidence_ids"] = list(dict.fromkeys(c.get("evidence_id", "") for c in by))
             images.append(ref)
             if len(images) >= limit:
                 break

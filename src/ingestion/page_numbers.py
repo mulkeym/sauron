@@ -1,4 +1,4 @@
-"""Which page of a PDF each passage is on, counted from 1 as a PDF viewer does.
+"""Which page of a PDF or Visio drawing each passage is on, counted from 1 as a viewer does.
 
 The number printed on the page can differ, for example after a cover page.
 """
@@ -61,12 +61,16 @@ def passages_with_pages(pages: list[tuple[str, int]], joint: str, size: int, ove
     return passages
 
 
-def pdf_passages(prepared, enriched_prose: str | None, size: int, overlap: int) -> list[Chunk]:
-    """The passages of a PDF, cut from its extracted prose or, without any, its plain text."""
+PAGED_TYPES = ("pdf", "vsdx")
+
+
+def paged_passages(prepared, enriched_prose: str | None, size: int, overlap: int) -> list[Chunk]:
+    """The passages of a PDF, cut from its extracted prose or, without any, its plain
+    text. Those of a drawing are cut from the text of its pages."""
     if enriched_prose and prepared.pdf is not None:
         blocks, joint = prepared.pdf.prose_blocks, "\n\n"
     else:
-        blocks, joint = prepared.parsed.blocks, "\n"
+        blocks, joint = prepared.parsed.blocks, "\n\n" if prepared.parsed.doc_type == "vsdx" else "\n"
     return (passages_with_pages([(b.text, b.page + 1) for b in blocks], joint, size, overlap)
             or chunk_text(prepared.parsed.text, size, overlap))
 
@@ -152,7 +156,7 @@ def _row_page(sentence: str, grids) -> tuple[int, int] | None:
 
 
 async def fill_page_numbers(metadata_store, vector_store, *, apply: bool = False) -> list[dict]:
-    """Add pages to PDFs that were loaded before Sauron kept them.
+    """Add pages to PDFs and drawings that were loaded before Sauron kept them.
 
     Reads the stored originals only. No model is asked, nothing is embedded again,
     and only the page fields change. A passage whose page can't be told for certain
@@ -160,7 +164,7 @@ async def fill_page_numbers(metadata_store, vector_store, *, apply: bool = False
     """
     reports = []
     for doc in await metadata_store.list_documents():
-        if doc.doc_type != "pdf":
+        if doc.doc_type not in PAGED_TYPES:
             continue
         rows = await asyncio.to_thread(vector_store.passages_without_page, doc.doc_id)
         if not rows:
@@ -196,9 +200,9 @@ async def _read_original(doc):
         with stream, target.open("wb") as out:
             shutil.copyfileobj(stream, out)
     with tempfile.TemporaryDirectory(prefix="sauron-pages-") as folder:
-        path = Path(folder) / "original.pdf"
+        path = Path(folder) / f"original.{doc.doc_type}"
         await asyncio.to_thread(copy, path)
-        # Pictures are the only part of reading a PDF that asks a model.
+        # Pictures are the only part of reading these that asks a model.
         return await extract_in_worker(path, doc.filename, figure_extraction_enabled=False)
 
 
