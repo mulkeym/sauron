@@ -148,6 +148,7 @@ async def test_follow_up_is_resolved_while_progress_shows(query, monkeypatch):
     assert seen == [history]
     call = query.calls[0]
     assert call["question"] == "How do I attach the template?" and call["user_groups"] == ["network"]
+    assert call["typed_question"] == "explain step 2"
     assert [len(m["content"]) for m in call["conversation"]] == [21, 4000]
     logged = query.activity[0]
     assert (logged["query_text"], logged["username"], logged["strategy"], logged["status"]) == (
@@ -182,6 +183,48 @@ async def test_stop_cancels_the_answer(query):
     assert await asyncio.to_thread(query.cancelled.wait, 2)
     await asyncio.sleep(0)
     assert query.activity[0]["error"] == "Stopped before the answer was finished"
+
+
+@pytest.mark.asyncio
+async def test_stop_prevents_the_next_model_call(query, monkeypatch):
+    """Writing an answer is one step in a worker thread that can call the model several times."""
+    from langgraph.graph import END, StateGraph
+    from src.generation import llm_client
+    calls, first = [], threading.Event()
+
+    def model_server(url, **kwargs):
+        calls.append(url)
+        first.set()
+        time.sleep(0.3)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "text"}}]}, request=httpx.Request("POST", url))
+
+    finished = threading.Event()
+
+    def write_answer(state):
+        try:
+            return {"answer": llm_client.generate("system", "write") + llm_client.generate("system", "repair")}
+        finally:
+            finished.set()
+
+    async def run(**kwargs):
+        graph = StateGraph(dict)
+        graph.add_node("synthesize", write_answer)
+        graph.set_entry_point("synthesize")
+        graph.add_edge("synthesize", END)
+        async for _ in graph.compile().astream({"answer": ""}):
+            pass
+        return query.result
+    monkeypatch.setattr(llm_client, "post_json", model_server)
+    monkeypatch.setattr(stream, "agent_query_streamed", run)
+
+    answer = direct()
+    await anext(answer)
+    assert await asyncio.to_thread(first.wait, 3)
+    await answer.aclose()
+    assert await asyncio.to_thread(finished.wait, 3)
+    assert len(calls) == 1
+    # Other work is not affected.
+    assert await asyncio.to_thread(llm_client.generate, "system", "another question") == "text"
 
 
 def test_closing_the_connection_cancels_the_answer(query):

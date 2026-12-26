@@ -51,5 +51,8 @@ async def standalone_question(question: str, conversation: list[dict]) -> str:
     except Exception as exc:  # Resolving a follow-up must never stop the question being answered.
         logger.warning("Follow-up was searched as typed: %s", type(exc).__name__)
         return question
-    rewritten = " ".join(reply.split())
-    return rewritten if 0 < len(rewritten) <= MAX_QUESTION_CHARS else question
+    rewritten = reply.strip()
+    # Line breaks carry meaning: "Product: X" ends where its line does.
+    if rewritten.split() == question.split() or not 0 < len(rewritten) <= MAX_QUESTION_CHARS:
+        return question
+    return rewritten

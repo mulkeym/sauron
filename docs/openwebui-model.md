@@ -1,6 +1,6 @@
 # Use Sauron as a model in Open WebUI
 
-People pick **sauron** in the Open WebUI model list and ask questions about your documents. Sauron's checked answer is shown as it was written, with numbered sources and the relevant diagrams beside the text. It works with a standard Open WebUI install and was built against version 0.14.3.
+People pick **sauron** in the Open WebUI model list and ask questions about your documents. Sauron's checked answer is shown as it was written, with numbered sources and the relevant diagrams beside the text. It works with a standard Open WebUI install, version 0.11.0 or newer. It was built and tested against 0.14.3.
 
 Use this instead of the [MCP tool connection](MCP_OPENAPI_SETUP.md) when people mainly want answers from documents. With the tool connection, Open WebUI's own model rewrites Sauron's answer and can drop sources, commands or diagrams.
 
@@ -80,7 +80,8 @@ Then ask a follow-up such as "explain step 2". Finally, ask the same question as
 
 - **The answer appears all at once** because Sauron checks it against the sources first. This can take a minute or two with a model that thinks at length. **Settings → Models → Thinking level** can shorten it; see [thinking](thinking.md).
 - **Follow-up questions** are rewritten as complete questions before searching. Earlier answers only help Sauron understand what is being asked. They are never used as evidence.
-- **Stop** ends the search and any later steps. A model request that is already running finishes on the model server.
+- **Stop** ends the search and all later steps. If the model is writing at that moment, that one request finishes on the model server and its result is thrown away.
+- **Nothing loads from other sites.** Sauron sends sources without web addresses, and turns any outside picture in an answer or passage into a plain link.
 - **Other apps** can use the same address without `X-Sauron-Task`. They get the answer and sources as plain Markdown, and can set `"stream": true`.
 
 ## If something is wrong
@@ -90,7 +91,8 @@ Then ask a follow-up such as "explain step 2". Finally, ask the same question as
 | **sauron** isn't in the list for some people | The model isn't shared with their group (step 3) |
 | Error 403 | The key is wrong, revoked, or its application is inactive |
 | Error 401 | Auth isn't **None**, or `X-Sauron-Username` is missing |
-| "I could not find any relevant information" for everyone but administrators | Group names don't match, or the person is in no group |
+| "I could not find enough usable evidence in the documents you have access to" for some people | Their group names don't match the documents, or they are in no group |
+| "Open WebUI did not fill in the X-Sauron-Task header" | The header value is mistyped, or Open WebUI is older than 0.11.0 |
 | No progress and sources as plain text at the end | `X-Sauron-Task` is missing or misspelled |
 | Chat titles look like answers from your documents | `X-Sauron-Task` is missing or misspelled |
 | Very long text instead of a diagram | `ENABLE_CHAT_RESPONSE_BASE64_IMAGE_URL_CONVERSION` isn't on (step 4) |

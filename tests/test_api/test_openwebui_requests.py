@@ -97,6 +97,15 @@ def test_title_job_still_needs_a_key_and_a_user(sauron, missing, status):
     assert sauron.sent == []
 
 
+@pytest.mark.parametrize("value", ["{{TASK}}", "{{ TASK }}", "a b", "x" * 65])
+def test_unfilled_task_header_is_an_error_not_an_unsourced_answer(sauron, value):
+    response = ask(sauron, [{"role": "user", "content": "How do I add an edge?"}], **{"X-Sauron-Task": value})
+    assert response.status_code == 400
+    assert "X-Sauron-Task" in response.json()["detail"]
+    assert sauron.sent == []
+    sauron.query.assert_not_awaited()
+
+
 def follow_up():
     return [{"role": "user", "content": "How do I add an edge?"},
             {"role": "assistant", "content": "1. Register it.\n2. Attach the template."},
@@ -107,6 +116,7 @@ def test_follow_up_is_searched_as_a_complete_question_and_logged_as_typed(sauron
     sauron.reply = "How do I attach the template when adding an edge?"
     assert ask(sauron, follow_up()).status_code == 200
     assert sauron.query.await_args.kwargs["question"] == "How do I attach the template when adding an edge?"
+    assert sauron.query.await_args.kwargs["typed_question"] == "explain step 2"
     assert sauron.activity.await_args.kwargs["query_text"] == "explain step 2"
 
 

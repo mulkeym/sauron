@@ -1,6 +1,8 @@
+import asyncio
 import json
 import logging
 import re
+import threading
 import uuid
 import time
 from contextlib import contextmanager
@@ -15,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 _llm_session_id: ContextVar[str | None] = ContextVar("llm_session_id", default=None)
 _llm_agent_id: ContextVar[str | None] = ContextVar("llm_agent_id", default=None)
+_cancelled: ContextVar[threading.Event | None] = ContextVar("llm_cancelled", default=None)
 
 _SESSION_HEADER_PRECEDENCE = (
     "x-switchyard-session-id",
@@ -86,6 +89,24 @@ def llm_session(*, headers=None, agent_id: str | None = None, session_id: str | 
                 var.reset(token)
             except ValueError:
                 pass
+
+
+@contextmanager
+def stop_model_calls_on_cancel():
+    """Refuse new model calls for this request once its task is cancelled.
+
+    A step running in a worker thread can't be interrupted. Without this it
+    would go on to make its remaining calls for an answer nobody is waiting for.
+    """
+    cancelled = threading.Event()
+    token = _cancelled.set(cancelled)
+    try:
+        yield
+    except asyncio.CancelledError:
+        cancelled.set()
+        raise
+    finally:
+        _cancelled.reset(token)
 
 
 def outbound_llm_headers() -> dict[str, str]:
@@ -198,6 +219,9 @@ def _call_llm(messages: list, model: str, temperature: float, max_tokens: int,
     logger.info("Model request %s started; total deadline=%ss", call_id, settings.vllm_request_timeout)
     try:
         for attempt in range(2):
+            cancelled = _cancelled.get()
+            if cancelled is not None and cancelled.is_set():
+                raise LLMError("The request was cancelled")
             try:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:

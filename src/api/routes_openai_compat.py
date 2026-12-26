@@ -95,7 +95,11 @@ async def chat_completions(
     agent_id = identity.agent_id or identity.username
 
     from src.generation.llm_client import LLMError, llm_session
-    if openwebui.task_name(http.headers):
+    try:
+        task = openwebui.task_name(http.headers)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if task:
         try:
             with llm_session(headers=http.headers, agent_id=agent_id):
                 reply = await openwebui.run_task([m.model_dump() for m in payload.messages])
@@ -139,7 +143,7 @@ async def chat_completions(
             with llm_session(headers=http.headers, agent_id=agent_id):
                 search_question = await standalone_question(question, history)
         result = await agent_query(
-            question=search_question,
+            question=search_question, typed_question=question,
             conversation=[{**m, "content": m["content"][:4000]} for m in history],
             user_groups=user_groups,
             vector_store=get_vector_store(),

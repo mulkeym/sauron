@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 from src.agent.followup import standalone_question
 from src.api import openwebui
 from src.api.routes_ingest import get_metadata_store, get_schema_registry, get_vector_store
-from src.generation.llm_client import llm_session
+from src.generation.llm_client import llm_session, stop_model_calls_on_cancel
 from src.generation.rag_chain import agent_query_streamed
 
 logger = logging.getLogger(__name__)
@@ -73,16 +73,17 @@ async def _prepare(reply: _Reply, step, *, question, conversation, groups, ident
     store = get_metadata_store()
     async with query_activity_span(source="openai", tool="chat.completions", username=identity.username,
                                    user_groups=list(groups), query_text=question) as span:
-        search_question = question
-        if for_open_webui:
-            with llm_session(headers=headers, agent_id=agent_id):
-                search_question = await standalone_question(question, conversation)
-        result = await agent_query_streamed(
-            question=search_question,
-            conversation=[{**m, "content": m["content"][:4000]} for m in conversation],
-            user_groups=groups, vector_store=get_vector_store(), schema_registry=get_schema_registry(),
-            metadata_store=store, step_callback=step, session_headers=headers, agent_id=agent_id,
-        )
+        with stop_model_calls_on_cancel():
+            search_question = question
+            if for_open_webui:
+                with llm_session(headers=headers, agent_id=agent_id):
+                    search_question = await standalone_question(question, conversation)
+            result = await agent_query_streamed(
+                question=search_question, typed_question=question,
+                conversation=[{**m, "content": m["content"][:4000]} for m in conversation],
+                user_groups=groups, vector_store=get_vector_store(), schema_registry=get_schema_registry(),
+                metadata_store=store, step_callback=step, session_headers=headers, agent_id=agent_id,
+            )
         span.strategy = result.query_type or ("cache" if result.cached else "")
         span.cache_hit = bool(result.cached)
 

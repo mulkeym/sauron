@@ -77,7 +77,13 @@ async def agent_query_streamed(
     question: str, user_groups: list[str], vector_store, schema_registry,
     metadata_store=None, step_callback=None, skip_cache: bool = False,
     session_headers=None, agent_id: str | None = None, session_id: str | None = None, conversation=None,
+    typed_question: str | None = None,
 ) -> RAGResponse:
+    """Answer a question, reporting each step.
+
+    ``typed_question`` is what the person wrote when ``question`` is a rewritten
+    follow-up. Only their own words choose document editions and excuse quotes.
+    """
     from src.generation.llm_client import llm_session
     from src.agent.profiles import active_snapshot
     answer_profile = active_snapshot()
@@ -86,6 +92,7 @@ async def agent_query_streamed(
             question=question, user_groups=user_groups, vector_store=vector_store,
             schema_registry=schema_registry, metadata_store=metadata_store,
             step_callback=step_callback, skip_cache=skip_cache, answer_profile=answer_profile, conversation=conversation,
+            typed_question=typed_question,
         )
 
         from src.figures.service import answer_images
@@ -102,6 +109,7 @@ async def agent_query_streamed(
 async def _agent_query_streamed_bound(
     question: str, user_groups: list[str], vector_store, schema_registry,
     metadata_store=None, step_callback=None, skip_cache: bool = False, answer_profile=None, conversation=None,
+    typed_question: str | None = None,
 ) -> RAGResponse:
     from src.agent.profiles import active_snapshot
     answer_profile = answer_profile or active_snapshot()
@@ -112,7 +120,7 @@ async def _agent_query_streamed_bound(
         step_callback("cache_check")
     # Shared cache decision (embed -> lookup -> LLM applicability judge) — same
     # path the admin playground uses, so the two cannot diverge.
-    decision = await judged_cache_lookup(question, user_groups, skip_cache=skip_cache, metadata_store=metadata_store, answer_profile=answer_profile, conversation=conversation)
+    decision = await judged_cache_lookup(question, user_groups, skip_cache=skip_cache, metadata_store=metadata_store, answer_profile=answer_profile, conversation=conversation, typed_question=typed_question)
     if decision.accepted:
         cached = decision.cached
         citations = [Citation(**c) for c in cached.get("citations", [])]
@@ -126,7 +134,7 @@ async def _agent_query_streamed_bound(
         question=question, user_groups=user_groups, vector_store=vector_store,
         schema_registry=schema_registry, metadata_store=metadata_store,
         step_callback=step_callback,
-        answer_profile=answer_profile, conversation=conversation,
+        answer_profile=answer_profile, conversation=conversation, typed_question=typed_question,
     )
 
     if decision.query_vector is not None and not result.warnings:
@@ -148,10 +156,12 @@ async def agent_query(
     question: str, user_groups: list[str], vector_store, schema_registry,
     metadata_store=None, skip_cache: bool = False,
     session_headers=None, agent_id: str | None = None, session_id: str | None = None, conversation=None,
+    typed_question: str | None = None,
 ) -> RAGResponse:
     return await agent_query_streamed(
         question=question, user_groups=user_groups, vector_store=vector_store,
         schema_registry=schema_registry, metadata_store=metadata_store,
         step_callback=None, skip_cache=skip_cache,
         session_headers=session_headers, agent_id=agent_id, session_id=session_id, conversation=conversation,
+        typed_question=typed_question,
     )

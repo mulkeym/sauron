@@ -38,8 +38,16 @@ def is_open_webui(headers) -> bool:
 
 
 def task_name(headers) -> str:
-    """The background job Open WebUI wants done, or '' for a person's question."""
-    return headers.get(TASK_HEADER, "").strip()
+    """The background job Open WebUI wants done, or '' for a person's question.
+
+    Older versions send the placeholder itself. Treating that as a job would
+    answer every question without looking at a single document.
+    """
+    name = headers.get(TASK_HEADER, "").strip()
+    if name and not re.fullmatch(r"[a-z_]{1,64}", name):
+        raise ValueError("Open WebUI did not fill in the X-Sauron-Task header. Its value must be exactly {{TASK}}, "
+                         "and Open WebUI must be version 0.11.0 or newer.")
+    return name
 
 
 async def run_task(messages: list[dict]) -> str:
@@ -66,19 +74,44 @@ async def plain_answer(result, groups: list[str], metadata_store) -> tuple[str, 
     return text, images
 
 
+def without_outside_media(text: str) -> str:
+    """Turn images into links and disable media tags, so showing text contacts no other site.
+
+    This applies inside code too. Deciding what is code here could differ from
+    Open WebUI's reading, and a document could be written to exploit that.
+    """
+    has_definitions = re.search(r"(?m)^\s*\[[^\]\n]+\]:", text)
+    text = re.sub(r"!(?=\[)" if has_definitions else r"!(?=\[(?:\\.|[^\]\\])*\]\()", "", text)
+    return re.sub(r"<(?=\s*/?\s*(?:img|video|audio|iframe|source|embed|object|file)\b)", "&lt;", text, flags=re.IGNORECASE)
+
+
+def _source_name(citation, used: set[str]) -> str:
+    """A name no other source in this answer has, and that is not taken for a web address."""
+    label = re.sub(r"^(?:\s*https?:/*)+", "", citation_label(citation), flags=re.IGNORECASE).strip() or "Source"
+    if label.lower().startswith("http"):
+        label = "File: " + label
+    name, copy = label, 1
+    while name in used:
+        copy += 1
+        name = f"{label} ({copy})"
+    used.add(name)
+    return name
+
+
 def source_events(citations: list) -> list[dict]:
     """One Open WebUI source per citation, in the order the answer numbers them.
 
     Never include a web address, not even as a name: the browser would send it
-    to an outside icon service.
+    to an outside icon service. Names must differ, because Open WebUI labels [n]
+    with the nth different name.
     """
-    events = []
+    events, used = [], set()
     for ordinal, citation in enumerate(citations, 1):
-        name = re.sub(r"^(?:\s*https?:/*)+", "", citation_label(citation), flags=re.IGNORECASE) or "Source"
+        name = _source_name(citation, used)
         source_id = f"source-{ordinal}"
         events.append({"event": {"type": "source", "data": {
             "source": {"id": source_id, "name": name},
-            "document": [citation.snippet],
+            "document": [without_outside_media(citation.snippet)],
             "metadata": [{"source": source_id, "name": name}],
         }}})
     return events
@@ -89,6 +122,7 @@ async def answer_parts(answer: str, citations: list, images: list[dict], groups:
 
     Open WebUI saves a diagram only when it arrives complete in one piece.
     """
+    answer = without_outside_media(answer)
     if not settings.openwebui_inline_diagrams:
         illustrated, _ = await present_answer(answer, images, groups, metadata_store)
         return [numbered_citations(illustrated, citations)]

@@ -87,7 +87,8 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             dataset_id=state.get("dataset_id", 0),
             allowed_doc_ids=state.get("allowed_doc_ids"),
             mode="vector_only" if state.get("skip_graph") else "full",
-            answer_profile=answer_profile, question=state.get("question", ""), conversation=state.get("conversation", []),
+            answer_profile=answer_profile, question=state.get("typed_question") or state.get("question", ""),
+            conversation=state.get("conversation", []),
         )
         from src.figures.service import diagram_discovery_question
         return {"diagram_discovery": diagram_discovery_question(state.get("question", "")),
@@ -408,7 +409,7 @@ async def run_agent_streamed(
     schema_registry: SchemaRegistry,
     metadata_store: MetadataStore | None = None,
     step_callback=None,
-    answer_profile=None, conversation=None,
+    answer_profile=None, conversation=None, typed_question: str | None = None,
 ) -> RAGResponse:
     """Run the agent graph once, emitting step_callback(node_name) per node.
 
@@ -422,6 +423,7 @@ async def run_agent_streamed(
         retrieval_attempts=0, needs_reretrieval=False, reformulated_query="",
         answer="", citations=[], warnings=[],
         answer_profile=answer_profile or active_snapshot(), conversation=conversation or [],
+        typed_question=typed_question,
     )
     # Inject a live progress reporter so nodes (e.g. classify) can emit sub-steps
     # synchronously as work happens — not just the per-node label LangGraph emits

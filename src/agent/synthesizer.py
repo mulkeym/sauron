@@ -423,8 +423,9 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
                 "response_kind": "insufficient_evidence"}
     from src.agent.quote_support import unsupported_quotes, has_source_quote, repair_quotation_punctuation
     answer = repair_quotation_punctuation(answer, citations)
-    failures = unsupported_quotes(answer, citations, state.get("question", ""))
-    if require_quotes and not has_source_quote(answer, state.get("question", ""), citations):
+    asked = state.get("typed_question") or state.get("question", "")
+    failures = unsupported_quotes(answer, citations, asked)
+    if require_quotes and not has_source_quote(answer, asked, citations):
         failures.append({"quote": "", "evidence_ids": sorted(ids)})
     if failures:
         return {"answer": "I could not verify the answer's quotations against their cited original passages. "

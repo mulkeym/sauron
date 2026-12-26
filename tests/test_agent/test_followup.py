@@ -38,6 +38,15 @@ async def test_follow_up_falls_back_to_the_original(model, reply):
 
 
 @pytest.mark.asyncio
+async def test_line_breaks_survive(model):
+    question = 'Product: Catalyst SD-WAN\nHow do I add an edge?'
+    model.reply = ' Product: Catalyst SD-WAN How do I add an edge? '
+    assert await followup.standalone_question(question, HISTORY) == question
+    model.reply = '\nProduct: Catalyst SD-WAN\nHow do I attach the template?\n'
+    assert await followup.standalone_question(question, HISTORY) == 'Product: Catalyst SD-WAN\nHow do I attach the template?'
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('question, history', [
     ('How do I add an edge?', []),
     ('And on Tuesday?', [{'role': 'user', 'content': 'An unanswered question'}]),

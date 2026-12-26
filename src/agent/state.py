@@ -34,6 +34,7 @@ class QueryType(StrEnum):
 
 class AgentState(TypedDict, total=False):
     question: str
+    typed_question: str | None  # the person's own words, when question is a rewritten follow-up
     diagram_discovery: bool  # direct search/list/show of stored figures
     original_question: str  # preserved across retries
     user_groups: list[str]
