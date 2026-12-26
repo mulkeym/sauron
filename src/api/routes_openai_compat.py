@@ -1,4 +1,3 @@
-from src.citations import render_citations, citation_markdown
 # src/api/routes_openai_compat.py
 """OpenAI-compatible /v1/chat/completions endpoint.
 
@@ -9,10 +8,11 @@ import time
 import uuid
 
 from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from src.agent.followup import standalone_question
-from src.api import openwebui
+from src.api import openwebui, openwebui_stream
 from src.api.routes_ingest import get_vector_store, get_schema_registry, get_metadata_store
 from src.generation.rag_chain import agent_query
 
@@ -58,6 +58,10 @@ def _completion(model: str, answer: str, *, question: str = "", **extra) -> dict
     }
 
 
+def _event_stream(events) -> StreamingResponse:
+    return StreamingResponse(events, media_type="text/event-stream", headers=openwebui_stream.HEADERS)
+
+
 @router.get("/models")
 async def list_models():
     return {
@@ -97,6 +101,8 @@ async def chat_completions(
                 reply = await openwebui.run_task([m.model_dump() for m in payload.messages])
         except LLMError as exc:
             raise HTTPException(status_code=502, detail="The model did not complete this job.") from exc
+        if payload.stream:
+            return _event_stream(openwebui_stream.stream_text(payload.model, reply))
         return _completion(payload.model, reply)
 
     # Extract the last user message as the question
@@ -115,6 +121,11 @@ async def chat_completions(
         raise HTTPException(status_code=400, detail="Type a question to search the documents. Sauron can't read pictures attached to a chat.")
     history = [{"role": m.role, "content": openwebui.message_text(m.content)}
                for m in payload.messages[:last_user_index][-8:] if m.role in ("user", "assistant")]
+
+    if payload.stream:
+        return _event_stream(openwebui_stream.stream_answer(
+            question=question, conversation=history, groups=user_groups, identity=identity,
+            headers=http.headers, model=payload.model))
 
     from src.audit.activity import query_activity_span
 
@@ -140,16 +151,5 @@ async def chat_completions(
         span.strategy = result.query_type or ("cache" if result.cached else "")
         span.cache_hit = bool(result.cached)
 
-    # Format citations as part of the response
-    from src.figures.presentation import present_answer
-    illustrated, images = await present_answer(result.answer, result.images, user_groups, get_metadata_store())
-    answer = render_citations(illustrated, result.citations)
-    if result.citations:
-        sources = "\n\n---\n**Sources:**\n"
-        for i, c in enumerate(result.citations, 1):
-            sources += f"- {citation_markdown(c)}\n"
-        answer += sources
-    if result.warnings:
-        answer += "\n\nEvidence limitations:\n" + "\n".join("- " + w for w in result.warnings)
-
+    answer, images = await openwebui.plain_answer(result, user_groups, get_metadata_store())
     return _completion(payload.model, answer, question=question, sauron_images=images)

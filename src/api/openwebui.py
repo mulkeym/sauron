@@ -11,7 +11,7 @@ import base64
 import re
 import secrets
 
-from src.citations import citation_label, numbered_citations
+from src.citations import citation_label, citation_markdown, numbered_citations, render_citations
 from src.config import settings
 from src.figures.presentation import inline_images, present_answer, replaced
 from src.figures.service import image_bytes
@@ -49,6 +49,21 @@ async def run_task(messages: list[dict]) -> str:
     if not reply:
         raise llm_client.LLMError("The model returned no final answer for an Open WebUI job")
     return reply
+
+
+def limitations(warnings: list[str]) -> str:
+    return "\n\nEvidence limitations:\n" + "\n".join("- " + w for w in warnings)
+
+
+async def plain_answer(result, groups: list[str], metadata_store) -> tuple[str, list[dict]]:
+    """The whole answer as Markdown, for apps that do not take Open WebUI's events."""
+    illustrated, images = await present_answer(result.answer, result.images, groups, metadata_store)
+    text = render_citations(illustrated, result.citations)
+    if result.citations:
+        text += "\n\n---\n**Sources:**\n" + "".join(f"- {citation_markdown(c)}\n" for c in result.citations)
+    if result.warnings:
+        text += limitations(result.warnings)
+    return text, images
 
 
 def source_events(citations: list) -> list[dict]:

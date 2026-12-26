@@ -1,0 +1,252 @@
+"""Streaming an answer, with progress, to Open WebUI and to other apps."""
+import asyncio
+import json
+import logging
+import socket
+import threading
+import time
+
+import httpx
+import pytest
+import uvicorn
+from fastapi import FastAPI
+from starlette.datastructures import Headers
+
+from src.api import openwebui_stream as stream, routes_openai_compat as compat
+from src.config import settings
+from src.generation.rag_chain import RAGResponse
+from tests.test_api.test_openwebui_answer import cite
+from tests.test_figures.test_figures import figures_root, populated  # noqa: F401
+
+OPEN_WEBUI = {"X-API-Key": "application-key", "X-Sauron-Username": "alice@example.com",
+              "X-Sauron-User-Groups": "network", "X-Sauron-Task": ""}
+OTHER_APP = {k: v for k, v in OPEN_WEBUI.items() if k != "X-Sauron-Task"}
+STEPS = ("cache_check", "scope", "classify.hints", "classify.done", "enrich", "retrieve", "merge", "synthesize")
+
+
+class Query:
+    """Stands in for the document search and the model."""
+    def __init__(self):
+        self.result = RAGResponse(answer="Up [E7].", citations=[cite("E7")], query_type="retrieval")
+        self.calls, self.cancelled, self.wait, self.error = [], threading.Event(), 0, None
+        self.started = threading.Event()
+
+    async def __call__(self, **kwargs):
+        self.calls.append(kwargs)
+        self.started.set()
+        step = kwargs.get("step_callback") or (lambda name, detail=None: None)
+        try:
+            for name in STEPS:
+                # Real steps report from worker threads as well as from the event loop.
+                await asyncio.to_thread(step, name, {"any": "detail"})
+            await asyncio.sleep(self.wait)
+        except asyncio.CancelledError:
+            self.cancelled.set()
+            raise
+        if self.error:
+            raise self.error
+        return self.result
+
+
+@pytest.fixture
+def query(monkeypatch):
+    query = Query()
+    query.activity = []
+
+    async def record(**kwargs):
+        query.activity.append(kwargs)
+    monkeypatch.setattr(settings, "api_keys", "application-key")
+    monkeypatch.setattr(settings, "mcp_openwebui_trust_headers", True)
+    monkeypatch.setattr(settings, "figure_public_base_url", "")
+    monkeypatch.setattr("src.audit.activity.record_query_activity", record)
+    monkeypatch.setattr(stream, "agent_query_streamed", query)
+    monkeypatch.setattr(compat, "agent_query", query)
+    for module in (stream, compat):
+        for name in ("get_vector_store", "get_schema_registry", "get_metadata_store"):
+            monkeypatch.setattr(module, name, lambda: None)
+    return query
+
+
+def app():
+    app = FastAPI()
+    app.include_router(compat.router)
+    return app
+
+
+async def post(headers=OPEN_WEBUI, messages=None, **body):
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app()), base_url="http://sauron") as client:
+        return await client.post("/v1/chat/completions", headers=headers, json={
+            "model": "sauron", "messages": messages or [{"role": "user", "content": "Is it up?"}], **body})
+
+
+def events(text):
+    lines = [line for line in text.split("\n\n") if line]
+    assert all(line.startswith(("data: ", ": ")) for line in lines)
+    return [line[6:] if line == "data: [DONE]" else json.loads(line[6:]) for line in lines if line.startswith("data: ")]
+
+
+def kind(event):
+    if event == "[DONE]" or "error" in event:
+        return event if isinstance(event, str) else "error"
+    if "event" in event:
+        return event["event"]["type"]
+    choice = event["choices"][0]
+    if choice["finish_reason"]:
+        return choice["finish_reason"]
+    if "role" in choice["delta"]:
+        return "role"
+    return "diagram" if "data:image" in choice["delta"]["content"] else "text"
+
+
+def statuses(items):
+    return [(e["event"]["data"]["description"], e["event"]["data"]["done"]) for e in items if kind(e) == "status"]
+
+
+def content(items):
+    return "".join(e["choices"][0]["delta"].get("content", "") for e in items if kind(e) in ("text", "diagram"))
+
+
+@pytest.mark.asyncio
+async def test_stream_order(query, tmp_path, figures_root, monkeypatch):  # noqa: F811
+    from src.figures.service import answer_images
+    store, _ = await populated(tmp_path)
+    citations = [cite("E1", figure_id="p1-fig-001"), cite("E2")]
+    images = await answer_images("Show the topology", citations, ["network"], store)
+    query.result = RAGResponse(answer="One [E1].\n\nTwo [E2].", citations=citations, images=images)
+    monkeypatch.setattr(stream, "get_metadata_store", lambda: store)
+    monkeypatch.setattr(settings, "openwebui_inline_diagrams", True)
+    response = await post(stream=True)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["x-accel-buffering"] == "no" and response.headers["cache-control"] == "no-cache"
+    assert [kind(e) for e in events(response.text)] == [
+        "role", "status", "status", "status", "source", "source", "text", "diagram", "text", "status", "stop", "[DONE]"]
+    await store.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_status_wording_and_answer(query):
+    query.result.warnings = ["One page could not be read."]
+    items = events((await post(stream=True)).text)
+    assert statuses(items) == [("Reading your question", False), ("Searching your documents", False),
+                               ("Writing and checking the answer", False), ("Done", True)]
+    assert content(items) == "Up [1].\n\nEvidence limitations:\n- One page could not be read."
+    assert len({e["id"] for e in items if "choices" in e}) == 1
+
+
+@pytest.mark.asyncio
+async def test_follow_up_is_resolved_while_progress_shows(query, monkeypatch):
+    seen = []
+
+    async def resolve(question, conversation):
+        seen.append(conversation)
+        return "How do I attach the template?"
+    monkeypatch.setattr(stream, "standalone_question", resolve)
+    history = [{"role": "user", "content": "How do I add an edge?"}, {"role": "assistant", "content": "x" * 5000}]
+    response = await post(stream=True, messages=[*history, {"role": "user", "content": "explain step 2"}])
+    assert statuses(events(response.text))[0] == ("Reading your question", False)
+    assert seen == [history]
+    call = query.calls[0]
+    assert call["question"] == "How do I attach the template?" and call["user_groups"] == ["network"]
+    assert [len(m["content"]) for m in call["conversation"]] == [21, 4000]
+    logged = query.activity[0]
+    assert (logged["query_text"], logged["username"], logged["strategy"], logged["status"]) == (
+        "explain step 2", "alice@example.com", "retrieval", "ok")
+
+
+def direct():
+    from src.mcp.auth import extract_mcp_context
+    return stream.stream_answer(question="Is it up?", conversation=[], groups=["network"],
+                                identity=extract_mcp_context(OPEN_WEBUI), headers=Headers(OPEN_WEBUI), model="sauron")
+
+
+@pytest.mark.asyncio
+async def test_quiet_periods_send_a_keepalive(query, monkeypatch):
+    monkeypatch.setattr(stream, "KEEPALIVE_SECONDS", 0.05)
+    query.wait = 0.3
+    lines = [line async for line in direct()]
+    assert ": keepalive\n\n" in lines
+    assert kind(events("".join(lines))[-2]) == "stop"
+
+
+@pytest.mark.asyncio
+async def test_stop_cancels_the_answer(query):
+    query.wait = 10
+    answer = direct()
+    async for line in answer:
+        if "Writing" in line:
+            break
+    else:
+        pytest.fail("The answer finished without showing progress")
+    await answer.aclose()
+    assert await asyncio.to_thread(query.cancelled.wait, 2)
+    await asyncio.sleep(0)
+    assert query.activity[0]["error"] == "Stopped before the answer was finished"
+
+
+def test_closing_the_connection_cancels_the_answer(query):
+    """Through a real server, because that is what notices a closed connection."""
+    query.wait = 10
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(app(), log_level="error"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        while not server.started:
+            time.sleep(0.02)
+        with httpx.stream("POST", f"http://127.0.0.1:{port}/v1/chat/completions", headers=OPEN_WEBUI, timeout=5, json={
+                "stream": True, "messages": [{"role": "user", "content": "Is it up?"}]}) as response:
+            next(line for line in response.iter_lines() if "Writing" in line)
+        assert query.cancelled.wait(3)
+        server.should_exit = True
+        thread.join(5)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [OPEN_WEBUI, OTHER_APP])
+async def test_failure_is_plain_and_logged(query, caplog, headers):
+    query.error = RuntimeError("secret-host refused")
+    with caplog.at_level(logging.ERROR):
+        response = await post(headers, stream=True)
+    items = events(response.text)
+    assert {"error": {"message": "Sauron couldn't answer that. Please try again."}} in items
+    assert "secret-host" not in response.text and "secret-host" in caplog.text
+    # The last progress message must not be left running.
+    assert all(done for _, done in statuses(items)[-1:])
+    assert items[-1] == "[DONE]" and "stop" not in [kind(e) for e in items]
+
+
+@pytest.mark.asyncio
+async def test_other_streaming_apps_get_text_only(query):
+    items = events((await post(OTHER_APP, stream=True)).text)
+    assert [kind(e) for e in items] == ["role", "text", "stop", "[DONE]"]
+    assert content(items) == (await post(OTHER_APP)).json()["choices"][0]["message"]["content"]
+    assert "**Sources:**" in content(items)
+    assert query.calls[0]["question"] == "Is it up?"
+
+
+@pytest.mark.asyncio
+async def test_without_stream_nothing_changes(query):
+    query.result.warnings = ["One page could not be read."]
+    body = (await post(OTHER_APP)).json()
+    assert set(body) == {"id", "object", "sauron_images", "created", "model", "choices", "usage"}
+    assert body["choices"][0]["message"]["content"] == (
+        "Up [topology.pdf — passage 1].\n\n---\n**Sources:**\n- [topology.pdf — passage 1]\n"
+        "\n\nEvidence limitations:\n- One page could not be read.")
+
+
+@pytest.mark.asyncio
+async def test_problems_found_before_streaming_are_ordinary_errors(query):
+    assert (await post({**OPEN_WEBUI, "X-API-Key": "wrong"}, stream=True)).status_code == 403
+    assert (await post(stream=True, messages=[{"role": "user", "content": ""}])).status_code == 400
+    assert query.calls == []
+
+
+@pytest.mark.asyncio
+async def test_background_job_can_be_streamed(query, monkeypatch):
+    from src.generation import llm_client
+    monkeypatch.setattr(llm_client, "_call_llm", lambda messages, **kwargs: "Failover")
+    items = events((await post({**OPEN_WEBUI, "X-Sauron-Task": "title_generation"}, stream=True)).text)
+    assert [kind(e) for e in items] == ["role", "text", "stop", "[DONE]"] and content(items) == "Failover"
+    assert query.calls == []
