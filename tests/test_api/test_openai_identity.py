@@ -43,3 +43,17 @@ def test_chat_supports_the_same_trusted_openwebui_headers(monkeypatch):
         })
     assert response.status_code == 200
     assert run.await_args.kwargs["user_groups"] == ["team"]
+
+
+def test_user_in_no_groups_gets_no_groups_not_an_error(monkeypatch):
+    app = FastAPI()
+    app.include_router(compat.router)
+    monkeypatch.setattr(settings, "api_keys", "application-key")
+    monkeypatch.setattr(settings, "mcp_openwebui_trust_headers", True)
+    run = AsyncMock(return_value=RAGResponse(answer="Nothing found.", citations=[]))
+    monkeypatch.setattr(compat, "agent_query", run)
+    response = TestClient(app).post("/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "deploy"}]}, headers={
+            "X-API-Key": "application-key", "X-Sauron-Username": "alice@example.com", "X-Sauron-User-Groups": ""})
+    assert response.status_code == 200
+    assert run.await_args.kwargs["user_groups"] == []
