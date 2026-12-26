@@ -200,6 +200,22 @@ After Sauron's model connection was built, its real endpoint was tested in Open 
 | Chat title | Written without a document search |
 | Stop | Ends the answer, and Sauron records it as stopped |
 
+The finished version was then tested in Open WebUI 0.14.3 with real documents and the real model, on 2026-12-26:
+
+| Check | Result |
+|---|---|
+| Diagram question, "low" thinking | 81 s. The right page's picture appeared beside the text that cites it |
+| Follow-up question | 74 s. Correct page and picture, plus one unrelated picture (see below) |
+| Sources | Each opened its own passage |
+| Stop | Recorded by Sauron, and the model went idle within seconds |
+| Chat reopened | All pictures and sources still there |
+| Contact with other sites | None |
+
+Two problems with how files are read showed up. Neither is fixed here, and both fixes need the files uploaded again:
+
+- **Visio:** every page's text ends with the same note about connectors. When an answer cites a copy of that note, it brings that page's picture with it, related or not. Most stored shape lines also have no text (81% in the test file), which clutters search and the source pop-ups.
+- **PDF:** some PDFs contain no space characters, so words run together.
+
 Three thinking levels were compared on real documents, with one run for each question. That is too few to choose a level:
 
 | Question | Low | Medium | Default |
@@ -209,8 +225,6 @@ Three thinking levels were compared on real documents, with one run for each que
 | Question about a diagram | 78 s | 83 s | Not measured |
 
 Not checked yet:
-- Real documents and the real model through Open WebUI's screens
-- The final version of the model connection in Open WebUI 0.14.3. An earlier build connected and was listed there
 - Shared chats: whether other people can see the saved diagrams
 - The documents panel in a real Open WebUI install
 - Choosing files by hand, or drag and drop
