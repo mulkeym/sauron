@@ -6,6 +6,7 @@ DuckDB connection. No LLM, no embeddings — that is Plan 2b.
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 
@@ -20,11 +21,8 @@ def _referenced_tables(sql: str) -> set[str]:
     """Lowercased identifiers used as tables (after FROM/JOIN, including
     comma-joined tables like ``FROM a, b, c``).
 
-    Best-effort lexical parse — combined with the connection's
-    enable_external_access=False and the allowed_tables check in
-    execute_duckdb_sql, it bounds which tables a query can read. Note: it does
-    not resolve schema-qualified names (``schema.table``); spreadsheet tables
-    all live in DuckDB's default ``main`` schema so this is not a concern here.
+    Best-effort lexical parse, only for naming the sources of an answer. It can
+    miss a table, so never use it for permissions: see ``_tables_read``.
     """
     found = set(re.findall(r'\b(?:FROM|JOIN)\s+"?([A-Za-z_][A-Za-z0-9_]*)"?', sql, re.IGNORECASE))
     # Comma-joined tables: pull each FROM clause (up to the next major keyword)
@@ -41,8 +39,7 @@ def _referenced_tables(sql: str) -> set[str]:
 
 
 def _cte_names(sql: str) -> set[str]:
-    """Lowercased CTE aliases defined via ``WITH <name> AS (`` so they count as
-    allowed 'tables' when validating references."""
+    """Lowercased CTE aliases defined via ``WITH <name> AS (``, which are not sources."""
     return {
         m.lower()
         for m in re.findall(r'([A-Za-z_][A-Za-z0-9_]*)\s+AS\s*\(', sql, re.IGNORECASE)
@@ -162,14 +159,70 @@ _FORBIDDEN_SQL_TOKENS = (
 )
 
 
+def _parsed_sql(con, sql: str) -> dict:
+    """A query as DuckDB's own parser reads it. ``error`` is true for anything but SELECT."""
+    return json.loads(con.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()[0])
+
+
+# What a FROM clause may hold, and the functions in it that read no table.
+_ROW_SOURCES = {"BASE_TABLE", "SUBQUERY", "JOIN", "EXPRESSION_LIST", "EMPTY"}
+_ROW_FUNCTIONS = {"range", "generate_series"}
+
+
+def _tables_read(con, sql: str) -> set[str]:
+    """Lowercased names of everything a query reads rows from, except its own CTEs.
+
+    Taken from DuckDB's parser, not from the text, so no spelling hides a table. A
+    schema prefix, a function or a command (SHOW, DESCRIBE) is returned as well: none
+    is ever an allowed table, and each can reach one. Raises ValueError if unreadable.
+    """
+    parsed = _parsed_sql(con, sql)
+    if parsed.get("error"):
+        raise ValueError(f"The query could not be read: {parsed.get('error_message')}")
+    names = set()
+
+    def visit(node, ctes):
+        if isinstance(node, list):
+            for item in node:
+                visit(item, ctes)
+        if not isinstance(node, dict):
+            return
+        for cte in (node.get("cte_map") or {}).get("map", []):
+            name = cte["key"].lower()
+            recursive = cte["value"]["query"]["node"]["type"] == "RECURSIVE_CTE_NODE"
+            visit(cte["value"], ctes | {name} if recursive else ctes)
+            ctes = ctes | {name}
+        for key in ("from_table", "left", "right"):
+            source = node.get(key)
+            if not isinstance(source, dict) or "class" in source or source["type"].endswith("_NODE"):
+                continue
+            if source["type"] == "BASE_TABLE":
+                name = ".".join(filter(None, (source["catalog_name"], source["schema_name"], source["table_name"]))).lower()
+                if name not in ctes:
+                    names.add(name)
+            elif source["type"] == "TABLE_FUNCTION":
+                name = source["function"].get("function_name", "").lower()
+                if name not in _ROW_FUNCTIONS:
+                    names.add(f"{name}()")
+            elif source["type"] not in _ROW_SOURCES:
+                names.add(source["type"].lower())
+        for key, value in node.items():
+            if key != "cte_map":
+                visit(value, ctes)
+
+    visit(parsed["statements"], frozenset())
+    # DuckDB's own list of the tables it would open, as a second opinion.
+    return names | {name.strip('"').lower() for name in con.get_table_names(sql)}
+
+
 def execute_duckdb_sql(con, sql: str, allowed_tables=None) -> list[dict]:
     """Run a single read-only SELECT/WITH against a DuckDB connection.
 
     Guards (in addition to the connection's enable_external_access=False):
       - single statement only, must start with SELECT or WITH;
       - reject DuckDB file/extension functions (read_csv, attach, install, ...);
-      - if ``allowed_tables`` is given, every FROM/JOIN identifier must be in it
-        (plus any CTE alias defined in the query). This is the ACL boundary —
+      - if ``allowed_tables`` is given, everything the query reads must be in it
+        (see ``_tables_read``). This is the ACL boundary —
         callers pass the set of tables the user may read. ``None`` skips the
         check (trusted/internal callers only).
 
@@ -187,14 +240,64 @@ def execute_duckdb_sql(con, sql: str, allowed_tables=None) -> list[dict]:
             raise ValueError(f"Disallowed SQL construct: {tok}")
 
     if allowed_tables is not None:
-        allowed = {t.lower() for t in allowed_tables} | _cte_names(sql)
-        extra = _referenced_tables(sql) - allowed
+        extra = _tables_read(con, sql) - {t.lower() for t in allowed_tables}
         if extra:
             raise ValueError(f"Query references tables outside the allowed set: {sorted(extra)}")
 
     cur = con.execute(sql)
     columns = [d[0] for d in cur.description]
     return [dict(zip(columns, row)) for row in cur.fetchall()]
+
+
+def typed_in_values(con, sql: str) -> dict:
+    """Result columns whose value is written in the query itself, not read from a table.
+
+    A model asked for something no table holds can write ``'fibre' AS uplink`` and so
+    invent the answer. Two kinds are true and left out: a value the query also filters
+    on, and the name of a table it reads, which says where a row is from. Uses DuckDB's
+    own parser; a query it can't read gives {}, and running it reports the error.
+    """
+    parsed = _parsed_sql(con, sql.strip().rstrip(";"))
+    known, typed = set(), {}
+
+    def constant(e):
+        """The value of an expression made only of constants, else None."""
+        kind = e.get("class")
+        if kind == "CONSTANT":
+            return None if e["value"].get("is_null") else str(e["value"].get("value"))
+        if kind == "CAST":
+            return constant(e["child"])
+        parts = [constant(c) for c in e.get("children") or []] if kind == "FUNCTION" else []
+        return "".join(parts) if parts and None not in parts else None
+
+    def filters(e):
+        if isinstance(e, dict):
+            if e.get("class") == "CONSTANT":
+                known.add(constant(e))
+            for v in e.values():
+                filters(v)
+        elif isinstance(e, list):
+            for v in e:
+                filters(v)
+
+    def visit(e):
+        if isinstance(e, list):
+            for v in e:
+                visit(v)
+        elif isinstance(e, dict):
+            if e.get("type") == "BASE_TABLE":
+                known.add(e.get("table_name"))
+            for item in e.get("select_list") or []:
+                value = constant(item)
+                if value is not None:
+                    typed[item.get("alias") or value] = value
+            for key, v in e.items():
+                if key in ("where_clause", "having", "qualify"):
+                    filters(v)
+                elif key != "select_list":
+                    visit(v)
+    visit(parsed.get("statements"))
+    return {name: value for name, value in typed.items() if value not in known}
 
 
 def distinct_values(con, table: str, column: str, max_distinct: int = 100) -> list | None:

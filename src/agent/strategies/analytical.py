@@ -1,7 +1,22 @@
 import asyncio
+import logging
 
 from src.agent.state import AgentState
 from src.db.schema_registry import SchemaRegistry
+
+logger = logging.getLogger(__name__)
+
+
+async def _matching_rows(state: AgentState, vector_store) -> list:
+    from src.agent.strategies import structured
+    try:
+        vector = await asyncio.to_thread(structured.embed_query, state["question"])
+        return await asyncio.to_thread(
+            vector_store.search, vector=vector, user_groups=state["user_groups"], top_k=20,
+            tier="table_row", doc_ids=state.get("allowed_doc_ids"))
+    except Exception as e:
+        logger.warning(f"Table rows could not be searched: {e}")
+        return []
 
 
 async def retrieve_analytical(state: AgentState, vector_store, schema_registry: SchemaRegistry) -> dict:
@@ -38,6 +53,8 @@ async def retrieve_analytical(state: AgentState, vector_store, schema_registry: 
         # Either way the structured path has no answer -> fall back to map-reduce.
         from src.agent.strategies.map_reduce import retrieve_map_reduce
         result = await retrieve_map_reduce(state, vector_store=vector_store)
+        # Tables aren't part of the documents' passages, so add the rows that match.
+        result["retrieved_chunks"] = result.get("retrieved_chunks", []) + await _matching_rows(state, vector_store)
         result["structured_trace"] = trace.to_dict()
         if trace.status == "error":
             from src.agent.strategies.structured import LOOKUP_FAILED

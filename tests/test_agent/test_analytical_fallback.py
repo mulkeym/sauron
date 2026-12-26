@@ -110,3 +110,21 @@ async def test_hard_error_still_falls_back_to_map_reduce(monkeypatch):
     assert out["retrieved_chunks"] == [{"id": "mr"}]
     assert out["structured_trace"]["status"] == "error"
     assert structured.LOOKUP_FAILED in out["warnings"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["skipped", "error"])
+async def test_matching_table_rows_go_with_the_documents_when_the_query_fails(monkeypatch, status):
+    trace = StructuredLookupTrace(query_type="analytical", status=status)
+    monkeypatch.setattr(structured, "run_structured_lookup", lambda *a, **k: trace)
+    monkeypatch.setattr(structured, "embed_query", lambda q: [0.1])
+    monkeypatch.setattr("src.retrieval.query_scope.scoped_schemas", lambda registry, state: [_Schema()])
+    async def _map_reduce(state, vector_store):
+        return {"retrieved_chunks": ["notes"]}
+    monkeypatch.setattr(map_reduce, "retrieve_map_reduce", _map_reduce)
+    class Store:
+        def search(self, **k):
+            assert k["tier"] == "table_row" and k["user_groups"] == ["ALL"] and k["doc_ids"] == ["d1"]
+            return ["row"]
+    out = await analytical.retrieve_analytical({**_state(), "allowed_doc_ids": ["d1"]}, Store(), _Registry())
+    assert out["retrieved_chunks"] == ["notes", "row"]

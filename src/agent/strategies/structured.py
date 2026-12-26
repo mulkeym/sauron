@@ -45,14 +45,21 @@ Choosing which columns to return:
   columns. A reader who sees only the measures cannot tell the rows apart.
 - When in doubt, prefer the narrowest set of columns that answers the question over returning everything; never select more columns than the answer needs.
 
-Always return your single best-effort SELECT query. Never refuse, never apologize,
-and never output prose — output SQL only, even when you are unsure.
+Values must come from the tables:
+- Never type a value into the SELECT list as if it were data (like 'fibre' AS uplink or 12 AS page),
+  and never rename a column to something it does not hold.
+- To say which table a row is from, use that table's exact name as the value.
+
+If no table has a column for what the question asks, output exactly NO_TABLE. The answer is then
+looked up in the documents instead. In every other case return your single best-effort SELECT query.
+Never refuse because a value is unclear or unlisted, never apologize, and never output prose.
 
 Schema:
 {schema}"""
 
 
 _SQL_START = re.compile(r"(?is)\b(?:WITH|SELECT)\b")
+NO_TABLE = "NO_TABLE"  # the model's reply when no table holds what was asked
 
 
 def _extract_sql(response: str) -> str:
@@ -68,6 +75,8 @@ def _extract_sql(response: str) -> str:
     candidates = [f.strip() for f in fences if f.strip()]
     block = candidates[-1] if candidates else text
     m = _SQL_START.search(block)
+    if not m and NO_TABLE in text:
+        return NO_TABLE
     if not m:
         # No SELECT/WITH anywhere — this is prose (e.g. leaked reasoning that ran
         # out of tokens before committing to a query), not SQL. Return "" so the
@@ -388,7 +397,7 @@ def _generate_run_fit(con, question: str, schemas, *, hints=None, generate_fn=No
 
     Uses one read-only connection supplied by the caller. Synchronous."""
     from src.config import settings
-    from src.ingestion.tabular_store import schema_prompt_with_values
+    from src.ingestion.tabular_store import schema_prompt_with_values, typed_in_values
     gen = generate_fn or generate
     allowed = {s.table for s in schemas}
     base_schema_prompt = schema_prompt_with_values(
@@ -418,8 +427,20 @@ def _generate_run_fit(con, question: str, schemas, *, hints=None, generate_fn=No
                 extra = ("\nYou did not output a SQL query. Output a single SELECT "
                          "against the schema above, or nothing can run.")
                 continue
+            if sql == NO_TABLE:
+                raise NoAnswerableSql("The model found no table that holds the answer.")
+            typed = typed_in_values(con, sql)
+            if typed:
+                logger.info("Text-to-SQL typed in values instead of reading them: %s", typed)
+                last_error = "the query made up its own values"
+                extra = ("\nYour previous query typed in " + ", ".join(f"{v!r} for {k}" for k, v in typed.items())
+                         + f" instead of reading a column.\nPrevious SQL: {sql}\nReturn only what the tables hold. "
+                         f"If they have no column for what the question asks, output exactly {NO_TABLE}.")
+                continue
             produced_sql = True
             rows = run_sql(con, sql, allowed)
+        except NoAnswerableSql:
+            raise
         except Exception as e:
             last_error = str(e)
             verdict = "error"
