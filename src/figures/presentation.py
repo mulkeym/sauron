@@ -54,6 +54,12 @@ This works with canonical evidence IDs before display citation formatting.
     return answer
 
 
+def replaced(ref, current):
+    """Never illustrate an old answer with a replacement image."""
+    return bool((ref.get("sha256") and ref["sha256"] != current["sha256"])
+                or (ref.get("source_revision") and ref["source_revision"] != current["source_revision"]))
+
+
 async def public_images(images, groups, metadata_store):
     """Reauthorize references and attach fresh capabilities when configured."""
     from src.figures.service import authorized_figure, reference
@@ -64,9 +70,8 @@ async def public_images(images, groups, metadata_store):
             doc, figure = await authorized_figure(ref["doc_id"], ref["figure_id"], groups, metadata_store)
             current = reference(doc, figure, ref.get("relevance"), ref.get("variant", "preview"))
             if current is not None:
-                if ((ref.get("sha256") and ref["sha256"] != current["sha256"])
-                        or (ref.get("source_revision") and ref["source_revision"] != current["source_revision"])):
-                    continue  # Never illustrate an old answer with a replacement image.
+                if replaced(ref, current):
+                    continue
                 current.update({"evidence_id": ref.get("evidence_id", ""),
                                 "evidence_ids": ref.get("evidence_ids") or [ref.get("evidence_id", "")]})
                 current.update(await issue_short(doc, current, metadata_store) or {})

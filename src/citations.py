@@ -91,6 +91,24 @@ def render_citations(answer, citations, *, local_links=False, aliases=None):
     return _MARKER.sub(lambda m: m[0] if m.group('literal') else labels.get(m['id'], m[0]), answer)
 
 
+def numbered_citations(answer, citations):
+    """Replace evidence markers with [1], [2]… in the order the citations are listed.
+
+    A client that turns any [n] into a source link must not do so for brackets
+    that belong to the text, such as an interface number, so those are escaped.
+    """
+    numbers = {}
+    for ordinal, citation in enumerate(citations, 1):
+        numbers.setdefault(_record(citation).get("evidence_id") or str(ordinal), ordinal)
+
+    def replace(match):
+        if match.group('literal'):
+            return match[0]
+        number = numbers.get(match['id'])
+        return f"[{number}]" if number else f"\\[{match['id']}\\]"
+    return _MARKER.sub(replace, answer)
+
+
 class CitationStream:
     """Buffer Markdown lines so partial IDs and literal code render consistently."""
     def __init__(self, citations, *, aliases=None):
