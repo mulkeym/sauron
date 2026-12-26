@@ -422,17 +422,21 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
         return {"answer": "I could not produce an answer with verifiable source references. Please refine the question or inspect the source documents.", "citations": [],
                 "warnings": pack.warnings + ["The generated response had no validated evidence references."],
                 "response_kind": "insufficient_evidence"}
-    from src.agent.quote_support import unsupported_quotes, has_source_quote, repair_quotation_punctuation
+    from src.agent.quote_support import (unsupported_quotes, has_source_quote, repair_quotation_punctuation,
+                                         drop_quotation_marks)
     answer = repair_quotation_punctuation(answer, citations)
     asked = state.get("typed_question") or state.get("question", "")
     # Notes name no passage where the original didn't fit, so a quote cited to them
     # is checked against the document they were taken from.
     from src.agent.strategies.document_reading import SEVERAL
     readable = set(state.get("read_in_full") or []) | set(state.get("relevant_doc_ids") or [])
-    failures = unsupported_quotes(answer, citations, asked, documents={
+    documents = {
         c.evidence_id: [x.text for x in state.get("retrieved_chunks", []) if x.metadata.doc_id in readable
                         and (x.metadata.filename == c.filename or c.filename == SEVERAL)]
-        for c in citations if c.doc_id == "map-reduce"})
+        for c in citations if c.doc_id == "map-reduce"}
+    if not require_quotes:
+        answer = drop_quotation_marks(answer, citations, pack.citations, asked, documents)
+    failures = unsupported_quotes(answer, citations, asked, documents)
     if require_quotes and not has_source_quote(answer, asked, citations):
         failures.append({"quote": "", "evidence_ids": sorted(ids)})
     if failures:

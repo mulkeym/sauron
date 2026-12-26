@@ -85,3 +85,18 @@ a generated description, or a fenced generated code block does not qualify.
 This avoids rejecting a documented filename pattern simply because the model
 formatted it with backticks instead of quotation marks. Literal support and
 citation validation do not certify semantic entailment of every generated step.
+
+Models also put quotation marks around headings, labels and phrases whose capital
+letters or punctuation they changed. Rejecting the whole answer for that lost good
+answers, so such a phrase loses its quotation marks and stays as cited prose, which
+claims no more than the text around it. This applies only when the words, numbers and
+their order match one of these:
+
+- an original passage cited in the same paragraph
+- the filename, heading or caption of a supplied source
+- the user's question
+- for a label of up to three words, any supplied original passage
+
+Changed words, numbers, signs or direction, quotations found only in generated notes,
+and inline code are still rejected. Procedures, commands and direction questions need
+an exact quotation as before.

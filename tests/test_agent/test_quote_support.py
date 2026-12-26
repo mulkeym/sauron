@@ -148,3 +148,62 @@ def test_verified_inline_literals_count_as_original_support():
         assert not has_source_quote(invalid, citations=[source])
     generated = citation(text=source.snippet, source_kind='derived')
     assert not has_source_quote(answer, citations=[generated])
+
+
+def plain(answer, *supplied, question='explain zero trust', **kw):
+    """The checked answer, given the passages supplied to the model."""
+    return finalize_answer({'question': question}, answer, EvidencePack(citations=list(supplied)), **kw)
+
+
+@pytest.mark.parametrize('answer, shown', [
+    # Capital letters and punctuation differ from the passage.
+    ('It is a "Never trust, always verify" model [Etext].', 'It is a Never trust, always verify model [Etext].'),
+    ('It means \u201cnever trust always verify.\u201d [Etext]', 'It means never trust always verify. [Etext]'),
+    # The name of a file or a heading.
+    ('See "Example zero trust" [Etext].', 'See Example zero trust [Etext].'),
+    ('See "Access Principles" [Etext].', 'See Access Principles [Etext].'),
+    # A term from the question, or a short label that another supplied passage uses.
+    ('This is "Zero Trust" [Etext].', 'This is Zero Trust [Etext].'),
+    ('Traffic enters the "Branch Zone" [Etext].', 'Traffic enters the Branch Zone [Etext].'),
+])
+def test_wording_that_is_not_an_exact_quotation_loses_its_quotation_marks(answer, shown):
+    source = citation(text='The design says never trust, always verify.', section_title='Access principles')
+    source.filename = 'Example Zero Trust.pdf'
+    other = citation('Eother', 'Shapes: Branch Zone, Data Centre Zone')
+    result = plain(answer, source, other)
+    assert result['response_kind'] == 'answer'
+    assert result['answer'] == shown
+
+
+def test_an_exact_quotation_keeps_its_quotation_marks():
+    source = citation(text='The design says never trust, always verify.')
+    answer = 'The rule is "never trust, always verify" [Etext].'
+    assert plain(answer, source)['answer'] == answer
+
+
+@pytest.mark.parametrize('answer', [
+    'Restore within "60 seconds" [Etext].',                         # another number
+    'Set the limit to "9 0 seconds" [Etext].',                      # digits that are not one number
+    'The level is "5 DBM" [Etext].',                                # lost its minus sign
+    'Traffic goes "Jade-B to Jade-A" [Etext].',                     # the other direction
+    'It says "always trust, never verify" [Etext].',                # another meaning
+    'It says "every branch must use two tunnels" [Etext].',         # a sentence from a passage it doesn't cite
+    'Run `Show System Status` [Etext].',                            # a command must match exactly
+])
+def test_other_words_numbers_directions_and_commands_are_still_rejected(answer):
+    source = citation(text='Never trust, always verify. Wait 90 seconds. Jade-A to Jade-B is -5 dBm. Run show system status.')
+    other = citation('Eother', 'Every branch must use two tunnels.')
+    assert plain(answer, source, other)['validation_reason'] == 'unsupported_quote'
+
+
+def test_a_procedure_still_needs_an_exact_quotation():
+    source = citation(text='Restore the configuration after 90 seconds.')
+    answer = 'First "RESTORE the configuration" [Etext].'
+    assert plain(answer, source, require_quotes=True)['validation_reason'] == 'unsupported_quote'
+    assert plain(answer, source)['response_kind'] == 'answer'
+
+
+def test_marks_are_dropped_next_to_inline_code_and_never_inside_it():
+    source = citation(text='Run show system status to list the Edge Routers. The option is name="Core".')
+    answer = 'Run `show system status` for the "edge routers", with `name="Core"` [Etext].'
+    assert plain(answer, source)['answer'] == 'Run `show system status` for the edge routers, with `name="Core"` [Etext].'

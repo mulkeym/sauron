@@ -58,6 +58,60 @@ def unsupported_quotes(answer, citations, question="", documents=None):
     return failures
 
 
+def _wording(text: str) -> str:
+    """Only the words, numbers and signs of a text: no capitals, spaces or ordinary
+    punctuation. Whatever separates two numbers stays, and so does a minus sign."""
+    text = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).replace("\u00ad", "").casefold()
+    ordinary = r"[\s.,:;?'\"‘’“”()\[\]{}*_#|•·/\\]+"
+    return re.sub(rf"(?<!\d){ordinary}|{ordinary}(?!\d)|[-–—](?!\d)", "", text)
+
+
+def _has_wording(text: str, words: str) -> bool:
+    # A number must be the whole number, with its sign or comparison.
+    start = r"(?<![\d.,<>≤≥~+–-])" if words[0].isdigit() else ""
+    end = r"(?![\d%]|[.,]\d)" if words[-1].isdigit() else ""
+    return re.search(start + re.escape(words) + end, text) is not None
+
+
+def drop_quotation_marks(answer, citations, supplied, question="", documents=None):
+    """Turn wording that isn't an exact quotation, but is the sources' own, into prose.
+
+    Models put quotation marks around headings, labels and lightly edited phrases.
+    Without the marks such a phrase claims no more than the cited prose around it.
+    It must have the same words, numbers and order as a passage its paragraph cites,
+    a name or heading of any supplied source, or the question. A label of up to three
+    words may come from any supplied passage. Generated notes and summaries don't count.
+    Everything else keeps its marks, so ``unsupported_quotes`` still rejects it. Code is
+    never changed.
+    """
+    passages = {c.evidence_id: [_wording(primary_text(c.snippet))] for c in supplied
+                if c.source_kind in {"document", "query_result"}}
+    for eid, texts in (documents or {}).items():
+        passages.setdefault(eid, []).extend(_wording(primary_text(text)) for text in texts)
+    names = [_wording(name) for c in supplied for name in (c.filename, c.section_title, c.caption) if name]
+    names.append(_wording(question))
+
+    def paragraph(text):
+        ids = set(re.findall(r"\[(E[A-Za-z0-9_-]+)\]", text))
+        refs = "".join(f"[{eid}]" for eid in ids)
+
+        def replace(match):
+            quote = match[1]
+            if quote is None or not unsupported_quotes(match[0] + refs, citations, question, documents):
+                return match[0]
+            words = _wording(quote)
+            allowed = names + [text for eid, texts in passages.items() for text in texts
+                               if eid in ids or len(quote.split()) <= 3]
+            return quote if words and any(_has_wording(text, words) for text in allowed) else match[0]
+        return re.sub(r'`[^`\n]+`|["“]([^"”]+)["”]', replace, text)
+
+    # Quotations belong to the citations of their own paragraph.
+    fenced = re.split(r"(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$))", answer)
+    return "".join(part if i % 2 else "".join(
+        piece if j % 2 else paragraph(piece) for j, piece in enumerate(re.split(r"(\n\s*\n)", part)))
+        for i, part in enumerate(fenced))
+
+
 def has_source_quote(answer, question="", citations=None):
     # Inline code is a literal quotation too, provided it matches an original
     # passage cited in its own paragraph. A filename metadata match alone does
