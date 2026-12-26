@@ -22,6 +22,7 @@ class Gateway:
 
     def __init__(self):
         self.requests = []
+        self.headers = {}
         self.refuse = lambda payload: None  # returns (status, body) to refuse
         gateway = self
 
@@ -39,6 +40,8 @@ class Gateway:
                     body = json.dumps({'choices': [{'message': {'content': 'An answer.'}, 'finish_reason': 'stop'}]})
                 self.send_response(status)
                 self.send_header('Content-Type', kind)
+                for name, value in gateway.headers.items():
+                    self.send_header(name, value)
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()
                 self.wfile.write(body.encode())

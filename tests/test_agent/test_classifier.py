@@ -1,6 +1,7 @@
 """Tests for the table-aware query classifier."""
 import pytest
 from unittest.mock import patch
+from src.generation.llm_client import LLMOutputLimitError
 from src.agent.state import QueryType, AgentState
 from src.agent import classifier
 from src.agent.classifier import format_available_tables, classify_query
@@ -477,3 +478,12 @@ def test_builtin_profiles_do_not_override_the_central_routing_rules():
     from src.agent.profile_store import default_book
     for entry in default_book()['profiles'].values():
         assert not entry['draft']['routing_instructions']
+
+
+@pytest.mark.parametrize("reply", ["not json", LLMOutputLimitError("too long")])
+def test_a_question_that_could_not_be_sorted_is_still_answered_with_a_warning(reply):
+    """A broad question answered as a simple lookup covers less, so the person is told."""
+    with patch("src.agent.classifier.generate", side_effect=[reply]):
+        result = classify_query({"question": "compare all sites"})
+    assert result["query_type"] == QueryType.LOOKUP
+    assert "may be incomplete" in result["warnings"][0]
