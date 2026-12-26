@@ -67,7 +67,9 @@ sqlalchemy[asyncio]>=2.0.36,<2.1
 aiosqlite>=0.20.0
 
 # Tabular store (structured spreadsheet querying)
-duckdb>=1.0.0
+# Below 2: the checks on table queries (src/ingestion/tabular_store.py) read DuckDB's
+# parsed form of a query, and 2.0 changed it. Run their tests before raising this.
+duckdb>=1.5.5,<2
 
 # Misc transitive security floors
 json-repair>=0.60.1
