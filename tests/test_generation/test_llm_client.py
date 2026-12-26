@@ -212,10 +212,11 @@ def test_chat_template_kwargs_dropped_on_openai_endpoint(monkeypatch):
 def test_http_error_includes_response_body(monkeypatch):
     """The OpenAI 400 body names the offending field; it must reach the caller."""
     class FakeResp:
+        status_code = 400
         text = '{"error":{"message":"Unsupported parameter: max_tokens","param":"max_tokens"}}'
 
         def raise_for_status(self):
-            raise requests.HTTPError("400 Client Error: Bad Request")
+            raise requests.HTTPError("400 Client Error: Bad Request", response=self)
 
     monkeypatch.setattr("src.generation.llm_client.post_json",
                         lambda *a, **k: FakeResp())

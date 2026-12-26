@@ -5,6 +5,7 @@ import json
 import logging
 import secrets
 import tempfile
+import time
 from html import escape as escape_html
 from pathlib import Path
 from typing import List
@@ -2609,9 +2610,11 @@ async def embedding_status():
 
 
 @router.post("/api/settings/list-llm-models")
-async def list_llm_models(vllm_base_url: str = Form(""), vllm_api_key: str = Form("")):
+async def list_llm_models(vllm_base_url: str = Form(""), vllm_api_key: str = Form(""),
+                          vllm_model_name: str = Form("")):
     url = vllm_base_url or settings.vllm_base_url
     key = vllm_api_key or settings.vllm_api_key
+    chosen = vllm_model_name or settings.vllm_model_name
     try:
         import requests as req
         headers = {"Authorization": f"Bearer {key}"} if key else {}
@@ -2619,10 +2622,13 @@ async def list_llm_models(vllm_base_url: str = Form(""), vllm_api_key: str = For
         model_ids = [m['id'] for m in resp.json().get('data', [])]
         if not model_ids:
             return HTMLResponse('<select name="vllm_model_name" id="vllm_model_name"><option value="">No models found</option></select>')
-        options = "".join(f'<option value="{m}">{m}</option>' for m in model_ids)
+        # Keep the current choice: a refresh must not quietly pick another model.
+        options = "".join(
+            f'<option value="{_escape_html(m)}"{" selected" if m == chosen else ""}>{_escape_html(m)}</option>'
+            for m in model_ids)
         return HTMLResponse(f'<select name="vllm_model_name" id="vllm_model_name">{options}</select>')
     except Exception as e:
-        return HTMLResponse(f'<select name="vllm_model_name" id="vllm_model_name"><option value="">Error: {e}</option></select>')
+        return HTMLResponse(f'<select name="vllm_model_name" id="vllm_model_name"><option value="">Error: {_escape_html(e)}</option></select>')
 
 
 @router.post("/api/settings/list-embedding-models")
@@ -2703,17 +2709,21 @@ async def reconcile_status():
 
 
 @router.post("/api/settings/test-llm")
-async def test_llm_connection(vllm_base_url: str = Form(""), vllm_api_key: str = Form("")):
+async def test_llm_connection(vllm_base_url: str = Form(""), vllm_api_key: str = Form(""),
+                              vllm_model_name: str = Form("")):
+    """Ask the chosen model a question. Listing models doesn't show that one answers."""
+    from src.generation.llm_client import check_model
     url = vllm_base_url or settings.vllm_base_url
     key = vllm_api_key or settings.vllm_api_key
+    model = vllm_model_name or settings.vllm_model_name
+    started = time.monotonic()
     try:
-        import requests as req
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
-        resp = req.get(f'{url}/models', headers=headers, timeout=10, verify=settings.ssl_verify)
-        model_ids = [m['id'] for m in resp.json().get('data', [])[:3]]
-        return HTMLResponse(f'<span class="status-ok">Connected to {url}. Models: {", ".join(model_ids)}</span>')
+        refused = await asyncio.to_thread(check_model, url, key, model)
     except Exception as e:
-        return HTMLResponse(f'<span class="status-err">Failed connecting to {url}: {e}</span>')
+        return HTMLResponse(f'<span class="status-err">{_escape_html(model)} failed: {_escape_html(e)}</span>')
+    note = f" It doesn't accept {', '.join(refused)}, so Sauron leaves that out." if refused else ""
+    return HTMLResponse(f'<span class="status-ok">{_escape_html(model)} answered in '
+                        f'{time.monotonic() - started:.1f}s.{note}</span>')
 
 
 @router.post("/api/settings/test-embedding")

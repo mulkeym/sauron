@@ -114,8 +114,9 @@ def test_explicit_vllm_adapter_sets_template_control(monkeypatch, mode, enabled)
 
 def test_provider_rejection_does_not_retry_without_reasoning(monkeypatch):
     metadata(monkeypatch)
-    send = MagicMock(return_value=SimpleNamespace(text='Unsupported reasoning parameter',
-        raise_for_status=MagicMock(side_effect=requests.HTTPError('400'))))
+    refusal = SimpleNamespace(status_code=400, text='Unsupported reasoning parameter')
+    refusal.raise_for_status = MagicMock(side_effect=requests.HTTPError('400', response=refusal))
+    send = MagicMock(return_value=refusal)
     monkeypatch.setattr(llm, 'post_json', send)
     with pytest.raises(llm.LLMError, match='Unsupported reasoning'):
         llm.generate('s', 'q', reasoning_mode='enabled')

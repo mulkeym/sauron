@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 import numpy as np
-from openai import Omit
+from openai import APIStatusError, Omit
 
 from lightrag import QueryParam
 from src.knowledge.resilient_lightrag import ResilientLightRAG as LightRAG, FAILURES_KEY
@@ -15,6 +15,7 @@ from lightrag.llm.openai import openai_complete_if_cache
 from lightrag.utils import EmbeddingFunc, TruncatedResponse
 
 from src.config import settings
+from src.generation.accepted_settings import THINKING_HINT, AcceptedSettings
 from src.knowledge.kg_format import repair_extraction_format, should_skip_graph
 
 logger = logging.getLogger(__name__)
@@ -70,21 +71,24 @@ async def _llm_func(
     from src.generation.reasoning import reasoning_parameters, ReasoningConfigurationError
     token_key = "max_completion_tokens" if _is_reasoning_model(settings.vllm_model_name) else "max_tokens"
     requested_limit = kwargs.pop("max_tokens", kwargs.pop("max_completion_tokens", settings.kg_llm_max_output_tokens))
-    kwargs[token_key] = min(int(requested_limit), settings.kg_llm_max_output_tokens)
+    # Kept apart from kwargs so that one the model refuses can be left out.
+    adjustable = {token_key: min(int(requested_limit), settings.kg_llm_max_output_tokens)}
     kwargs["enable_cot"] = False  # Never index reasoning as source evidence.
     if settings.llm_reasoning_effort != "default":
         kwargs["reasoning_effort"] = settings.llm_reasoning_effort
     if settings.kg_llm_disable_thinking:
         try:
-            controls = await asyncio.to_thread(reasoning_parameters, False, model=settings.vllm_model_name)
-            extra_body = dict(kwargs.get("extra_body") or {})
-            extra_body.update(controls)
-            kwargs["extra_body"] = extra_body
+            adjustable.update(await asyncio.to_thread(reasoning_parameters, False, model=settings.vllm_model_name))
         except ReasoningConfigurationError as exc:
             logger.warning("KG thinking could not be explicitly disabled: %s", exc)
     deadline = min(settings.kg_llm_timeout_seconds, settings.vllm_request_timeout)
-    try:
-        result = await asyncio.wait_for(openai_complete_if_cache(
+    request = AcceptedSettings(adjustable, model=settings.vllm_model_name, optional=THINKING_HINT)
+
+    async def ask():
+        limits = {k: v for k, v in request.payload.items() if k in ("max_tokens", "max_completion_tokens")}
+        controls = {k: v for k, v in request.payload.items() if k not in limits}
+        extra_body = {**(kwargs.get("extra_body") or {}), **controls}
+        return await openai_complete_if_cache(
             model=settings.vllm_model_name,
             prompt=prompt,
             system_prompt=system_prompt,
@@ -95,8 +99,22 @@ async def _llm_func(
             # Bound the HTTP call so a wedged connection fails fast instead of
             # tying up a LightRAG worker until its (2x) execution-timeout cap.
             timeout=deadline,
-            **kwargs,
-        ), timeout=deadline)
+            **{**kwargs, **limits, **({"extra_body": extra_body} if extra_body else {})},
+        )
+
+    async def ask_accepted():
+        while True:
+            try:
+                answer = await ask()
+            except APIStatusError as exc:
+                if not request.leave_out(exc.status_code, exc.response.text):
+                    raise
+                continue
+            request.remember()
+            return answer
+
+    try:
+        result = await asyncio.wait_for(ask_accepted(), timeout=deadline)
     except asyncio.TimeoutError as exc:
         raise RuntimeError(f"Knowledge graph model call exceeded {deadline}s deadline") from exc
     if isinstance(result, TruncatedResponse):
