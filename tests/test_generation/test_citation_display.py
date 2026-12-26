@@ -69,3 +69,14 @@ def test_stream_citation_split_at_every_character_and_literal_fences():
     for split in range(len(answer)+1):
         stream = CitationStream([c], aliases={'E1':c.evidence_id})
         assert stream.feed(answer[:split]) + stream.feed(answer[split:]) + stream.feed('', final=True) == expected
+
+
+def test_side_by_side_citations_are_not_mistaken_for_a_link():
+    from src.figures.presentation import inline_images
+    sources = [{'filename': 'a.pdf', 'page': 1, 'evidence_id': 'Eaa1'}, {'filename': 'b.pdf', 'page': 2, 'evidence_id': 'Ebb2'},
+               {'filename': 'c.pdf', 'page': 3, 'evidence_id': 'Ecc3'}]
+    assert render_citations('Up [Eaa1][Ebb2][Ecc3].', sources) == 'Up [a.pdf \u2014 page 1][b.pdf \u2014 page 2][c.pdf \u2014 page 3].'
+    # A real reference-style link is still left alone.
+    assert render_citations('See [the guide][Eaa1].', sources) == 'See [the guide][Eaa1].'
+    figure = {'doc_id': 'd', 'figure_id': 'f', 'caption': 'Map', 'evidence_ids': ['Ebb2'], 'inline_url': 'https://x/i'}
+    assert inline_images('Up [Eaa1][Ebb2].', [figure]) == 'Up [Eaa1][Ebb2].\n\n![Map](https://x/i)'

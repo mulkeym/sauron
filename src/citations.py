@@ -69,7 +69,9 @@ def citation_markdown(citation, *, target=None) -> str:
 # evidence markers (or legacy ordinal references) may become source labels.
 _MARKER = re.compile(
     r"(?P<literal>```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`+[^`]*`+|"
-    r"!?\[[^\]\n]*\]\([^\n]*?\)|\[[^\]\n]*\]\[[^\]\n]*\])"
+    r"!?\[[^\]\n]*\]\([^\n]*?\)|"
+    # [text][label] is a link, but [E1][E2] is two citations side by side.
+    r"(?!\[E[A-Za-z0-9_-]+\]\[E[A-Za-z0-9_-]+\])\[[^\]\n]*\]\[[^\]\n]*\])"
     r"|(?<!\\)\[(?P<id>E[A-Za-z0-9_-]+|\d+)\]"
 )
 
