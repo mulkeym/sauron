@@ -22,6 +22,24 @@ def image_markdown(ref, url):
     return f"![{label}]({url})"
 
 
+def _block_end(text, start):
+    """The end of the block at start, including any code block that follows it directly."""
+    fence, position = None, text.find("\n", start)
+    while position != -1:
+        after = text.find("\n", position + 1)
+        line = text[position + 1:after if after != -1 else None].strip()
+        opening = re.match(r"`{3,}|~{3,}", line)
+        if fence:
+            if line.startswith(fence) and not line.strip(fence[0]):
+                fence = None
+        elif opening:
+            fence = opening[0]
+        elif not line and after != -1:
+            return position
+        position = after
+    return len(text)
+
+
 def inline_images(answer, images, *, url_field="inline_url"):
     """Insert once after the first prose block citing each selected figure.
 
@@ -45,9 +63,7 @@ This works with canonical evidence IDs before display citation formatting.
         if not anchors:
             continue
         seen.add(key)
-        anchor = min(anchors)
-        boundary = re.search(r"\n[ \t]*\n", answer[anchor:])
-        end = anchor + boundary.start() if boundary else len(answer)
+        end = _block_end(answer, min(anchors))
         insertions.setdefault(end, []).append(image_markdown(ref, url))
     for end in sorted(insertions, reverse=True):
         answer = answer[:end] + "\n\n" + "\n\n".join(insertions[end]) + answer[end:]

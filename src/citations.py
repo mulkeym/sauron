@@ -67,12 +67,19 @@ def citation_markdown(citation, *, target=None) -> str:
 
 # Leave literal code and existing Markdown links untouched. Only exact, supplied
 # evidence markers (or legacy ordinal references) may become source labels.
+_ID = r"E[A-Za-z0-9_-]+"
+_CODE_OR_LINK = r"```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`+[^`]*`+|!?\[[^\]\n]*\]\([^\n]*?\)"
 _MARKER = re.compile(
-    r"(?P<literal>```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`+[^`]*`+|"
-    r"!?\[[^\]\n]*\]\([^\n]*?\)|"
-    # [text][label] is a link, but [E1][E2] is two citations side by side.
-    r"(?!\[E[A-Za-z0-9_-]+\]\[E[A-Za-z0-9_-]+\])\[[^\]\n]*\]\[[^\]\n]*\])"
-    r"|(?<!\\)\[(?P<id>E[A-Za-z0-9_-]+|\d+)\]"
+    rf"(?P<literal>{_CODE_OR_LINK}|"
+    # [text][label] is a link, but [E1][E2] and [3][E1] are citations beside other brackets.
+    rf"(?!\[{_ID}\])\[[^\]\n]*\]\[(?!{_ID}\])[^\]\n]*\])"
+    rf"|(?<!\\)\[(?P<id>{_ID}|\d+)\]"
+)
+# Everything Open WebUI would show as a source link: [1], [1, 2] and [1#note].
+_NUMBER = r"\d+(?:#[^,\]\s]+)?"
+_NUMBERED = re.compile(
+    rf"(?P<literal>{_CODE_OR_LINK})"
+    rf"|(?<!\\)\[(?:(?P<id>{_ID})|(?P<numbers>{_NUMBER}(?:,\s*{_NUMBER})*))\]"
 )
 
 
@@ -102,11 +109,12 @@ def numbered_citations(answer, citations):
         numbers.setdefault(_record(citation).get("evidence_id") or str(ordinal), ordinal)
 
     def replace(match):
-        if match.group('literal'):
-            return match[0]
-        number = numbers.get(match['id'])
-        return f"[{number}]" if number else f"\\[{match['id']}\\]"
-    return _MARKER.sub(replace, answer)
+        number = numbers.get(match['id'] or match['numbers'])
+        if number:
+            return f"[{number}]"
+        # Escape the first bracket only: \[3\] would be read as mathematics.
+        return "\\" + match[0] if match['numbers'] else match[0]
+    return _NUMBERED.sub(replace, answer)
 
 
 class CitationStream:

@@ -76,7 +76,36 @@ def test_side_by_side_citations_are_not_mistaken_for_a_link():
     sources = [{'filename': 'a.pdf', 'page': 1, 'evidence_id': 'Eaa1'}, {'filename': 'b.pdf', 'page': 2, 'evidence_id': 'Ebb2'},
                {'filename': 'c.pdf', 'page': 3, 'evidence_id': 'Ecc3'}]
     assert render_citations('Up [Eaa1][Ebb2][Ecc3].', sources) == 'Up [a.pdf \u2014 page 1][b.pdf \u2014 page 2][c.pdf \u2014 page 3].'
+    # Beside other brackets too: the raw evidence ID must never reach the reader.
+    assert render_citations('Port [3][Eaa1], [detail][Eaa1].', sources) == (
+        'Port [3][a.pdf — page 1], [detail][a.pdf — page 1].')
     # A real reference-style link is still left alone.
-    assert render_citations('See [the guide][Eaa1].', sources) == 'See [the guide][Eaa1].'
+    assert render_citations('See [the guide][manual].', sources) == 'See [the guide][manual].'
     figure = {'doc_id': 'd', 'figure_id': 'f', 'caption': 'Map', 'evidence_ids': ['Ebb2'], 'inline_url': 'https://x/i'}
     assert inline_images('Up [Eaa1][Ebb2].', [figure]) == 'Up [Eaa1][Ebb2].\n\n![Map](https://x/i)'
+
+
+@pytest.mark.parametrize('answer, expected', [
+    # Only the first bracket is escaped: Open WebUI reads \\[3\\] as mathematics.
+    ('Use port[3].', 'Use port\\[3].'),
+    ('VLANs [10, 20] and [1,2]', 'VLANs \\[10, 20] and \\[1,2]'),
+    ('Slots [3][4] are free [Eaa1].', 'Slots \\[3]\\[4] are free [1].'),
+    ('Port [3][Eaa1] and [Eaa1][3].', 'Port \\[3][1] and [1]\\[3].'),
+    ('See [detail][Eaa1].', 'See [detail][1].'),
+    ('On [Ethernet1] or [eth0]', 'On [Ethernet1] or [eth0]'),
+    ('`x[1]` and [3](https://x.example) and\n```\nport[2]\n```', '`x[1]` and [3](https://x.example) and\n```\nport[2]\n```'),
+])
+def test_numbered_citations_only_link_real_sources(answer, expected):
+    from src.citations import numbered_citations
+    assert numbered_citations(answer, [{'filename': 'a.pdf', 'evidence_id': 'Eaa1'}]) == expected
+
+
+@pytest.mark.parametrize('block', [
+    '1. Configure it [Eaa1]:\n```\nconf t\n\ninterface ge0/0\n```',
+    '1. Configure it [Eaa1]:\n   ~~~~text\n   a\n\n   ~~~\n\n   b\n   ~~~~',
+])
+def test_diagram_is_never_placed_inside_a_code_block(block):
+    from src.figures.presentation import inline_images
+    figure = {'doc_id': 'd', 'figure_id': 'f', 'caption': 'Map', 'evidence_ids': ['Eaa1'], 'inline_url': 'https://x/i'}
+    assert inline_images(block + '\n\nNext.', [figure]) == block + '\n\n![Map](https://x/i)\n\nNext.'
+    assert inline_images(block, [figure]) == block + '\n\n![Map](https://x/i)'
