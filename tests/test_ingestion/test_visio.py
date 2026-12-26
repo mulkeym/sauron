@@ -106,6 +106,51 @@ def test_svg_limits_and_external_resources():
         with pytest.raises(ValueError):visio._safe_svg(svg)
 
 
+SHADOW = ('<filter id="shadow1" filterUnits="userSpaceOnUse"><feOffset in="SourceGraphic" result="o" dx="0" dy="2"/>'
+          '<feColorMatrix in="o" result="c" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"/>'
+          '<feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>')
+
+
+def test_shadows_are_dropped_but_shapes_and_other_filters_stay():
+    svg = visio.ET.fromstring(f'<svg xmlns="{visio.S}"><defs>{SHADOW}<filter id="tint"><feColorMatrix type="saturate" values="0"/></filter></defs>'
+        '<path id="a" d="M0 0h9" style="fill:#fff;filter:url(#shadow1);stroke:#000"/>'
+        '<path id="b" d="M0 0h9" filter="url(#shadow1)"/><path id="c" d="M0 0h9" style="filter:url(#tint)"/></svg>')
+    assert visio._drop_shadows(svg) == 2
+    a, b, c = (svg.xpath(f'//*[@id="{i}"]')[0] for i in 'abc')
+    assert a.get('style') == 'fill:#fff;stroke:#000' and a.get('d') == 'M0 0h9'
+    assert b.get('filter') is None
+    assert c.get('style') == 'filter:url(#tint)'
+    assert visio._drop_shadows(svg) == 0
+
+
+@pytest.mark.skipif(not shutil.which('rsvg-convert'), reason='native Visio tools not installed')
+def test_page_with_many_shadows_draws_quickly(tmp_path):
+    shapes = ''.join(f'<rect x="{i*90}" y="50" width="80" height="80" style="fill:#0078d4;filter:url(#shadow1)"/>' for i in range(29))
+    svg = visio.ET.fromstring(f'<svg xmlns="{visio.S}" viewBox="0 0 4096 2650"><defs>{SHADOW}</defs>{shapes}</svg>')
+    visio._drop_shadows(svg)
+    (tmp_path/'p.svg').write_bytes(visio._safe_svg(svg))
+    visio._run(['rsvg-convert', '--width', '4096', str(tmp_path/'p.svg')], tmp_path/'p.png', 20, 50_000_000)
+    assert Image.open(tmp_path/'p.png').convert('RGB').getpixel((40, 90)) == (0, 120, 212)
+
+
+def test_rendered_page_has_no_shadow_and_says_so(tmp_path, monkeypatch):
+    parsed = parse_document(fixture(tmp_path/'source.vsdx'))
+    monkeypatch.setattr(visio.shutil, 'which', lambda name: name)
+    page = f'<svg xmlns="{visio.S}" width="10" height="6"><defs>{SHADOW}</defs><rect width="5" height="5" style="filter:url(#shadow1);fill:#fff"/></svg>'
+    drawn = []
+    def run(argv, output, *args):
+        if argv[0] == 'vsd2xhtml':
+            output.write_text(f'<html><body>{page}{page}</body></html>')
+        else:
+            drawn.append(Path(argv[-1]).read_text())
+            Image.new('RGB', (100, 60), 'white').save(output)
+    monkeypatch.setattr(visio, '_run', run)
+    with storage.extraction_assets(tmp_path/'figures'):
+        result, _ = visio.render_visio(tmp_path/'source.vsdx', parsed)
+    assert len(drawn) == 2 and all('url(#shadow1)' not in svg and 'fill:#fff' in svg for svg in drawn)
+    assert any('1 drop shadow(s) left out' in w for w in result.figures[0].render_warnings)
+
+
 def test_converter_timeout_and_failure(tmp_path):
     with pytest.raises(TimeoutError):visio._run([sys.executable,'-c','import time; time.sleep(10)'],tmp_path/'out',.05,1000)
     with pytest.raises(ValueError):visio._run([sys.executable,'-c','print("x"*10000)'],tmp_path/'out',3,100)

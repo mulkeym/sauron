@@ -419,6 +419,42 @@ def _run(argv, output, timeout, max_bytes, env=None):
             process.wait()
 
 
+_SHADOW_STEPS = {'feOffset', 'feGaussianBlur', 'feColorMatrix', 'feMerge'}
+
+
+def _drop_shadows(svg):
+    """Remove decorative drop shadows in place; return how many shapes changed.
+
+    libvisio gives a shadow filter no bounds, so rsvg-convert processes the
+    entire page once per shadow: minutes for a page that otherwise takes seconds.
+    """
+    shadows = set()
+    for element in svg.iter(f'{{{S}}}filter'):
+        steps = {ET.QName(child).localname for child in element if isinstance(child.tag, str)}
+        if {'feOffset', 'feMerge'} <= steps <= _SHADOW_STEPS:
+            shadows.add(element.get('id'))
+
+    def is_shadow(value):
+        match = re.fullmatch(r"""\s*url\(\s*['"]?#([^'")]+)['"]?\s*\)\s*""", value)
+        return bool(match and match[1] in shadows)
+
+    changed = 0
+    for element in svg.iter():
+        if not isinstance(element.tag, str):
+            continue
+        found = is_shadow(element.get('filter', ''))
+        if found:
+            del element.attrib['filter']
+        declarations = element.get('style', '').split(';')
+        kept = [d for d in declarations
+                if not (d.partition(':')[0].strip() == 'filter' and is_shadow(d.partition(':')[2]))]
+        if len(kept) < len(declarations):
+            element.set('style', ';'.join(kept))
+            found = True
+        changed += found
+    return changed
+
+
 def _safe_svg(svg):
     # Never allow generated SVGs to fetch URLs or read files from outside a job.
     for element in svg.iter():
@@ -521,6 +557,9 @@ def render_visio(path, parsed, progress=None):
                 converted_emfs = replace_embedded_emfs(svg, emf_converter)
                 if emf_converter.clip_repairs > repairs_before:
                     page_warnings.append(f"Corrected redundant full-frame clipping in {emf_converter.clip_repairs-repairs_before} embedded EMF+ image wrapper(s); source bytes unchanged.")
+                shadows = _drop_shadows(svg)
+                if shadows:
+                    page_warnings.append(f'{shadows} drop shadow(s) left out; shapes, lines and text are unchanged.')
                 source = work / 'page.svg'
                 source.write_bytes(_safe_svg(svg))
                 width, height = _dimensions(svg)
