@@ -212,7 +212,7 @@ ENV PATH="/opt/venv/bin:$PATH" \
 # videoio without any capture backend; features/flann/geometry/calib only
 # because OpenCV's Python typing-stub generator references them). No DNN
 # (bundled protobuf), GUI, IPP or other third-party downloads.
-COPY docker/source-built-wheels.txt /tmp/source-built-wheels.txt
+COPY docker/source-built-wheels.txt docker/source-build-tools.txt /tmp/
 RUN set -eu; \
     export CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)" MAKEFLAGS="-j$(nproc)" ENABLE_HEADLESS=1; \
     export CMAKE_ARGS="-DBUILD_LIST=core,imgproc,imgcodecs,videoio,features,flann,geometry,calib,python3 \
@@ -224,6 +224,7 @@ RUN set -eu; \
       -DBUILD_OPENJPEG=OFF -DBUILD_ZLIB=OFF -DBUILD_TESTS=OFF \
       -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_DOCS=OFF"; \
     pip wheel --no-cache-dir --no-deps --no-binary pikepdf,opencv-python-headless \
+      --build-constraint /tmp/source-build-tools.txt \
       --require-hashes -r /tmp/source-built-wheels.txt -w /opt/source-wheels; \
     ls -l /opt/source-wheels
 

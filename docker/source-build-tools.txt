@@ -1,0 +1,8 @@
+# Versions of the tools that build the packages in source-built-wheels.txt.
+# Those packages ask for "this version or newer", so without this file a new
+# major release can break the image build: scikit-build 1.0 did, because
+# OpenCV 5.0.0.93 uses skbuild.cmaker.CMaker, which it no longer has.
+# Review when bumping source-built-wheels.txt.
+scikit-build==0.19.1
+scikit-build-core==1.1.0
+nanobind==3.1.0
