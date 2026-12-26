@@ -5,6 +5,7 @@ import time
 import pytest
 import requests
 
+from src.config import settings
 from src.generation import llm_client as llm
 from tests.test_generation.test_refused_settings import CALLS, HARBOR, admin, gateway  # noqa: F401
 
@@ -118,11 +119,39 @@ def test_an_answer_that_never_fits_is_an_error_not_a_partial_answer(gateway):
     gateway.refuse = lambda p: CUT_OFF
     with pytest.raises(llm.LLMOutputLimitError, match='output token budget exhausted'):
         llm.generate('Rules', 'Question')
-    assert len(gateway.requests) == 2
-    gateway.requests.clear()
+    full = llm.settings.llm_max_output_tokens
+    assert [(r['max_tokens'], r.get('reasoning_effort')) for r in gateway.requests] == [
+        (2048, None), (full, None), (full, 'low')]
+
+
+@pytest.mark.parametrize('level', ['default', 'medium', 'high'])
+def test_a_model_that_thinks_until_its_limit_is_asked_to_think_less(gateway, monkeypatch, level):
+    """Some models now and then think without end. The same question works at a lower level."""
+    monkeypatch.setattr(settings, 'llm_reasoning_effort', level)
+    gateway.refuse = lambda p: None if p.get('reasoning_effort') == 'low' else CUT_OFF
+    full = settings.llm_max_output_tokens
+    assert llm.generate('Rules', 'Question', max_tokens=full) == 'An answer.'
+    assert [(r['max_tokens'], r.get('reasoning_effort')) for r in gateway.requests] == [
+        (full, None if level == 'default' else level), (full, 'low')]
+
+
+@pytest.mark.parametrize('level, mode', [('low', None), ('default', 'disabled')])
+def test_a_model_already_thinking_little_is_not_asked_again(gateway, monkeypatch, level, mode):
+    monkeypatch.setattr(settings, 'llm_reasoning_effort', level)
+    gateway.refuse = lambda p: CUT_OFF
     with pytest.raises(llm.LLMOutputLimitError):
-        llm.generate('Rules', 'Question', max_tokens=llm.settings.llm_max_output_tokens)
+        llm.generate('Rules', 'Question', max_tokens=settings.llm_max_output_tokens, reasoning_mode=mode)
     assert len(gateway.requests) == 1
+
+
+def test_a_model_without_thinking_levels_still_reports_the_real_problem(gateway):
+    """The administrator chose no level, so its refusal is not the error to show."""
+    def refuse(payload):
+        return (400, HARBOR.replace('%s', 'reasoning_effort')) if 'reasoning_effort' in payload else CUT_OFF
+    gateway.refuse = refuse
+    with pytest.raises(llm.LLMOutputLimitError, match='Thinking level.*Low'):
+        llm.generate('Rules', 'Question', max_tokens=settings.llm_max_output_tokens)
+    assert len(gateway.requests) == 2
 
 
 def test_a_yes_or_no_step_keeps_its_short_limit(gateway):

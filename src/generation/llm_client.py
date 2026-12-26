@@ -177,7 +177,7 @@ def _is_openai_endpoint(base_url: str) -> bool:
 
 def _build_payload(messages: list, model: str, temperature: float, max_tokens: int,
                    *, thinking: bool = False, stream: bool = False, reasoning_mode: str | None = None,
-                   base_url: str | None = None) -> dict:
+                   base_url: str | None = None, effort: str | None = None) -> dict:
     """Build a chat-completions payload adapted to the target model/endpoint.
 
     Standard models (gpt-4*, vLLM/Gemma) keep the historical fields. Reasoning
@@ -194,8 +194,9 @@ def _build_payload(messages: list, model: str, temperature: float, max_tokens: i
         payload["temperature"] = temperature
         payload["max_tokens"] = max_tokens
         payload["seed"] = settings.llm_seed
-    if settings.llm_reasoning_effort != "default":
-        payload["reasoning_effort"] = settings.llm_reasoning_effort
+    effort = effort or settings.llm_reasoning_effort
+    if effort != "default":
+        payload["reasoning_effort"] = effort
 
     from src.generation.reasoning import reasoning_parameters, ReasoningConfigurationError
     if reasoning_mode not in {None, "default", "enabled", "disabled"}:
@@ -311,14 +312,16 @@ def check_model(base_url: str, api_key: str, model: str) -> list[str]:
 
 
 def _call_llm(messages: list, model: str, temperature: float, max_tokens: int,
-              *, thinking: bool = False, reasoning_mode: str | None = None) -> str:
+              *, thinking: bool = False, reasoning_mode: str | None = None, effort: str | None = None) -> str:
     """Call the configured endpoint. ``thinking`` is the legacy SQL hint;
-    explicit answer ``reasoning_mode`` uses the caller's unchanged token budget."""
+    explicit answer ``reasoning_mode`` uses the caller's unchanged token budget.
+    ``effort`` replaces the configured thinking level for this call."""
     if thinking:
         max_tokens = max(max_tokens, settings.sql_thinking_max_tokens)
     logger.info(f"LLM call: model={model}, temperature={temperature}, max_tokens={max_tokens}, thinking={thinking}, answer_reasoning={reasoning_mode or 'default'}")
 
-    payload = _build_payload(messages, model, temperature, max_tokens, thinking=thinking, reasoning_mode=reasoning_mode)
+    payload = _build_payload(messages, model, temperature, max_tokens, thinking=thinking, reasoning_mode=reasoning_mode,
+                             effort=effort)
 
     headers = _request_headers()
 
@@ -379,7 +382,10 @@ def _call_llm(messages: list, model: str, temperature: float, max_tokens: int,
     from src.generation.reasoning import final_text
     choice = response['choices'][0]
     if choice.get('finish_reason') == 'length':
-        raise LLMOutputLimitError('LLM output token budget exhausted before completion; increase the answer output limit.')
+        raise LLMOutputLimitError(
+            f'LLM output token budget exhausted before completion: the model used all {max_tokens} output tokens, '
+            'most likely by thinking too long. Set Thinking level to Low in Settings > Models, choose another '
+            'model, or increase the answer output limit.')
     content = final_text(choice.get('message', {}).get('content'))
     if not content:
         raise LLMError('LLM returned no final answer; reasoning text is not an answer.')
@@ -468,8 +474,12 @@ def generate(system_prompt, user_prompt, temperature=0.1, max_tokens=2048, *, th
     """Generate text using the LLM. ``thinking`` enables model reasoning for this call.
 
     A model that thinks before it replies can pass a short step's ``max_tokens``. It is
-    then asked once more with the full output limit, unless ``extend`` is off."""
-    def call(limit):
+    then asked once more with the full output limit, unless ``extend`` is off. If it fills
+    that too, it is asked a last time to think less: some models now and then think
+    without end, and answer the same question at a low level."""
+    full = settings.llm_max_output_tokens
+
+    def call(limit, **changes):
         return _call_llm(
             messages=[
                 {"role": "system", "content": system_prompt},
@@ -480,15 +490,35 @@ def generate(system_prompt, user_prompt, temperature=0.1, max_tokens=2048, *, th
             max_tokens=limit,
             thinking=thinking,
             **({"reasoning_mode": reasoning_mode} if reasoning_mode is not None else {}),
+            **changes,
         )
-    try:
+
+    def call_in_full():
+        try:
+            return call(max(full, max_tokens))
+        except LLMOutputLimitError as limit:
+            if settings.llm_reasoning_effort == "low" or reasoning_mode == "disabled":
+                raise
+            logger.warning("The model used its full output limit; asking again at a low thinking level")
+            try:
+                return call(max(full, max_tokens), effort="low")
+            except LLMConnectionError:
+                raise
+            except LLMError as e:
+                if isinstance(e.__cause__, requests.HTTPError):
+                    raise limit from e  # it has no thinking levels, which nobody asked for
+                raise
+
+    if not extend:
         original_content = call(max_tokens)
-    except LLMOutputLimitError:
-        if not extend or max_tokens >= settings.llm_max_output_tokens:
-            raise
-        logger.warning("The model needed more than %s output tokens; asking again with %s",
-                       max_tokens, settings.llm_max_output_tokens)
-        original_content = call(settings.llm_max_output_tokens)
+    elif max_tokens >= full:
+        original_content = call_in_full()
+    else:
+        try:
+            original_content = call(max_tokens)
+        except LLMOutputLimitError:
+            logger.warning("The model needed more than %s output tokens; asking again with %s", max_tokens, full)
+            original_content = call_in_full()
 
     from src.generation.reasoning import final_text
     content = final_text(original_content)
