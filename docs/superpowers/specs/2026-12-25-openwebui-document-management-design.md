@@ -1,6 +1,6 @@
 # Sauron documents and diagrams in Open WebUI
 
-**Status:** waiting for approval, together with the plan for step 1 in `docs/superpowers/plans/2026-12-25-sauron-model-in-openwebui.md`. Nothing here is built yet.
+**Status:** approved 2026-12-25. Step 1 is built on `feat/openwebui-documents`, following `docs/superpowers/plans/2026-12-25-sauron-model-in-openwebui.md`. It is not merged yet. Steps 2 to 4 are not started.
 
 ## Why
 
@@ -187,8 +187,30 @@ The user's first real upload (one PDF, one Visio file) on the rebuilt test serve
 | The knowledge graph step failed for both files | It sends a made-up key when none is set, and Harbor refuses it | Send no key |
 | Answers took 40 to 133 seconds | The model thinks at its highest level by default. In a short test, "low" took about a third of the time | Add a thinking level setting, then compare answers before choosing |
 
+After Sauron's model connection was built, its real endpoint was tested in Open WebUI 0.11.0, the oldest supported version, with made-up documents and answers:
+
+| Check | Result |
+|---|---|
+| Progress while waiting | Shown for each step |
+| Two passages from the same page | Separate sources, each opening its own passage |
+| Diagram cited just before a code block | Shown above the code, not inside it |
+| Interface and VLAN numbers in brackets | Shown as written, not as sources |
+| Outside pictures in an answer or passage | Shown as links. The browser contacted no other site |
+| Follow-up question | Searched as a complete question, recorded as typed |
+| Chat title | Written without a document search |
+| Stop | Ends the answer, and Sauron records it as stopped |
+
+Three thinking levels were compared on real documents, with one run for each question. That is too few to choose a level:
+
+| Question | Low | Medium | Default |
+|---|---|---|---|
+| Short lookup | 16 s | 29 s | 25 s |
+| Broad question | 89 s | 67 s | 116 s |
+| Question about a diagram | 78 s | 83 s | Not measured |
+
 Not checked yet:
-- Sauron itself as the model. The stand-in used made-up answers
+- Real documents and the real model through Open WebUI's screens
+- The final version of the model connection in Open WebUI 0.14.3. An earlier build connected and was listed there
 - Shared chats: whether other people can see the saved diagrams
 - The documents panel in a real Open WebUI install
 - Choosing files by hand, or drag and drop
