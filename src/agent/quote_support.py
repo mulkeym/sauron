@@ -31,6 +31,36 @@ def literal_spans(text):
         yield match[1] or match[2], bool(match[1])
 
 
+def _cited_ids(text):
+    return set(re.findall(r"\[(E[A-Za-z0-9_-]+)\]", text))
+
+
+def _paragraph_sources(paragraphs):
+    """The evidence IDs each paragraph cites. A list without any takes those of the line
+    that introduces it: "The diagram shows [E1]:"."""
+    sources, introduced = [], set()
+    for text in paragraphs:
+        ids = _cited_ids(text)
+        lines = [line for line in text.splitlines() if line.strip()]
+        if lines and all(re.match(r"\s+\S|(?:[-*+•]|\d+[.)])\s", line) for line in lines):
+            ids = ids or introduced
+        elif lines:
+            plain = re.sub(r"\[E[A-Za-z0-9_-]+\]", "", text)
+            introduced = ids if plain.rstrip(" \t\r\n*_").endswith(":") else set()
+        sources.append(ids)
+    return sources
+
+
+def _change_paragraphs(answer, change):
+    """Apply ``change(text, evidence_ids)`` to each paragraph outside fenced code."""
+    parts = re.split(r"(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$))", answer)
+    for i in range(0, len(parts), 2):
+        pieces = re.split(r"(\n\s*\n)", parts[i])
+        pieces[::2] = [change(text, ids) for text, ids in zip(pieces[::2], _paragraph_sources(pieces[::2]))]
+        parts[i] = "".join(pieces)
+    return "".join(parts)
+
+
 def unsupported_quotes(answer, citations, question="", documents=None):
     """Quotations not found in the original they cite. ``documents`` holds, by
     evidence ID, the original passages that a cited set of notes was taken from."""
@@ -42,16 +72,17 @@ def unsupported_quotes(answer, citations, question="", documents=None):
                   if c.source_kind in {"document", "query_result"}}
     normalized.update({eid: "\n".join(normalize_quote(primary_text(text)) for text in texts)
                        for eid, texts in (documents or {}).items()})
+    pictures = {c.figure_id for c in citations if c.figure_id}
     failures = []
-    for paragraph in re.split(r"\n\s*\n", answer):
-        ids = set(re.findall(r"\[(E[A-Za-z0-9_-]+)\]", paragraph))
+    paragraphs = re.split(r"\n\s*\n", answer)
+    for paragraph, ids in zip(paragraphs, _paragraph_sources(paragraphs)):
         for quote, is_code in literal_spans(paragraph):
             needle = normalize_quote(quote)
             # Quoting a term from the user's question is not a source quotation.
             if not needle or (not is_code and needle.rstrip(".,;:!?") in normalize_quote(question)):
                 continue
-            # Filenames are cited metadata, often formatted as inline code.
-            if any(quote == by_id[eid].filename for eid in ids if eid in by_id):
+            # Names of files and pictures are cited metadata, often formatted as inline code.
+            if quote in pictures or any(quote == by_id[eid].filename for eid in ids if eid in by_id):
                 continue
             if not any(needle in normalized.get(eid, "") for eid in ids):
                 failures.append({"quote": quote, "evidence_ids": sorted(ids)})
@@ -73,14 +104,20 @@ def _has_wording(text: str, words: str) -> bool:
     return re.search(start + re.escape(words) + end, text) is not None
 
 
+def _is_label(quote: str) -> bool:
+    # Some PDFs have no spaces between words, so a whole sentence can look like one word.
+    return len(quote.split()) <= 3 and len(quote) < 40
+
+
 def drop_quotation_marks(answer, citations, supplied, question="", documents=None):
     """Turn wording that isn't an exact quotation, but is the sources' own, into prose.
 
     Models put quotation marks around headings, labels and lightly edited phrases.
     Without the marks such a phrase claims no more than the cited prose around it.
     It must have the same words, numbers and order as a passage its paragraph cites,
-    a name or heading of any supplied source, or the question. A label of up to three
-    words may come from any supplied passage. Generated notes and summaries don't count.
+    the summary of a document it cites, a name, heading or page of any supplied source, or
+    the question. A label of up to three words may come from any supplied passage. Notes
+    and descriptions written by a model don't count.
     Everything else keeps its marks, so ``unsupported_quotes`` still rejects it. Code is
     never changed.
     """
@@ -88,11 +125,13 @@ def drop_quotation_marks(answer, citations, supplied, question="", documents=Non
                 if c.source_kind in {"document", "query_result"}}
     for eid, texts in (documents or {}).items():
         passages.setdefault(eid, []).extend(_wording(primary_text(text)) for text in texts)
+    # Models see the summary above a passage. It's never an exact quotation of the document.
+    whole = {c.evidence_id: _wording(c.snippet) for c in supplied if c.source_kind == "document"}
     names = [_wording(name) for c in supplied for name in (c.filename, c.section_title, c.caption) if name]
+    names += [f"page{page}" for page in {n for c in supplied for n in (c.page, c.page_end) if n is not None}]
     names.append(_wording(question))
 
-    def paragraph(text):
-        ids = set(re.findall(r"\[(E[A-Za-z0-9_-]+)\]", text))
+    def paragraph(text, ids):
         refs = "".join(f"[{eid}]" for eid in ids)
 
         def replace(match):
@@ -100,16 +139,52 @@ def drop_quotation_marks(answer, citations, supplied, question="", documents=Non
             if quote is None or not unsupported_quotes(match[0] + refs, citations, question, documents):
                 return match[0]
             words = _wording(quote)
-            allowed = names + [text for eid, texts in passages.items() for text in texts
-                               if eid in ids or len(quote.split()) <= 3]
+            allowed = names + [whole[eid] for eid in ids if eid in whole] + [
+                text for eid, texts in passages.items() for text in texts if eid in ids or _is_label(quote)]
             return quote if words and any(_has_wording(text, words) for text in allowed) else match[0]
         return re.sub(r'`[^`\n]+`|["“]([^"”]+)["”]', replace, text)
 
-    # Quotations belong to the citations of their own paragraph.
-    fenced = re.split(r"(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$))", answer)
-    return "".join(part if i % 2 else "".join(
-        piece if j % 2 else paragraph(piece) for j, piece in enumerate(re.split(r"(\n\s*\n)", part)))
-        for i, part in enumerate(fenced))
+    return _change_paragraphs(answer, paragraph)
+
+
+def credit_quotations(answer, supplied, question="", documents=None):
+    """Add the right citation to a quotation credited to another passage of its document.
+
+    Models read many neighbouring passages and sometimes name the wrong one, or none. The
+    words must be whole and exact, and a short value such as "60 seconds" is left out, so
+    it can't borrow a passage about something else. Only passages the model was given count,
+    from a document its paragraph cites, or the answer when the paragraph cites nothing.
+    Its own citations stay, and so do code and quotations that no passage contains.
+    """
+    by_id = {c.evidence_id: c for c in supplied}
+    everywhere = _cited_ids(answer)
+
+    def paragraph(text, ids):
+        refs = "".join(f"[{eid}]" for eid in ids)
+        cited = [by_id[eid] for eid in sorted(ids or everywhere) if eid in by_id]
+
+        def distance(passage):
+            pages = [abs(passage.page - c.page) for c in cited
+                     if c.doc_id == passage.doc_id and None not in (passage.page, c.page)]
+            return min(pages, default=float("inf"))
+
+        def replace(match):
+            quote = match[1]
+            if (quote is None or (_is_label(quote) and re.search(r"\d", quote))
+                    or not unsupported_quotes(match[0] + refs, supplied, question, documents)):
+                return match[0]
+            # The comma or full stop before the closing mark is often the answer's own.
+            for exact in dict.fromkeys((quote, quote.rstrip(".,"))):
+                words = r"(?<!\w)" + r"\s*".join(map(re.escape, exact.split())) + r"(?!\w)"
+                sources = [c for c in supplied if c.source_kind == "document" and c.doc_id in {x.doc_id for x in cited}
+                           and normalize_quote(exact) in normalize_quote(primary_text(c.snippet))
+                           and re.search(words, primary_text(c.snippet))]
+                if sources:
+                    source = min(sources, key=distance).evidence_id
+                    return f"{match[0][0]}{exact}{match[0][-1]} [{source}]{quote[len(exact):]}"
+            return match[0]
+        return re.sub(r'`[^`\n]+`|["“]([^"”]+)["”]', replace, text)
+    return _change_paragraphs(answer, paragraph)
 
 
 def has_source_quote(answer, question="", citations=None):
@@ -126,7 +201,7 @@ def has_source_quote(answer, question="", citations=None):
                 continue
             if not is_code:
                 return True  # Attribution is checked separately by unsupported_quotes.
-            if any(ref in by_id and text != by_id[ref].filename
+            if any(ref in by_id and text not in (by_id[ref].filename, by_id[ref].figure_id)
                    and needle in normalize_quote(primary_text(by_id[ref].snippet)) for ref in refs):
                 return True
     return False

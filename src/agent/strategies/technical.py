@@ -7,6 +7,11 @@ from src.ingestion.technical_chunks import roles
 from src.agent.state import chunk_key
 
 
+# "How do I add a site?" asks for instructions. "How do the sites connect?" asks for an
+# explanation, just like "How does a site connect?".
+_PEOPLE = r'(?:i|we|you|one|people|users|admins|administrators|engineers|operators|technicians|customers)'
+
+
 def technical_intent(question):
     if re.search(r'\b(?:compare|difference|changed between)\b.*\b(?:versions?|revisions?|editions?|releases?)\b',question,re.I):
         return 'version_comparison'
@@ -14,7 +19,7 @@ def technical_intent(question):
         return 'troubleshooting'
     if re.search(r'\b(?:command|syntax|cli reference)\b',question,re.I) and not re.search(r'\b(?:steps|how to|how do|procedure)\b',question,re.I):
         return 'command_reference'
-    if re.search(r'\b(?:how (?:do|can|should|to)|steps (?:to|for)|configuration steps|list[^\n]*steps|procedure|configure|deploy|install|roll back)\b',question,re.I):
+    if re.search(rf'\b(?:how do {_PEOPLE}|how (?:can|should|to)|steps (?:to|for)|configuration steps|list[^\n]*steps|procedure|configure|deploy|install|roll back)\b',question,re.I):
         return 'procedure'
     if re.search(r'\b(?:architecture|topology|how .+ works?|explain .+ network)\b',question,re.I):
         return 'architecture'

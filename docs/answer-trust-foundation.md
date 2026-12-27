@@ -92,11 +92,19 @@ answers, so such a phrase loses its quotation marks and stays as cited prose, wh
 claims no more than the text around it. This applies only when the words, numbers and
 their order match one of these:
 
-- an original passage cited in the same paragraph
-- the filename, heading or caption of a supplied source
+- an original passage cited in the same paragraph, or the summary of its document
+- the filename, heading, caption or page of a supplied source
 - the user's question
 - for a label of up to three words, any supplied original passage
 
+Models also name the wrong passage for a quotation that is exact. When another supplied
+passage of the same document holds those words, that passage's citation is added beside
+the quotation, and the answer's own citation stays. A short value such as "60 seconds" is
+left out, so it can't borrow a passage about something else. A quotation in a
+paragraph without citations is looked up in the documents the answer cites. A list takes
+its source from the line that introduces it, such as "The diagram shows [1]:".
+
 Changed words, numbers, signs or direction, quotations found only in generated notes,
 and inline code are still rejected. Procedures, commands and direction questions need
-an exact quotation as before.
+an exact quotation as before. "How do I add a site?" asks for a procedure. "How do the
+sites connect?" asks for an explanation, just like "How does a site connect?".

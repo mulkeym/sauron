@@ -162,12 +162,17 @@ def plain(answer, *supplied, question='explain zero trust', **kw):
     # The name of a file or a heading.
     ('See "Example zero trust" [Etext].', 'See Example zero trust [Etext].'),
     ('See "Access Principles" [Etext].', 'See Access Principles [Etext].'),
+    # The page of a source.
+    ('It is on "page 5" [Etext].', 'It is on page 5 [Etext].'),
+    # Wording from the summary Sauron wrote for the cited document.
+    ('It shows "a design with three zones" [Etext].', 'It shows a design with three zones [Etext].'),
     # A term from the question, or a short label that another supplied passage uses.
     ('This is "Zero Trust" [Etext].', 'This is Zero Trust [Etext].'),
     ('Traffic enters the "Branch Zone" [Etext].', 'Traffic enters the Branch Zone [Etext].'),
 ])
 def test_wording_that_is_not_an_exact_quotation_loses_its_quotation_marks(answer, shown):
-    source = citation(text='The design says never trust, always verify.', section_title='Access principles')
+    source = citation(text='Document: Example Zero Trust.pdf\nSummary: A design with three zones.\n\n'
+                           'The design says never trust, always verify.', section_title='Access principles', page=5)
     source.filename = 'Example Zero Trust.pdf'
     other = citation('Eother', 'Shapes: Branch Zone, Data Centre Zone')
     result = plain(answer, source, other)
@@ -189,11 +194,21 @@ def test_an_exact_quotation_keeps_its_quotation_marks():
     'It says "always trust, never verify" [Etext].',                # another meaning
     'It says "every branch must use two tunnels" [Etext].',         # a sentence from a passage it doesn't cite
     'Run `Show System Status` [Etext].',                            # a command must match exactly
+    'It is on "page 6" [Etext].',                                   # no source is from that page
+    'It says "a summary of another file" [Etext].',                 # the summary of a file it doesn't cite
+    'See `p5-fig-002` [Etext].',                                    # no source has that picture
 ])
 def test_other_words_numbers_directions_and_commands_are_still_rejected(answer):
     source = citation(text='Never trust, always verify. Wait 90 seconds. Jade-A to Jade-B is -5 dBm. Run show system status.')
-    other = citation('Eother', 'Every branch must use two tunnels.')
+    source.page = 5
+    other = citation('Eother', 'Document: other.pdf\nSummary: A summary of another file.\n\nEvery branch must use two tunnels.')
     assert plain(answer, source, other)['validation_reason'] == 'unsupported_quote'
+
+
+def test_the_name_of_a_cited_picture_is_not_a_quotation():
+    source = citation(text='Branch Zone', figure_id='p5-fig-001')
+    answer = 'The zones are in `p5-fig-001` [Etext].'
+    assert plain(answer, source)['answer'] == answer
 
 
 def test_a_procedure_still_needs_an_exact_quotation():
@@ -207,3 +222,83 @@ def test_marks_are_dropped_next_to_inline_code_and_never_inside_it():
     source = citation(text='Run show system status to list the Edge Routers. The option is name="Core".')
     answer = 'Run `show system status` for the "edge routers", with `name="Core"` [Etext].'
     assert plain(answer, source)['answer'] == 'Run `show system status` for the edge routers, with `name="Core"` [Etext].'
+
+
+@pytest.mark.parametrize('answer, accepted', [
+    # The line above a list names the source for the whole list.
+    ('The diagram shows [Etext]:\n\n- "Branch Zone holds the edge routers"\n\n- "HTTPS only"', True),
+    ('**As drawn:** [Etext]\n\n1. "HTTPS only"', True),
+    ('The diagram shows [Etext]:\n\n- "Branch Zone holds the core routers"', False),
+    # This list isn't introduced by the line above it, and this isn't a list.
+    ('The diagram is large [Etext].\n\n- `HTTPS only`', False),
+    ('The diagram shows [Etext]:\n\nThere is `HTTPS only`.', False),
+])
+def test_a_list_can_take_its_source_from_the_line_that_introduces_it(answer, accepted):
+    source = citation(text='Branch Zone holds the edge routers. HTTPS only.')
+    result = plain(answer, source)
+    assert (result['response_kind'] == 'answer') is accepted
+    if accepted:
+        assert result['answer'] == answer
+
+
+SENTENCE = 'Every branch must use two tunnels.'
+
+
+@pytest.mark.parametrize('required', [False, True])
+def test_a_quotation_credited_to_the_wrong_passage_also_gets_the_right_one(required):
+    source = citation(text='Branches connect to the hub.', page=3)
+    far, near = citation('Efar', SENTENCE, page=9), citation('Enear', SENTENCE, page=4)
+    result = plain('It says "Every branch must use two tunnels" [Etext].', source, far, near, require_quotes=required)
+    assert result['answer'] == 'It says "Every branch must use two tunnels" [Enear] [Etext].'
+    assert [c.evidence_id for c in result['citations']] == ['Etext', 'Enear']
+
+
+@pytest.mark.parametrize('ending, shown', [('".', '" [Eother].'), (',"', '" [Eother],'), ('."', '" [Eother].')])
+def test_a_quotation_without_a_source_gets_the_passage_it_is_from(ending, shown):
+    source, other = citation(text='Branches connect to the hub.'), citation('Eother', 'Every branch must use two tunnels at once.')
+    text = 'Branches use the hub [Etext].\n\nIt says "Every branch must use two tunnels'
+    result = plain(text + ending, source, other)
+    assert result['answer'] == text + shown
+    assert [c.evidence_id for c in result['citations']] == ['Etext', 'Eother']
+
+
+@pytest.mark.parametrize('answer, changes', [
+    ('It says "Every branch must use two tunnels" [Etext].', {'doc_id': 'another document'}),
+    ('Use the hub [Etext].\n\nIt says "Every branch must use two tunnels".', {'doc_id': 'another document'}),
+    ('It says "Every branch must use two tunnels" [Etext].', {'source_kind': 'derived'}),
+    ('It says "Every branch must use two tunnels" [Etext].',
+     {'snippet': 'Document: guide.pdf\nSummary: Every branch must use two tunnels.\n\nOther text.'}),
+    ('It says "Every branch must use ten tunnels" [Etext].', {}),
+    ('It says "very branch must use two" [Etext].', {}),   # not whole words
+    ('Run `Every branch must use two tunnels` [Etext].', {}),
+])
+def test_a_quotation_is_never_credited_to_a_passage_that_does_not_say_it(answer, changes):
+    source = citation(text='Branches connect to the hub.')
+    other = citation('Eother', SENTENCE).model_copy(update=changes)
+    assert plain(answer, source, other)['validation_reason'] == 'unsupported_quote'
+
+
+def test_a_sentence_from_a_pdf_without_spaces_is_credited_too():
+    source, other = citation(text='Other text.'), citation('Eother', 'Theedgeroutersendsitsserialnumbertothecontroller.')
+    text = 'It says "Theedgeroutersendsitsserialnumbertothecontroller"'
+    assert plain(text + ' [Etext].', source, other)['answer'] == text + ' [Eother] [Etext].'
+
+
+def test_a_label_in_a_procedure_is_credited_to_the_passage_that_has_it():
+    source, other = citation(text='Open the settings page first.'), citation('Eother', 'Shapes: Data tier subnet')
+    answer = '"Open the settings page" [Etext]. Then pick the "Data tier subnet" [Etext].'
+    result = plain(answer, source, other, require_quotes=True)
+    assert result['answer'] == '"Open the settings page" [Etext]. Then pick the "Data tier subnet" [Eother] [Etext].'
+    assert plain(answer.replace('tier', 'Tier'), source, other, require_quotes=True)['validation_reason'] == 'unsupported_quote'
+
+
+def test_the_name_of_a_picture_is_not_the_quotation_a_procedure_needs():
+    source = citation(text='[Figure p5-fig-001] Open the settings page.', figure_id='p5-fig-001')
+    answer = 'Open the settings, see `p5-fig-001` [Etext].'
+    assert plain(answer, source, require_quotes=True)['validation_reason'] == 'unsupported_quote'
+
+
+def test_a_short_value_is_not_credited_to_another_passage():
+    source, other = citation(text='Restore the configuration after 90 seconds.'), citation('Eother', 'Log in within 60 seconds.')
+    answer = 'Restore it "after 90 seconds" [Etext], or "within 60 seconds" [Etext].'
+    assert plain(answer, source, other, require_quotes=True)['validation_reason'] == 'unsupported_quote'
