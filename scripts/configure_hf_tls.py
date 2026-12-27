@@ -2,6 +2,7 @@
 """Configure Hugging Face HTTP clients for enterprise CA interception."""
 from __future__ import annotations
 
+import importlib
 import os
 import ssl
 from pathlib import Path
@@ -15,7 +16,7 @@ def configure_huggingface_tls(
     *,
     insecure: bool = False,
 ) -> str:
-    """Configure both Hugging Face Hub 1.x and legacy 0.x HTTP backends.
+    """Configure Hugging Face Hub 2.x and 1.x, and the legacy 0.x HTTP backend.
 
     Returns the backend name so callers can report which API was configured.
     """
@@ -29,7 +30,10 @@ def configure_huggingface_tls(
     import huggingface_hub
 
     if hasattr(huggingface_hub, "set_client_factory"):
-        import httpx
+        major = int(huggingface_hub.__version__.split(".")[0])
+        # Hub 2.x moved to httpx2. Given an httpx client, it takes the redirects
+        # of an ordinary download for errors.
+        httpx = importlib.import_module("httpx2" if major >= 2 else "httpx")
 
         def verify_value():
             return False if insecure else ssl.create_default_context(cafile=ca_bundle)
@@ -53,7 +57,7 @@ def configure_huggingface_tls(
                     trust_env=True,
                 )
             )
-        return "huggingface_hub 1.x httpx client factory"
+        return f"huggingface_hub {major}.x {httpx.__name__} client factory"
 
     if hasattr(huggingface_hub, "configure_http_backend"):
         import requests

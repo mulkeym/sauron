@@ -155,7 +155,7 @@ def _disable_ssl_verify_everywhere() -> None:
 
 
 def _configure_verified_huggingface(ca_bundle: str) -> None:
-    """Force Hub 1.x/0.x clients to use the merged enterprise CA bundle."""
+    """Force Hugging Face Hub clients to use the merged enterprise CA bundle."""
     try:
         from scripts.configure_hf_tls import configure_huggingface_tls
     except ModuleNotFoundError:
