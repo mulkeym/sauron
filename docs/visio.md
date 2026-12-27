@@ -149,10 +149,15 @@ indents still retain the converter output; minimum-size overflow is flagged.
 
 Text passages from a drawing keep the page they come from. When an answer cites such a
 passage, Sauron shows the picture of that page beside it, in the Playground, the API and
-Open WebUI. Pictures the answer cites itself come first, and the usual limits and document
-permissions apply. A passage that covers three or more short pages shows none, because
+Open WebUI. The usual limits and document permissions apply. A passage that covers three or more short pages shows none, because
 it doesn't tell which page the answer is about. This applies to Visio only: a PDF page can
 hold pictures that have nothing to do with the cited text.
+
+An answer can cite more pictures than it may show, and some only in passing. Sauron compares
+the question with each picture's title and first words, shows the best fitting ones first, and
+leaves out any that fit much worse than the best. This applies to pictures from every kind of
+document. It adds about 0.3 seconds for each cited picture on a server without a graphics card.
+If the search model can't be reached, the cited order is kept.
 
 Drawings loaded by an earlier version need their pages added once, see
 [original-downloads.md](original-downloads.md).

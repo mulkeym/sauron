@@ -2,11 +2,20 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import math
 import re
 from urllib.parse import quote
 
 from src.config import settings
 from src.figures.storage import FigureStore
+
+logger = logging.getLogger(__name__)
+
+# A picture scoring this far below the best one has little to do with the question.
+_FIT_MARGIN = 0.1
+# The title and first labels tell what a picture is about. More words only take longer to compare.
+_FIT_CHARS = 600
 
 
 def visual_question(question):
@@ -141,6 +150,33 @@ async def _drawn_pages(citation, metadata_store):
     return [(citation["doc_id"], f["figure_id"]) for f in sorted(drawn, key=lambda f: f["page"])]
 
 
+async def _best_fitting(question, images):
+    """The pictures that fit the question, best first.
+
+    An answer can mention pages in passing, so being cited doesn't make a picture useful.
+    The vectors in the index can't tell pages of one drawing apart, because each piece
+    repeats the same document details, so this compares the pictures' own words.
+    """
+    if len(images) < 2:
+        return images
+    from src.ingestion.embedder import embed_query, embed_texts
+    words = ["\n".join(filter(None, (i["caption"], i["source_text"] or i["description"])))[:_FIT_CHARS] for i in images]
+    try:
+        asked = await asyncio.to_thread(embed_query, question)
+        pictured = await asyncio.to_thread(embed_texts, words)
+        fit = [_cosine(asked, vector) for vector in pictured]
+    except Exception as e:
+        logger.warning(f"Could not compare the cited pictures, keeping the cited order: {e}")
+        return images
+    ranked = sorted(zip(fit, images), key=lambda pair: -pair[0])
+    return [image for score, image in ranked if ranked[0][0] - score <= _FIT_MARGIN]
+
+
+def _cosine(a, b):
+    size = math.hypot(*a) * math.hypot(*b)
+    return sum(x * y for x, y in zip(a, b, strict=True)) / size if size else 0.0
+
+
 async def answer_images(question, citations, groups, metadata_store, profile=None):
     limit = image_policy(question, profile)
     if not limit:
@@ -165,9 +201,7 @@ async def answer_images(question, citations, groups, metadata_store, profile=Non
             ref["evidence_id"] = by[0].get("evidence_id", "")
             ref["evidence_ids"] = list(dict.fromkeys(c.get("evidence_id", "") for c in by))
             images.append(ref)
-            if len(images) >= limit:
-                break
-    return images
+    return (await _best_fitting(question, images))[:limit]
 
 
 async def mcp_result(payload, groups, metadata_store):

@@ -509,8 +509,68 @@ def text_citation(evidence_id, page, page_end=None, **changes):
             "page": page, "page_end": page_end or page, **changes}
 
 
+def fits(monkeypatch, **scores):
+    """Make each page picture fit any question this well, from 0 to 1. Pages not named fit fully."""
+    from src.ingestion import embedder
+    asked = []
+
+    def embed(texts, mode="passage", batch_size=0):
+        asked.append((mode, list(texts)))
+        cosines = [1.0 if mode == "query" else next((s for name, s in scores.items() if f"Site {name[1:]}\n" in t), 1.0)
+                   for t in texts]
+        return [[c, (1 - c * c) ** 0.5] for c in cosines]
+
+    monkeypatch.setattr(embedder, "embed_texts", embed)
+    return asked
+
+
 @pytest.mark.asyncio
-async def test_citing_the_text_of_a_drawn_page_shows_that_page(tmp_path, figures_root):
+@pytest.mark.parametrize("cited, shown", [
+    ([7, 1, 5], [1, 5]),  # the best two, in order of fit and not in the order they were cited
+    ([7, 1], [1]),  # there is room for a second picture, but it has little to do with the question
+    ([7, 8], [7, 8]),  # equally good pictures are all kept, however low they score
+    ([7], [7]),
+])
+async def test_the_pictures_that_fit_the_question_best_are_shown(tmp_path, figures_root, monkeypatch, cited, shown):
+    fits(monkeypatch, p1=0.55, p5=0.46, p7=0.38, p8=0.34)
+    ms = await drawn_pages(tmp_path, 1, 5, 7, 8)
+    try:
+        citations = [{**text_citation(f"E{n}", n), "figure_id": f"visio-page-{n}"} for n in cited]
+        images = await service.answer_images("Explain it, with pictures", citations, ["network"], ms)
+        assert [i["page"] for i in images] == shown
+    finally:
+        await ms.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pictures_keep_the_cited_order_when_they_cannot_be_compared(tmp_path, figures_root, monkeypatch):
+    from src.ingestion import embedder
+    monkeypatch.setattr(embedder, "embed_texts", MagicMock(side_effect=RuntimeError("search model unavailable")))
+    ms = await drawn_pages(tmp_path, 1, 5, 7)
+    try:
+        images = await service.answer_images("Topology", [text_citation(f"E{n}", n) for n in (7, 1, 5)], ["network"], ms)
+        assert [i["page"] for i in images] == [7, 1]
+    finally:
+        await ms.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_only_pictures_the_person_may_open_are_compared(tmp_path, figures_root, monkeypatch):
+    asked = fits(monkeypatch)
+    ms = await drawn_pages(tmp_path, 1, 5)
+    try:
+        citations = [text_citation("E1", 1), text_citation("E5", 5)]
+        assert await service.answer_images("Topology", citations, ["finance"], ms) == []
+        assert asked == []
+        assert len(await service.answer_images("Topology", citations, ["network"], ms)) == 2
+        assert sorted(t for mode, texts in asked if mode != "query" for t in texts) == ["Site 1\nPage 1", "Site 5\nPage 5"]
+    finally:
+        await ms.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_citing_the_text_of_a_drawn_page_shows_that_page(tmp_path, figures_root, monkeypatch):
+    fits(monkeypatch)
     ms = await drawn_pages(tmp_path, 2, 3, 4)
     try:
         async def shown(*citations, groups=("network",)):
