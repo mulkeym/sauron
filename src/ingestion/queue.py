@@ -35,6 +35,7 @@ class IngestJob:
     uploaded_by: str
     category: str = ""
     dataset_id: int = 0
+    follows_dataset: bool = False  # acl_groups are the dataset's, not chosen for this file
     source_url: str = ""
     metadata_tags: dict = field(default_factory=dict)
     auto_categorize: bool = True
@@ -63,13 +64,13 @@ class IngestQueue:
     def enqueue(self, filename: str, file_path: str, acl_groups: list[str],
                 uploaded_by: str, category: str = "", dataset_id: int = 0,
                 source_url: str = "",
-                auto_categorize: bool = True, build_graph: bool = True) -> str:
+                auto_categorize: bool = True, build_graph: bool = True, follows_dataset: bool = False) -> str:
         job_id = str(uuid.uuid4())[:8]
         job = IngestJob(
             job_id=job_id, filename=filename, file_path=file_path,
             acl_groups=acl_groups, uploaded_by=uploaded_by,
             category=category, dataset_id=dataset_id, source_url=source_url,
-            auto_categorize=auto_categorize, build_graph=build_graph,
+            auto_categorize=auto_categorize, build_graph=build_graph, follows_dataset=follows_dataset,
         )
         self._jobs[job_id] = job
         if self._queue:
@@ -635,7 +636,12 @@ class IngestQueue:
                 uploaded_by=job.uploaded_by, category=category,
                 content_hash=content_hash, dataset_id=job.dataset_id,
                 source_url=job.source_url, summary=doc_summary, metadata_tags={**job.metadata_tags, "document_identity": parsed.metadata.get("document_identity", {}), "ingestion_warnings": prepared.warnings},
+                own_groups=False if job.follows_dataset else None,
             )
+            if job.follows_dataset:
+                from src.api.routes_ingest import get_schema_registry
+                from src.datasets.service import align_document
+                await align_document(metadata_store, vector_store, get_schema_registry(), doc_id)
             if category and category != "uncategorized":
                 existing = await metadata_store.get_category(category)
                 if not existing:

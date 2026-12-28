@@ -149,6 +149,24 @@ button.small { padding: 0.25rem 0.55rem; font-size: 0.8rem; }
 .checkbox-chip input { margin: 0; cursor: pointer; }
 tr.inactive-row { opacity: 0.55; }
 
+/* === Datasets === */
+.badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; border: 1px solid var(--border-light); background: var(--bg-card-alt); color: var(--text-secondary); font-size: 0.78rem; font-weight: 600; vertical-align: middle; white-space: nowrap; }
+.badge.on { color: var(--success); border-color: currentColor; }
+.badge.off, .badge.own { color: var(--warning-text, #b45309); border-color: currentColor; }
+.switch-row { display: flex; align-items: baseline; gap: 0.5rem; font-weight: 600; }
+.switch-row input, .choice input { width: auto; }
+.choice { display: block; margin: 0.4rem 0; }
+.form-group .checkbox-chip, .form-group .switch-row { display: inline-flex; font-weight: 400; margin: 0; }
+.form-group .checkbox-chip input, .form-group .switch-row input, .form-group .choice input { width: auto; }
+.effect { border-left: 3px solid var(--accent); background: var(--bg-card-alt); padding: 0.75rem 1rem; margin: 1rem 0; border-radius: 0 4px 4px 0; }
+.effect p { margin: 0.25rem 0; color: var(--text); font-size: 0.9rem; }
+.effect ul { margin: 0.25rem 0 0.25rem 1.2rem; color: var(--text); font-size: 0.9rem; }
+.effect .warn { color: var(--danger); }
+.document-editor > td:empty { display: none; }
+.document-editor:hover, .document-editor > td { background: var(--bg-card-alt); }
+.muted { color: var(--text-secondary); font-size: 0.85rem; }
+[role="alert"]:empty { display: none; }
+
 .api-app-card {
     border: 1px solid var(--border-light);
     border-radius: 8px;

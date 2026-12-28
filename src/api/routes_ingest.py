@@ -49,8 +49,9 @@ async def _resolve_ingest_groups(
     acl_groups: str,
     dataset_id: int,
     user: UserContext,
-) -> list[str]:
-    """Prefer explicit acl_groups; else dataset defaults; else caller's JWT groups."""
+) -> tuple[list[str], bool]:
+    """Prefer explicit acl_groups; else the dataset's; else caller's JWT groups.
+    Also says whether they are the dataset's, so that they follow it later."""
     try:
         groups = json.loads(acl_groups) if acl_groups else []
     except json.JSONDecodeError:
@@ -59,12 +60,12 @@ async def _resolve_ingest_groups(
         groups = []
     groups = [str(g) for g in groups if g]
     if groups:
-        return groups
+        return groups, False
     if dataset_id:
         ds = await get_metadata_store().get_dataset(dataset_id)
         if ds and getattr(ds, "default_acl_groups", None):
-            return list(ds.default_acl_groups or [])
-    return list(user.groups or [])
+            return list(ds.default_acl_groups or []), True
+    return list(user.groups or []), False
 
 
 @router.post("/ingest", response_model=IngestResponse)
@@ -75,7 +76,7 @@ async def ingest_file(
     dataset_id: int = Form(default=0),
     user: UserContext = Depends(require_auth),
 ):
-    groups = await _resolve_ingest_groups(acl_groups, dataset_id, user)
+    groups, follows = await _resolve_ingest_groups(acl_groups, dataset_id, user)
     tmp_path = await save_upload(file)
     try:
         result = await ingest_document(
@@ -86,7 +87,7 @@ async def ingest_file(
             metadata_store=get_metadata_store(),
             category=category,
             original_filename=file.filename,
-            dataset_id=dataset_id or None,
+            dataset_id=dataset_id or None, follows_dataset=follows,
         )
     except ExtractionWorkerError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -105,14 +106,14 @@ async def ingest_file_async(
 ):
     """Queue a document for async ingestion. Returns immediately with a job_id."""
     from src.ingestion.queue import ingest_queue
-    groups = await _resolve_ingest_groups(acl_groups, dataset_id, user)
+    groups, follows = await _resolve_ingest_groups(acl_groups, dataset_id, user)
     tmp_path = await save_upload(file)
     await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
     job_id = ingest_queue.enqueue(
         filename=file.filename, file_path=str(tmp_path),
         acl_groups=groups, uploaded_by=user.username,
         category=category, dataset_id=dataset_id or 0,
-        auto_categorize=auto_categorize == "true",
+        auto_categorize=auto_categorize == "true", follows_dataset=follows,
     )
     return {"job_id": job_id, "status": "queued", "filename": file.filename, "dataset_id": dataset_id or 0}
 

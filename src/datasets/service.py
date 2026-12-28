@@ -9,6 +9,7 @@ taken away.
 from __future__ import annotations
 
 import asyncio
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -59,7 +60,7 @@ def count(number: int, thing: str) -> str:
     return f"{number} {thing}" + ("" if number == 1 else "s")
 
 
-def _things(documents: int, tables: int) -> str:
+def things(documents: int, tables: int) -> str:
     return " and ".join(count(n, thing) for n, thing in ((documents, "document"), (tables, "table")) if n)
 
 
@@ -72,8 +73,8 @@ def effects(plan: Plan) -> list[str]:
             gains[group][kind] += 1
         for group in set(change.before) - set(change.after):
             losses[group][kind] += 1
-    return ([f"{g} gains access to {_things(*gains[g])}." for g in sorted(gains)]
-            + [f"{g} loses access to {_things(*losses[g])}." for g in sorted(losses)])
+    return ([f"{g} gains access to {things(*gains[g])}." for g in sorted(gains)]
+            + [f"{g} loses access to {things(*losses[g])}." for g in sorted(losses)])
 
 
 async def tables_of(store, doc_ids) -> dict[str, list]:
@@ -89,18 +90,21 @@ async def tables_of(store, doc_ids) -> dict[str, list]:
     return found
 
 
+async def _changes(store, docs, targets) -> list[Change]:
+    tables, changes = await tables_of(store, targets), []
+    for doc in docs:
+        kept = [("document", doc.acl_groups or [])] + [("table", t.acl_groups or []) for t in tables[doc.doc_id]]
+        changes += [Change(kind, before, targets[doc.doc_id]) for kind, before in kept
+                    if set(before) != set(targets[doc.doc_id])]
+    return changes
+
+
 async def plan_dataset(store, dataset, groups, include_own=False) -> Plan:
     docs = [d for d in await store.list_documents() if d.dataset_id == dataset.id]
     follows = {d.doc_id for d in docs if include_own or not d.own_groups}
-    plan = Plan({d.doc_id: list(groups if d.doc_id in follows else d.acl_groups or []) for d in docs},
-                own=[d for d in docs if d.doc_id not in follows], documents=len(docs))
-    tables = await tables_of(store, plan.targets)
-    for doc in docs:
-        after = plan.targets[doc.doc_id]
-        pairs = [("document", doc.acl_groups or [])] + [("table", s.acl_groups or []) for s in tables[doc.doc_id]]
-        plan.changes += [Change(kind, before, after) for kind, before in pairs if set(before) != set(after)]
-        plan.tables += len(tables[doc.doc_id])
-    return plan
+    targets = {d.doc_id: list(groups if d.doc_id in follows else d.acl_groups or []) for d in docs}
+    return Plan(targets, await _changes(store, docs, targets), [d for d in docs if d.doc_id not in follows],
+                len(docs), sum(len(t) for t in (await tables_of(store, targets)).values()))
 
 
 def _alike(targets: dict[str, list[str]]):
@@ -177,6 +181,18 @@ async def save_dataset(store, vectors, registry, dataset_id: int, *, name: str, 
         return plan
 
 
+async def create_dataset(store, name: str, description: str = ""):
+    name = name.strip()
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    if not slug:
+        raise DatasetError("Give the dataset a name with letters or numbers.")
+    async with _lock:
+        for dataset in await store.list_datasets(active_only=False):
+            if dataset.name == name or dataset.slug == slug:
+                raise DatasetError(f'Another dataset is already called "{dataset.name}".')
+        return await store.add_dataset(name=name, slug=slug, description=description.strip())
+
+
 async def _document(store, doc_id):
     doc = await store.get_document(doc_id)
     if doc is None:
@@ -188,8 +204,9 @@ async def _dataset_of(store, dataset_id):
     return await store.get_dataset(dataset_id) if dataset_id else None
 
 
-async def set_document(store, vectors, registry, doc_id: str, *, groups: list[str] | None, **fields):
-    """Change one document. ``groups=None`` makes it use its dataset's groups again."""
+async def set_document(store, vectors, registry, doc_id: str, *, groups: list[str] | None, own: bool | None = None, **fields):
+    """Change one document. ``groups=None`` makes it use its dataset's groups again. ``own``
+    says it keeps its groups from now on, even if they are the dataset's at the moment."""
     async with _lock:
         doc = await _document(store, doc_id)
         dataset = await _dataset_of(store, doc.dataset_id)
@@ -198,6 +215,8 @@ async def set_document(store, vectors, registry, doc_id: str, *, groups: list[st
             if not theirs:
                 raise DatasetError("Its dataset has no groups yet, so give the document its own.")
             groups, own = theirs, False
+        elif own is not None:
+            own = own and dataset is not None
         elif set(groups) == set(doc.acl_groups or []):
             own = doc.own_groups
         else:
@@ -210,17 +229,28 @@ async def set_document(store, vectors, registry, doc_id: str, *, groups: list[st
         return await _document(store, doc_id)
 
 
+async def _move_target(store, doc, dataset_id: int, keep_groups: bool):
+    dataset = await _dataset_of(store, dataset_id)
+    if dataset_id and dataset is None:
+        raise LookupError("Dataset not found")
+    theirs = list(dataset.default_acl_groups or []) if dataset else []
+    groups = list(doc.acl_groups or []) if keep_groups or not theirs else theirs
+    return dataset, groups, dataset is not None and (keep_groups or set(groups) != set(theirs))
+
+
+async def plan_move(store, doc_id: str, dataset_id: int, keep_groups: bool):
+    """What a move changes, and the dataset it goes to."""
+    doc = await _document(store, doc_id)
+    dataset, groups, _ = await _move_target(store, doc, dataset_id, keep_groups)
+    return Plan({doc_id: groups}, await _changes(store, [doc], {doc_id: groups})), dataset
+
+
 async def move_document(store, vectors, registry, doc_id: str, dataset_id: int, keep_groups: bool):
-    """Put a document in another dataset, or in none (0), which never changes who can use it."""
+    """Put a document in another dataset, or in none (0). It gets the groups of the new one
+    unless it keeps its own, or there are none to get."""
     async with _lock:
         doc = await _document(store, doc_id)
-        dataset = await _dataset_of(store, dataset_id)
-        if dataset_id and dataset is None:
-            raise LookupError("Dataset not found")
-        theirs = list(dataset.default_acl_groups or []) if dataset else []
-        keep_groups = keep_groups or not theirs
-        groups = list(doc.acl_groups or []) if keep_groups else theirs
-        own = dataset is not None and set(groups) != set(theirs)
+        _, groups, own = await _move_target(store, doc, dataset_id, keep_groups)
 
         async def record(session):
             await session.execute(update(DocumentRecord).where(DocumentRecord.doc_id == doc_id)

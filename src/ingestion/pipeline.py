@@ -45,6 +45,7 @@ async def ingest_document(
     auto_categorize=False,
     original_filename="",
     dataset_id=None,
+    follows_dataset=False,
 ):
     doc_id = str(uuid.uuid4())
     prepared = await extract_in_worker(Path(file_path), original_filename or Path(file_path).name)
@@ -225,7 +226,12 @@ async def ingest_document(
             category=category, content_hash=content_hash,
             dataset_id=dataset_id or 0,
             metadata_tags={"document_identity": parsed.metadata.get("document_identity", {}), "ingestion_warnings": prepared.warnings},
+            own_groups=False if follows_dataset else None,
         )
+        if follows_dataset:
+            from src.api.routes_ingest import get_schema_registry
+            from src.datasets.service import align_document
+            await align_document(metadata_store, vector_store, get_schema_registry(), doc_id)
         # (Spreadsheet structured ingest + de-dup happened in the chunking loop above.)
         # Ensure category exists in categories table
         if category and category != "uncategorized":

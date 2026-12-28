@@ -175,11 +175,9 @@ async def documents_page(request: Request):
         return redirect
     store = get_metadata_store()
     docs = await store.list_documents()
-    apps = await store.list_datasets()
-    app_map = {a.id: a.name for a in apps}
-    for doc in docs:
-        doc._app_name = app_map.get(getattr(doc, 'dataset_id', 0), "")
-    return templates.TemplateResponse(request, "documents.html", {"documents": docs, "datasets": apps})
+    datasets = await store.list_datasets(active_only=False)
+    return templates.TemplateResponse(request, "documents.html", {
+        "documents": docs, "datasets": [d for d in datasets if d.active], "dataset_of": {d.id: d for d in datasets}})
 
 @router.get("/categories", response_class=HTMLResponse)
 async def categories_page(request: Request):
@@ -198,54 +196,6 @@ async def proposals_page(request: Request):
     store = get_metadata_store()
     proposals = await store.list_proposals(status="pending")
     return templates.TemplateResponse(request, "proposals.html", {"proposals": proposals, "active": "proposals"})
-
-@router.get("/datasets", response_class=HTMLResponse)
-async def datasets_page(request: Request):
-    redirect = _require_login(request)
-    if redirect:
-        return redirect
-    store = get_metadata_store()
-    apps = await store.list_datasets(active_only=False)
-    # Count docs per app
-    docs = await store.list_documents(None)
-    for app in apps:
-        app.doc_count = sum(1 for d in docs if getattr(d, 'dataset_id', 0) == app.id)
-    return templates.TemplateResponse(request, "datasets.html", {"datasets": apps})
-
-
-@router.post("/api/datasets/create")
-async def create_dataset(
-    name: str = Form(""), slug: str = Form(""),
-    description: str = Form(""), default_acl_groups: str = Form(""),
-):
-    if not name.strip() or not slug.strip():
-        return HTMLResponse('<span class="status-err">Name and slug are required.</span>')
-
-    slug_clean = slug.strip().lower().replace(" ", "-")
-    acl = [g.strip() for g in default_acl_groups.split(",") if g.strip()]
-
-    store = get_metadata_store()
-    result = await store.add_dataset(
-        name=name.strip(), slug=slug_clean, description=description.strip(),
-        default_acl_groups=acl,
-    )
-    if result is None:
-        return HTMLResponse(f'<span class="status-err">Slug "{slug_clean}" already exists.</span>')
-    return HTMLResponse(f'<span class="status-ok">Dataset "{name}" created. Reload to see it.</span>')
-
-
-@router.delete("/api/datasets/{app_id}")
-async def deactivate_dataset(app_id: int):
-    store = get_metadata_store()
-    app = await store.get_dataset(app_id)
-    if app:
-        from sqlalchemy import update as sql_update
-        from src.db.models import Dataset
-        async with store.session_factory() as session:
-            await session.execute(sql_update(Dataset).where(Dataset.id == app_id).values(active=False))
-            await session.commit()
-    return HTMLResponse(f'<tr><td colspan="7" style="color:#6b7280;">Deactivated</td></tr>')
-
 
 @router.get("/connectors", response_class=HTMLResponse)
 async def connectors_page(request: Request):
@@ -274,12 +224,6 @@ async def create_connector(
     dl_types = [t.strip().lstrip(".") for t in download_file_types.split(",") if t.strip()]
     store = get_metadata_store()
 
-    # Inherit ACL from dataset if not specified
-    if not groups and dataset_id > 0:
-        app = await store.get_dataset(dataset_id)
-        if app and app.default_acl_groups:
-            groups = app.default_acl_groups
-
     conn = await store.add_web_connector(
         name=name.strip(), base_url=base_url.strip(),
         dataset_id=dataset_id, category=category.strip(),
@@ -306,11 +250,6 @@ async def update_connector(
     extra_urls = [u.strip() for u in additional_urls.split("\n") if u.strip()]
     dl_types = [t.strip().lstrip(".") for t in download_file_types.split(",") if t.strip()]
     store = get_metadata_store()
-
-    if not groups and dataset_id > 0:
-        app = await store.get_dataset(dataset_id)
-        if app and app.default_acl_groups:
-            groups = app.default_acl_groups
 
     await store.update_web_connector(
         connector_id,
@@ -637,86 +576,40 @@ async def delete_hint_route(hint_id: int):
     return {"ok": True}
 
 
-@router.get("/api/documents/{doc_id}/edit")
-async def edit_document_form(doc_id: str):
+async def _document_row(request: Request, doc_id: str, editing: bool = False, saved: bool = False):
     store = get_metadata_store()
     doc = await store.get_document(doc_id)
-    if not doc:
-        return HTMLResponse('<span class="status-err">Document not found</span>')
-    cats = await store.list_categories()
-    cat_options = "".join(
-        f'<option value="{c.name}" {"selected" if c.name == doc.category else ""}>{c.name}</option>'
-        for c in cats
-    )
-    cat_options = f'<option value="uncategorized" {"selected" if doc.category == "uncategorized" else ""}>uncategorized</option>' + cat_options
-    acl_str = ", ".join(doc.acl_groups) if doc.acl_groups else ""
-    return HTMLResponse(f"""<tr>
-        <td>{doc.filename}</td><td>{doc.doc_type}</td>
-        <td><select name="category" form="edit-{doc_id}">{cat_options}</select></td>
-        <td><input type="text" name="acl_groups" form="edit-{doc_id}" value="{acl_str}" placeholder="group1, group2" style="width:100%;"></td>
-        <td>{doc.chunk_count}</td><td>{doc.uploaded_by}</td>
-        <td>
-            <form id="edit-{doc_id}" hx-put="/admin/api/documents/{doc_id}" hx-target="closest tr" hx-swap="outerHTML" style="display:inline;">
-                <button type="submit" class="small">Save</button>
-            </form>
-            <button class="small" hx-get="/admin/api/documents/{doc_id}/row" hx-target="closest tr" hx-swap="outerHTML">Cancel</button>
-        </td>
-    </tr>""")
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    dataset = await store.get_dataset(doc.dataset_id) if doc.dataset_id else None
+    return templates.TemplateResponse(request, "document_row.html", {
+        "doc": doc, "dataset_of": {dataset.id: dataset} if dataset else {}, "editing": editing, "saved": saved,
+        "categories": [c.name for c in await store.list_categories()] if editing else []})
+
+
+@router.get("/api/documents/{doc_id}/edit")
+async def edit_document_form(request: Request, doc_id: str):
+    return await _document_row(request, doc_id, editing=True)
 
 
 @router.get("/api/documents/{doc_id}/row")
-async def document_row(doc_id: str):
-    store = get_metadata_store()
-    doc = await store.get_document(doc_id)
-    if not doc:
-        return HTMLResponse("")
-    acl = ", ".join(doc.acl_groups) if doc.acl_groups else ""
-    return HTMLResponse(f"""<tr>
-        <td>{doc.filename}</td><td>{doc.doc_type}</td>
-        <td>{doc.category or "uncategorized"}</td>
-        <td>{acl}</td>
-        <td>{doc.chunk_count}</td><td>{doc.uploaded_by}</td>
-        <td>
-            <button class="small" hx-get="/admin/api/documents/{doc_id}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
-            <button class="danger small" hx-delete="/admin/api/documents/{doc_id}" hx-confirm="Delete this document?" hx-target="closest tr" hx-swap="outerHTML">Delete</button>
-        </td>
-    </tr>""")
-
-
-_document_edit_lock = asyncio.Lock()
+async def document_row(request: Request, doc_id: str):
+    return await _document_row(request, doc_id)
 
 
 @router.put("/api/documents/{doc_id}")
-async def update_document(doc_id: str, category: str = Form(""), acl_groups: str = Form("")):
-    store = get_metadata_store()
+async def update_document(request: Request, doc_id: str, category: str = Form(""), acl_groups: str = Form("")):
+    from src.datasets.service import set_document
     groups = [g.strip() for g in acl_groups.split(",") if g.strip()]
-    async with _document_edit_lock:
-        doc = await store.get_document(doc_id)
-        if doc is None:
-            raise HTTPException(status_code=404, detail="Document not found")
-        vector_store = get_vector_store()
-        # Narrow first: an interrupted edit cannot leave revoked groups in the
-        # vector index. Startup reconciliation repairs any interrupted grant.
-        intersection = sorted(set(doc.acl_groups or []).intersection(groups))
-        try:
-            await asyncio.to_thread(vector_store.synchronize_document_acl, doc_id, intersection)
-            await store.update_document(doc_id, category=category or "uncategorized", acl_groups=groups)
-            await asyncio.to_thread(vector_store.synchronize_document_acl, doc_id, groups)
-        except Exception:
-            logging.getLogger(__name__).exception("Document permission synchronization failed for %s", doc_id)
-            raise HTTPException(status_code=503, detail="Document permission update did not finish. Retry saving the document.")
-        doc = await store.get_document(doc_id)
-    acl = ", ".join(doc.acl_groups) if doc.acl_groups else ""
-    return HTMLResponse(f"""<tr class="upload-ok">
-        <td>{doc.filename}</td><td>{doc.doc_type}</td>
-        <td>{doc.category or "uncategorized"}</td>
-        <td>{acl}</td>
-        <td>{doc.chunk_count}</td><td>{doc.uploaded_by}</td>
-        <td>
-            <button class="small" hx-get="/admin/api/documents/{doc_id}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
-            <button class="danger small" hx-delete="/admin/api/documents/{doc_id}" hx-confirm="Delete this document?" hx-target="closest tr" hx-swap="outerHTML">Delete</button>
-        </td>
-    </tr>""")
+    try:
+        await set_document(get_metadata_store(), get_vector_store(), get_schema_registry(), doc_id,
+                           groups=groups, category=category or "uncategorized")
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Document not found") from None
+    except Exception:
+        logging.getLogger(__name__).exception("Document permission synchronization failed for %s", doc_id)
+        raise HTTPException(status_code=503, detail="Document permission update did not finish. Retry saving the document.")
+    return await _document_row(request, doc_id, saved=True)
 
 
 @router.delete("/api/documents/{doc_id}")
@@ -1575,13 +1468,12 @@ async def bulk_upload(
     do_auto_cat = auto_categorize == "true"
     do_build_graph = build_graph == "true"
 
-    # Inherit defaults from dataset if selected
-    if dataset_id > 0:
-        store = get_metadata_store()
-        app = await store.get_dataset(dataset_id)
-        if app:
-            if not groups and app.default_acl_groups:
-                groups = app.default_acl_groups
+    # Without groups of its own, a document has its dataset's and follows them.
+    follows_dataset = False
+    if dataset_id > 0 and not groups:
+        dataset = await get_metadata_store().get_dataset(dataset_id)
+        if dataset and dataset.default_acl_groups:
+            groups, follows_dataset = list(dataset.default_acl_groups), True
 
     # Start the queue worker if not running
     await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
@@ -1594,12 +1486,12 @@ async def bulk_upload(
             filename=file.filename, file_path=str(tmp_path),
             acl_groups=groups, uploaded_by="admin",
             category=category, dataset_id=dataset_id,
-            auto_categorize=do_auto_cat, build_graph=do_build_graph,
+            auto_categorize=do_auto_cat, build_graph=do_build_graph, follows_dataset=follows_dataset,
         )
         job_ids.append((file.filename, job_id))
 
     results = "".join(
-        f'<div class="upload-result upload-ok">{fname} — queued (job {jid})</div>'
+        f'<div class="upload-result upload-ok">{escape_html(fname or "")} — queued (job {jid})</div>'
         for fname, jid in job_ids
     )
     results += '<div style="margin-top:0.5rem;"><a href="/admin/queue">View Queue Status</a></div>'
@@ -3180,6 +3072,8 @@ async def restore_backup(backup_file: UploadFile = File(...)):
 # Nested router inherits the parent admin authentication/origin dependencies.
 from src.admin.profile_routes import router as answer_profile_router
 router.include_router(answer_profile_router)
+from src.admin.dataset_routes import router as dataset_router
+router.include_router(dataset_router)
 
 
 @router.get("/diagrams", response_class=HTMLResponse)

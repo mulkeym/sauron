@@ -2,56 +2,43 @@
 {% block title %}Datasets - SAURON{% endblock %}
 {% block content %}
 <h1>Datasets</h1>
+<p style="margin-bottom:1.5rem;">A dataset is a set of documents that the same people can use. Open one to choose who that is, turn it on or off, and manage its documents.</p>
 
-<div class="settings-section">
-    <h2>Create Dataset</h2>
-    <p class="section-desc">Group documents, connectors, and categories by project or team.</p>
-    <form hx-post="/admin/api/datasets/create" hx-target="#app-status" hx-swap="innerHTML">
-        <div class="form-row">
-            <div class="form-group">
-                <label for="app_name">Name</label>
-                <input type="text" id="app_name" name="name" placeholder="DoD Contract Intelligence" required>
-            </div>
-            <div class="form-group">
-                <label for="app_slug">Slug</label>
-                <input type="text" id="app_slug" name="slug" placeholder="dod-contracts" required>
-                <span style="font-size:0.8rem; color:#6b7280;">URL-friendly identifier (lowercase, hyphens)</span>
-            </div>
-        </div>
-        <div class="form-group">
-            <label for="app_description">Description</label>
-            <input type="text" id="app_description" name="description" placeholder="Track and analyze military contract awards">
-        </div>
-        <div class="form-group">
-            <label for="app_acl">Default ACL Groups (comma-separated)</label>
-            <input type="text" id="app_acl" name="default_acl_groups" placeholder="contracts, executives">
-            <span style="font-size:0.8rem; color:#6b7280;">Documents in this dataset inherit these groups by default.</span>
-        </div>
-        <button type="submit">Create Dataset</button>
-        <span id="app-status" style="margin-left:0.5rem;"></span>
-    </form>
-</div>
-
-<h2 style="margin-top:2rem; margin-bottom:1rem;">Datasets ({{ datasets | length }})</h2>
 {% if datasets %}
 <table>
-    <thead><tr><th>Name</th><th>Slug</th><th>Description</th><th>Default ACL</th><th>Docs</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Name</th><th>Status</th><th>Who can use it</th><th>Documents</th><th>Description</th></tr></thead>
     <tbody>
-        {% for app in datasets %}
-        <tr id="app-{{ app.id }}">
-            <td><strong>{{ app.name }}</strong></td>
-            <td><code>{{ app.slug }}</code></td>
-            <td>{{ app.description[:60] }}</td>
-            <td>{{ app.default_acl_groups | join(", ") }}</td>
-            <td>{{ app.doc_count or 0 }}</td>
-            <td>
-                <button class="danger small" hx-delete="/admin/api/datasets/{{ app.id }}" hx-confirm="Deactivate this dataset?" hx-target="#app-{{ app.id }}" hx-swap="outerHTML">Deactivate</button>
-            </td>
+        {% for dataset in datasets %}
+        <tr>
+            <td><a href="/admin/datasets/{{ dataset.id }}"><strong>{{ dataset.name }}</strong></a></td>
+            <td><span class="badge {{ 'on' if dataset.active else 'off' }}">{{ "On" if dataset.active else "Off" }}</span></td>
+            <td>{{ (dataset.default_acl_groups or []) | join(", ") or "Not chosen yet" }}</td>
+            <td>{{ doc_count[dataset.id] }}</td>
+            <td>{{ dataset.description }}</td>
         </tr>
         {% endfor %}
     </tbody>
 </table>
 {% else %}
-<p>No datasets yet. Create one above to start organizing documents.</p>
+<p>No datasets yet. Create the first one below.</p>
 {% endif %}
+
+<div class="settings-section" style="margin-top:2rem;">
+    <h2>New dataset</h2>
+    <form hx-post="/admin/api/datasets/create" hx-swap="none">
+        <div class="form-row">
+            <div class="form-group">
+                <label for="dataset-name">Name</label>
+                <input type="text" id="dataset-name" name="name" placeholder="SD-WAN deployment" required>
+            </div>
+            <div class="form-group">
+                <label for="dataset-description">Description (optional)</label>
+                <input type="text" id="dataset-description" name="description">
+            </div>
+        </div>
+        <button type="submit">Create</button>
+        <p id="dataset-error" class="status-err" role="alert"></p>
+    </form>
+</div>
+{% include "dataset_script.html" %}
 {% endblock %}
