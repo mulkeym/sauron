@@ -344,3 +344,19 @@ def test_the_note_the_model_reads_is_the_note_the_check_knows():
     pack = build_evidence_pack({'question': 'q', 'retrieved_chunks': [chunk], 'edition_decisions': {'doc': EDITION}})
     assert edition_note(pack.citations[0].edition) == 'document revision unknown; applicability not stated'
     assert edition_note(pack.citations[0].edition) in pack.model_context
+
+
+def test_a_note_belongs_to_the_source_it_is_about():
+    """Revision A is cited, so revision B is a wrong claim about it. C1 isn't C either."""
+    first = citation(edition={'family': 'guide', 'revision': 'A', 'applicability': []})
+    second = citation('Eother', 'Something else.', edition={'family': 'guide', 'revision': 'C1', 'applicability': []})
+    for wrong in ('"document revision C1" [Etext]', '"document revision C" [Eother]', '"revision C1"'):
+        assert plain(f'The guide has {wrong}.', first, second)['response_kind'] != 'answer', wrong
+    assert plain('The guide has "document revision C1" [Eother].', first, second)['answer'] == 'The guide has document revision C1 [Eother].'
+
+
+@pytest.mark.parametrize('name', ['guide.pdf', 'other-guide.pdf'])
+def test_the_name_of_a_file_is_not_the_quotation_a_procedure_needs(name):
+    source, other = citation(), citation('Eother', 'Something else.')
+    source.filename, other.filename = 'guide.pdf', 'other-guide.pdf'
+    assert plain(f'Restore it as "{name}" says [Etext].', source, other, require_quotes=True)['validation_reason'] == 'unsupported_quote'

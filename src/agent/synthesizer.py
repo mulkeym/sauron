@@ -453,8 +453,9 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
         answer = credited
         ids = set(re.findall(r"\[(E[A-Za-z0-9_-]+)\]", map_prose(answer, lambda text: text, code_replacement="")))
         citations = [c for c in pack.citations if c.evidence_id in ids]
-    failures = unsupported_quotes(answer, citations, asked, documents, {c.filename for c in pack.citations})
-    if require_quotes and not has_source_quote(answer, asked, citations):
+    filenames = {c.filename for c in pack.citations}
+    failures = unsupported_quotes(answer, citations, asked, documents, filenames)
+    if require_quotes and not has_source_quote(answer, asked, citations, filenames):
         failures.append({"quote": "", "evidence_ids": sorted(ids)})
     if failures:
         return {"answer": "I could not verify the answer's quotations against their cited original passages. "

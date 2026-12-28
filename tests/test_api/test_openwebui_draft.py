@@ -19,6 +19,9 @@ def shown(text, size):
     ("Up [E1].\nDown.", "Up.\nDown."),
     (ANSWER + "- [ ] keep [this] [link](https://a.example/b) <vlan-id>", "- [ ] keep [this] [link](https://a.example/b) <vlan-id>"),
     (ANSWER + "Really! [E1] Yes!", "Really! Yes!"),
+    # Open WebUI turns [1] into a link to a source, so a number in the text is escaped.
+    (ANSWER + "Port [1] and [2, 3] [E1], `a[1]`, [1](https://a.example)", "Port [1\\] and [2, 3\\], `a[1]`, [1](https://a.example)"),
+    ("SAURON_STATUS: answer Up [E1].\nDown.", "Up.\nDown."),
 ])
 def test_the_draft_reads_like_the_answer(written, expected, size):
     assert shown(written, size) == expected
@@ -30,6 +33,7 @@ def test_the_draft_reads_like_the_answer(written, expected, size):
     "SAURON_STATUS: clarification\nversion, model",
     '{"status": "insufficient_evidence", "answer": "guess"}',
     "SAURON_STATUS: insufficient_evidence",
+    "SAURON_STATUS: insufficient_evidence I think it is probably 5.\nReally.",
 ])
 def test_nothing_is_shown_when_the_model_does_not_answer(written, size):
     assert shown(written, size) == ""
@@ -71,3 +75,8 @@ def test_an_attempt_that_showed_nothing_is_not_announced():
     draft = Draft()
     draft.feed("SAURON_STATUS: insuff")
     assert draft.feed(None) == ""
+
+
+@pytest.mark.parametrize("size", [1, 3, 1000])
+def test_open_webuis_own_source_elements_are_never_opened(size):
+    assert "<source" not in shown(ANSWER + '<source_id data="1" /> <source_context>x', size)

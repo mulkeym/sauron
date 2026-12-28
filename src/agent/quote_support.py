@@ -157,18 +157,23 @@ def drop_quotation_marks(answer, citations, supplied, question="", documents=Non
 
 
 def unquote_edition_notes(answer, supplied):
-    """Take the quotation marks off Sauron's own notes about a source's edition.
+    """Take the quotation marks off Sauron's own notes about the edition of a cited source.
 
     Models quote them as if the document said so. They are Sauron's words, so they are
     neither a wrong quotation nor the quotation from a document that a procedure needs.
     """
-    notes = {_wording(edition_note(c.edition)) for c in supplied} - {""}
+    def words(text):
+        return re.findall(r"\w+(?:[.-]\w+)*", unicodedata.normalize("NFKC", text).casefold())
+    notes = {c.evidence_id: words(edition_note(c.edition)) for c in supplied}
 
-    def replace(match):
-        words = _wording(match[1] or "")
-        ours = re.search("revision|applicability", words) and any(_has_wording(note, words) for note in notes)
-        return match[1] if ours else match[0]
-    return _change_paragraphs(answer, lambda text, ids: re.sub(r'`[^`\n]+`|["“]([^"”]+)["”]', replace, text))
+    def paragraph(text, ids):
+        def replace(match):
+            quote = words(match[1] or "")
+            ours = {"revision", "applicability"} & set(quote) and any(
+                note[i:i + len(quote)] == quote for note in (notes.get(eid, []) for eid in ids) for i in range(len(note)))
+            return match[1] if ours else match[0]
+        return re.sub(r'`[^`\n]+`|["“]([^"”]+)["”]', replace, text)
+    return _change_paragraphs(answer, paragraph)
 
 
 def credit_quotations(answer, supplied, question="", documents=None):
@@ -211,7 +216,7 @@ def credit_quotations(answer, supplied, question="", documents=None):
     return _change_paragraphs(answer, paragraph)
 
 
-def has_source_quote(answer, question="", citations=None):
+def has_source_quote(answer, question="", citations=None, filenames=()):
     # Inline code is a literal quotation too, provided it matches an original
     # passage cited in its own paragraph. A filename metadata match alone does
     # not qualify. Fenced generated code (including Mermaid) never counts.
@@ -222,6 +227,8 @@ def has_source_quote(answer, question="", citations=None):
         for text, is_code in literal_spans(paragraph):
             needle = normalize_quote(text)
             if not needle or (not is_code and needle in normalize_quote(question)):
+                continue
+            if not is_code and text in filenames:
                 continue
             if not is_code:
                 return True  # Attribution is checked separately by unsupported_quotes.
