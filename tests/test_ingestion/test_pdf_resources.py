@@ -178,7 +178,8 @@ def test_table_detection_reused_for_prose_and_layout(monkeypatch, borderless, li
     for number in (1, 2):
         expected.append((number, None))
         if borderless:
-            expected.append((number, pdf_extract._TABLE_SETTINGS))
+            # This file has no space characters, so its words are told apart by their gaps.
+            expected.append((number, {**pdf_extract._TABLE_SETTINGS, "text_x_tolerance_ratio": 0.15}))
     assert calls == expected
 
 
@@ -195,6 +196,6 @@ def test_layout_memory_exhaustion_propagates():
     def fail(**kwargs):
         raise MemoryError("Layout budget exhausted")
 
-    page = SimpleNamespace(extract_text_lines=fail)
+    page = SimpleNamespace(chars=[], extract_text_lines=fail)
     with pytest.raises(MemoryError, match="Layout budget exhausted"):
         pdf_extract._page_layout_lines(page, 0, [])

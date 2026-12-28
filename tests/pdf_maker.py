@@ -1,17 +1,22 @@
 """Small made-up PDFs for tests, written by hand so no PDF library is needed."""
 
 
-def make_pdf(pages):
-    """A page is a list of text lines and tables. A table is a list of rows, drawn with rules."""
+def make_pdf(pages, *, spaces=True, before=""):
+    """A page is a list of text lines and tables. A table is a list of rows, drawn with rules.
+
+    Without ``spaces``, words are only moved apart, as some programs save them.
+    ``before`` is drawn first on every page.
+    """
     objects = ["<< /Type /Catalog /Pages 2 0 R >>", None,
                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     kids = []
     for page in pages:
-        top, drawing = 810, []
+        top, drawing = 810, [before] if before else []
 
         def write(x, y, text):
             text = text.replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)")
-            drawing.append(f"BT /F1 9 Tf {x} {y} Td ({text}) Tj ET")
+            shown = f"({text}) Tj" if spaces else "[(" + ") -278 (".join(text.split(" ")) + ")] TJ"
+            drawing.append(f"BT /F1 9 Tf {x} {y} Td {shown} ET")
         for item in page:
             if isinstance(item, str):
                 write(40, top, item)

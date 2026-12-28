@@ -68,9 +68,9 @@ def test_borderless_columns_between_words_are_not_rejected():
     from src.ingestion.pdf_extract import _text_table_splits_words
     table = SimpleNamespace(cells=[(0, 0, 50, 20), (50, 0, 100, 20)], bbox=(0, 0, 100, 20))
     words = [dict(x0=5, x1=40, top=1, bottom=10), dict(x0=60, x1=95, top=1, bottom=10)]
-    assert not _text_table_splits_words(SimpleNamespace(extract_words=lambda: words), table)
+    assert not _text_table_splits_words(SimpleNamespace(chars=[], extract_words=lambda: words), table)
     words += [dict(x0=45, x1=65, top=1, bottom=10), dict(x0=40, x1=60, top=11, bottom=18)]
-    assert _text_table_splits_words(SimpleNamespace(extract_words=lambda: words), table)
+    assert _text_table_splits_words(SimpleNamespace(chars=[], extract_words=lambda: words), table)
 
 
 def _sheared_caption_line(text):
@@ -100,7 +100,7 @@ def test_sheared_caption_uses_baseline_spacing(caption):
     line = _sheared_caption_line(caption)
     assert line['text'] == caption.replace(' ', '')  # reproduce old extraction
     assert _layout_line_text(line) == caption
-    page = SimpleNamespace(extract_text_lines=lambda **kwargs: [line])
+    page = SimpleNamespace(chars=line["chars"], extract_text_lines=lambda **kwargs: [line])
     block, = _page_layout_lines(page, 22, [])
     assert block.text == caption and block.page == 22
     assert block.bbox == (20., 10., line['x1'], 18.)
@@ -127,3 +127,52 @@ def test_caption_spacing_leaves_unsupported_geometry_unchanged(change):
         else:
             c['matrix'] = (1., 0., 0., 1., c['x0'], 100.)
     assert _layout_line_text(line) == line['text']
+
+
+PAGE = ["Every branch router keeps two tunnels to the nearest hub site.",
+        "Replace a failed router only after its serial number was approved.",
+        [["Site type", "Uplink used first"], ["Small branch", "Broadband line"], ["Data center", "Private fibre"]],
+        "The table above lists the uplink that each site type uses first."]
+
+
+def read_pdf(path, **options):
+    from tests.pdf_maker import make_pdf
+    path.write_bytes(make_pdf([PAGE], **options))
+    return extract_pdf(path)
+
+
+def test_words_that_are_only_moved_apart_read_like_words_with_spaces(tmp_path):
+    """Some programs save no space characters, so the gaps between letters have to tell."""
+    with_spaces = read_pdf(tmp_path / "spaces.pdf")
+    moved_apart = read_pdf(tmp_path / "gaps.pdf", spaces=False)
+    assert moved_apart.prose_blocks[0].text == with_spaces.prose_blocks[0].text
+    assert "Every branch router keeps two tunnels to the nearest hub site." in moved_apart.prose_blocks[0].text
+    assert [b.text for b in moved_apart.layout_blocks] == [b.text for b in with_spaces.layout_blocks]
+    assert moved_apart.table_grids[0].rows == PAGE[2]
+
+
+def test_a_table_without_rules_reads_the_same_without_space_characters(tmp_path):
+    from tests.pdf_maker import make_pdf
+    rows = [("Site type", "Uplink used", "Backup line"), ("Small branch", "Broadband line", "Mobile network"),
+            ("Data center", "Private fibre", "Second fibre"), ("Sales office", "Broadband line", "Mobile network"),
+            ("Test lab", "Private fibre", "None at all")]
+    found = []
+    for spaces in (True, False):
+        drawn = []
+        for r, row in enumerate(rows):
+            for c, cell in enumerate(row):
+                shown = f"({cell}) Tj" if spaces else "[(" + ") -278 (".join(cell.split(" ")) + ")] TJ"
+                drawn.append(f"BT /F1 9 Tf {60 + 170 * c} {500 - 20 * r} Td {shown} ET")
+        path = tmp_path / f"{spaces}.pdf"
+        path.write_bytes(make_pdf([[]], before="\n".join(drawn)))
+        result = extract_pdf(path)
+        found.append(([g.rows for g in result.table_grids], [b.text for b in result.prose_blocks]))
+    assert found[0] == found[1]
+    assert "Broadband line" in str(found[1])
+
+
+def test_spread_letters_stay_one_word_where_the_page_has_spaces(tmp_path):
+    """The narrower gap would cut a widely spaced heading into letters."""
+    heading = "BT /F1 9 Tf 1.8 Tc 40 830 Td (OVERVIEW) Tj 0 Tc ET"
+    result = read_pdf(tmp_path / "heading.pdf", before=heading)
+    assert result.prose_blocks[0].text.splitlines()[0] == "OVERVIEW"

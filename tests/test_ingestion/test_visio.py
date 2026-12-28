@@ -63,7 +63,71 @@ def test_source_groups_connections_backgrounds(tmp_path):
     assert 'BACKGROUND LEGEND' in front['text']
     assert 'in group 10' in front['text']
     assert front['connections'][0]['ToSheet'] == '1'
-    assert 'traffic direction' in front['text']
+
+
+def with_shapes(tmp_path, shapes):
+    source = fixture(tmp_path / 'shapes.vsdx')
+    rewrite(source, 'visio/pages/page1.xml', lambda xml: xml.replace(b'</Shapes><Connects>', shapes.encode() + b'</Shapes><Connects>'))
+    return parse_document(source).metadata['visio_pages'][1]
+
+
+UNLABELED = '''<Shape ID="20" Type="Shape"/><Shape ID="21" Type="Group"><Shapes><Shape ID="22" Type="Shape"/></Shapes></Shape>
+    <Shape ID="23" Type="Shape" NameU="Firewalls"/><Shape ID="24" Type="Shape" NameU="Firewalls.24"/>
+    <Shape ID="25" Type="Shape" NameU="1a2b3c4d-0000-4000-8000-1a2b3c4d5e6f"/>
+    <Shape ID="26" Type="Shape" OneD="1" NameU="Dynamic connector"><Cell N="BeginX" V="1"/><Cell N="EndX" V="2"/></Shape>'''
+
+
+def test_shapes_that_say_nothing_get_no_line(tmp_path):
+    page = with_shapes(tmp_path, UNLABELED)
+    lines = page['text'].splitlines()
+    assert not [line for line in lines if line.startswith(tuple(f'Shape {n} ' for n in range(20, 27)))]
+    assert 'Connector 26' not in page['text']
+    assert {'20', '21', '22', '26'} <= {shape['id'] for shape in page['shapes']}, 'the page record stays complete'
+
+
+def test_labels_groups_and_attached_connectors_keep_their_lines(tmp_path):
+    text = with_shapes(tmp_path, UNLABELED)['text']
+    assert 'Shape 1 (Device): BRANCH A' in text
+    assert 'Shape 10 (Site group)' in text, 'names the group that shape 11 is in'
+    assert 'Shape 11 (Device) in group 10: SITE GROUP' in text
+    assert 'Shape 3 (WAN link)' in text and 'Connector 3: begin: shape 1 (BRANCH A)' in text
+
+
+def test_an_attached_connector_without_a_label_keeps_its_line(tmp_path):
+    source = fixture(tmp_path / 'attached.vsdx')
+    rewrite(source, 'visio/pages/page1.xml', lambda xml: xml.replace(
+        b'</Shapes><Connects>', UNLABELED.encode() + b'</Shapes><Connects><Connect FromSheet="26" FromCell="BeginX" ToSheet="2" ToCell="PinX"/>'))
+    text = parse_document(source).metadata['visio_pages'][1]['text']
+    assert 'Shape 26 (Dynamic connector)' in text
+    assert 'Connector 26: begin: shape 2 (BRANCH B); ' in text
+    assert 'without a recorded attachment' not in text
+
+
+def test_a_shape_with_only_properties_keeps_its_line(tmp_path):
+    text = with_shapes(tmp_path, '''<Shape ID="30" Type="Shape"><Section N="Property"><Row N="Host">
+        <Cell N="Label" V="Host name"/><Cell N="Value" V="edge-7"/></Row></Section></Shape>''')['text']
+    assert 'Shape 30 (); Host name: edge-7' in text
+
+
+def test_names_of_unlabeled_shapes_are_counted_on_one_line(tmp_path):
+    """An icon without a label still tells that the page shows a firewall."""
+    text = with_shapes(tmp_path, UNLABELED)['text']
+    assert 'Shapes without a label: Firewalls (2), Embedded picture (1).' in text
+    assert '1a2b3c4d' not in text
+
+
+def test_loose_connectors_are_counted_on_one_line(tmp_path):
+    loose = 'drawn without a recorded attachment; the file does not say what'
+    assert f'1 line or connector is {loose} it connects.' in with_shapes(tmp_path, UNLABELED)['text']
+    assert loose not in with_shapes(tmp_path, '')['text']
+
+
+def test_the_caution_about_connectors_is_a_rule_and_not_a_passage(tmp_path):
+    """As a sentence on every page, it was cited and brought an unrelated page's picture."""
+    from src.agent.synthesizer import SYSTEM_PROMPT
+    parsed = parse_document(fixture(tmp_path / 'sample.vsdx'))
+    assert 'not inferred' not in parsed.text and 'traffic' not in parsed.text
+    assert 'Drawing connections do not establish traffic flow, protocols or failover.' in SYSTEM_PROMPT
 
 
 def rewrite(path, name, transform):
@@ -331,7 +395,6 @@ def test_connector_evidence_keeps_endpoints_separate_from_arrowheads(tmp_path):
     assert 'begin: shape 1 (BRANCH A)' in front['text']
     assert 'end: shape 2 (BRANCH B)' in front['text']
     assert 'line end: Visio line-end style 4' in front['text']
-    assert 'traffic direction' in front['text']
 
 
 def test_inherited_line_ends_reach_render_copy_without_changing_source(tmp_path):

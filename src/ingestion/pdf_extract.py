@@ -86,6 +86,23 @@ DIGITAL_MIN_CHARS = 20   # a page with fewer extractable chars is treated as sca
 _TABLE_SETTINGS = {"vertical_strategy": "text", "horizontal_strategy": "text"}
 
 
+# How far apart letters are, as a share of the font size, when a new word starts.
+_WORD_GAP = {"x_tolerance_ratio": 0.15}
+
+
+def _word_gap(page) -> dict:
+    """How to tell words apart on this page; empty for pdfplumber's own setting.
+
+    Some programs save no space characters and only move the words apart. In small print
+    those gaps are narrower than pdfplumber's fixed three points, which glues whole
+    sentences together. Pages with spaces keep the fixed gap: the narrower one could cut
+    a widely spaced heading into letters.
+    """
+    chars = page.chars
+    spaces = sum(char["text"].isspace() for char in chars)
+    return _WORD_GAP if spaces * 50 < len(chars) else {}
+
+
 def _text_table_splits_words(page, table) -> bool:
     """Reject inferred columns cutting through prose words, retaining prose.
 
@@ -96,7 +113,7 @@ def _text_table_splits_words(page, table) -> bool:
         cells = [cell for cell in table.cells if cell is not None]
         cuts = sorted({float(cell[i]) for cell in cells for i in (0, 2)})
         x0, top, x1, bottom = table.bbox
-        words = [word for word in page.extract_words()
+        words = [word for word in page.extract_words(**_word_gap(page))
                  if x0 <= (word['x0'] + word['x1']) / 2 <= x1
                  and top <= (word['top'] + word['bottom']) / 2 <= bottom]
         split = sum(any(word['x0'] + 0.5 < cut < word['x1'] - 0.5 for cut in cuts)
@@ -112,15 +129,17 @@ def _page_tables(page, page_no: int) -> tuple[list[SheetGrid], list[tuple]]:
     """Extract tables once and keep their bounds for prose/figure placement."""
     grids: list[SheetGrid] = []
     bboxes: list[tuple] = []
+    gap = _word_gap(page)
     tables = page.find_tables() or []
     inferred = not tables
     if inferred:
-        tables = page.find_tables(table_settings=_TABLE_SETTINGS) or []
+        tables = page.find_tables(table_settings={
+            **_TABLE_SETTINGS, **{f"text_{name}": value for name, value in gap.items()}}) or []
     for n, table in enumerate(tables):
         if inferred and _text_table_splits_words(page, table):
             logger.info("PDF page %s: inferred table columns split words; retaining original prose", page_no)
             continue
-        raw = table.extract()
+        raw = table.extract(**gap)
         # The model sees this name, so it counts pages from 1 like a PDF viewer.
         g = normalize_grid(raw, sheet_name=f"page{page_no + 1}_table{n + 1}", page=page_no + 1)
         if g.rows:
@@ -162,7 +181,7 @@ def _layout_line_text(line: dict) -> str:
         x0 = matrix[4]
         x1 = x0 + matrix[0] * advance
         adjusted.append({**char, "x0": x0, "x1": x1, "width": x1 - x0})
-    restored = (extract_text(adjusted, x_tolerance_ratio=0.15) or "").strip()
+    restored = (extract_text(adjusted, **_WORD_GAP) or "").strip()
     # The repair may insert whitespace, but must preserve all source characters.
     if "".join(restored.split()) != "".join(original.split()):
         return original
@@ -173,7 +192,7 @@ def _page_layout_lines(page, page_no: int, table_bboxes: list[tuple]) -> list[Pr
     """Positioned text lines outside table regions, in page reading order."""
     lines: list[ProseBlock] = []
     try:
-        raw_lines = page.extract_text_lines(return_chars=True) or []
+        raw_lines = page.extract_text_lines(return_chars=True, **_word_gap(page)) or []
     except MemoryError:
         raise
     except Exception:
@@ -210,8 +229,9 @@ def _page_layout_lines(page, page_no: int, table_bboxes: list[tuple]) -> list[Pr
 
 def _page_prose(page, table_bboxes: list[tuple]) -> str:
     """Fallback text using the table bounds already detected on this page."""
+    gap = _word_gap(page)
     if not table_bboxes:
-        return page.extract_text() or ""
+        return page.extract_text(**gap) or ""
 
     def outside_tables(obj):
         x0, top = obj.get("x0", 0), obj.get("top", 0)
@@ -222,7 +242,7 @@ def _page_prose(page, table_bboxes: list[tuple]) -> str:
 
     filtered = page.filter(outside_tables)
     try:
-        return filtered.extract_text() or ""
+        return filtered.extract_text(**gap) or ""
     finally:
         filtered.close()
 

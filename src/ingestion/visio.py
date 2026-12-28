@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
+from collections import Counter
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -243,10 +244,13 @@ def _describe_connectors(shapes, connections):
                 'shape_id': connection['ToSheet'], 'cell': connection['ToCell'],
                 'shape_name': (target['text'] or target['name']) if target else '',
                 'resolved': target is not None})
-    lines = []
+    lines, loose = [], 0
     for shape in shapes.values():
         connector = shape.get('connector')
         if connector is None:
+            continue
+        if _says_nothing(shape) and not any(connector[end]['attachments'] for end in ('begin', 'end')):
+            loose += 1
             continue
         parts = []
         for endpoint in ('begin', 'end'):
@@ -256,6 +260,49 @@ def _describe_connectors(shapes, connections):
             attached = ', '.join('shape ' + a['shape_id'] + ' (' + a['shape_name'] + ')' for a in info['attachments']) or 'no explicit attachment recorded'
             parts.append(f"{endpoint}: {attached}; line end: {marker}; source: {info['arrow']['origin']}")
         lines.append(f"Connector {shape['id']}: " + '; '.join(parts) + '.')
+    if loose:
+        lines.append(f"{loose} {'line or connector is' if loose == 1 else 'lines or connectors are'} drawn without a "
+                     f"recorded attachment; the file does not say what {'it connects' if loose == 1 else 'they connect'}.")
+    return lines
+
+
+def _says_nothing(shape):
+    return not shape['text'] and not shape['properties']
+
+
+def _describe_shapes(shapes, connections):
+    """A line for each shape that carries text, properties or a connection.
+
+    Most shapes of a drawing are parts of icons. The rest are only counted by name,
+    because an icon without a label still tells that the page shows a firewall.
+    """
+    used = {connection[end] for connection in connections for end in ('FromSheet', 'ToSheet')}
+    used |= {shape['id'] for shape in shapes.values() if not _says_nothing(shape)}
+    # Lines refer to groups by number, so a group with a name needs its own line.
+    for shape_id in list(used):
+        parent = shapes[shape_id]['parent'] if shape_id in shapes else ''
+        while parent:
+            if shapes[parent]['name']:
+                used.add(parent)
+            parent = shapes[parent]['parent']
+    lines, names = [], Counter()
+    for shape in shapes.values():
+        if shape['id'] not in used:
+            # Visio adds the shape's number to a repeated name. Some icons are named by an ID.
+            name = re.sub(r'\.\d+$', '', shape['name'])
+            if name and not shape['connector'] and not re.match(r'[0-9a-f]{8}-[0-9a-f]{4}-', name, re.I):
+                names[name] += 1
+            continue
+        line = f"Shape {shape['id']} ({shape['name']})"
+        if shape['parent']:
+            line += f" in group {shape['parent']}"
+        if shape['text']:
+            line += ': ' + shape['text']
+        if shape['properties']:
+            line += '; ' + '; '.join(f'{k}: {v}' for k, v in shape['properties'])
+        lines.append(line)
+    if names:
+        lines.append('Shapes without a label: ' + ', '.join(f'{name} ({count})' for name, count in names.most_common()) + '.')
     return lines
 
 
@@ -355,22 +402,13 @@ def parse_visio(path, render_copy=None):
                 raise ValueError("Visio page exceeds the connection limit")
             name = declaration.get('Name') or declaration.get('NameU') or f'Page {number + 1}'
             lines = [f'Visio page {number + 1}: {name}']
-            for shape in shapes.values():
-                line = f"Shape {shape['id']} ({shape['name']})"
-                if shape['parent']:
-                    line += f" in group {shape['parent']}"
-                if shape['text']:
-                    line += ': ' + shape['text']
-                if shape['properties']:
-                    line += '; ' + '; '.join(f'{k}: {v}' for k, v in shape['properties'])
-                lines.append(line)
+            lines.extend(_describe_shapes(shapes, connections))
             for connection in connections:
                 def label(key):
                     sid = connection[key]
                     return f"shape {sid} ({shapes.get(sid, {}).get('text') or shapes.get(sid, {}).get('name') or 'unlabeled'})"
                 lines.append(f"Documented attachment: {label('FromSheet')} {connection['FromCell']} connects to {label('ToSheet')} {connection['ToCell']}.")
             lines.extend(_describe_connectors(shapes, connections))
-            lines.append('Connector attachments describe drawing structure; traffic direction, protocols and failover behavior are not inferred.')
             pages.append({'id': page_id, 'name': name, 'page': number,
                 'background': declaration.get('Background', '0').lower() in ('1', 'true'),
                 'back_page': declaration.get('BackPage', ''), 'text': '\n'.join(lines),
