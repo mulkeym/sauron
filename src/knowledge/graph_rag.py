@@ -726,11 +726,13 @@ async def _get_allowed_filenames_for_query(user_groups: list[str] | None, datase
                                             allowed_doc_ids=None) -> set[str]:
     """Reject ambiguous filenames until the graph carries immutable source IDs."""
     from src.api.routes_ingest import get_metadata_store
-    docs = await get_metadata_store().list_documents()
+    store = get_metadata_store()
+    docs = await store.list_documents()
+    off = await store.off_dataset_ids()
     allowed_ids = set(allowed_doc_ids) if allowed_doc_ids is not None else None
     allowed_files, denied_files = set(), set()
     for d in docs:
-        permitted = (user_groups is not None
+        permitted = (user_groups is not None and d.dataset_id not in off
             and ("ALL" in user_groups or set(user_groups).intersection(d.acl_groups))
             and (not dataset_id or d.dataset_id == dataset_id)
             and (allowed_ids is None or d.doc_id in allowed_ids))

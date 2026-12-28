@@ -51,6 +51,8 @@ async def authorized_figure(doc_id, figure_id, groups, metadata_store):
     doc = await metadata_store.get_document(doc_id)
     if doc is None or not groups or ("ALL" not in groups and not set(groups).intersection(doc.acl_groups)):
         raise FileNotFoundError("Figure not found")
+    if doc.dataset_id in await metadata_store.off_dataset_ids():
+        raise FileNotFoundError("Figure not found")
     figure = await metadata_store.get_figure(doc_id, figure_id)
     if not figure:
         raise FileNotFoundError("Figure not found")

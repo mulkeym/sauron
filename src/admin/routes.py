@@ -835,7 +835,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
     # Look up doc_ids for the selected dataset, filtered by user's ACL groups
     allowed_doc_ids = None
     if app_id:
-        docs = await store.list_documents(None if "ALL" in user_groups else user_groups)
+        docs = await store.list_documents(user_groups)
         allowed_doc_ids = [d.doc_id for d in docs if d.dataset_id == app_id]
 
     _playground_jobs[query_id] = {"step": "classify", "result_html": "", "error": "", "step_detail": "", "completed_steps": [], "active_substep": ""}

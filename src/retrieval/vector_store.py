@@ -334,15 +334,17 @@ class VectorStore:
         where = "doc_id = '" + doc_id.replace("'", "''") + "' AND content_type = 'figure'"
         return [r["id"] for r in self.table.search().where(where).select(["id"]).limit(10000).to_list()]
 
-    def synchronize_document_acl(self, doc_id: str, groups: list[str]) -> bool:
-        """Repair ingestion-time row permissions from the authoritative catalog.
+    def synchronize_document_acl(self, doc_id: str | list[str], groups: list[str]) -> bool:
+        """Repair ingestion-time row permissions from the authoritative catalog, for one
+        document or for several that have the same groups.
 
         Check all tiers in bounded batches; update only when permissions differ.
         Existing vectors, text, figure captions, and source IDs remain unchanged.
         """
         if self.table_name not in self.db.table_names():
             return False
-        where = "doc_id = '" + doc_id.replace("'", "''") + "'"
+        ids = [doc_id] if isinstance(doc_id, str) else doc_id
+        where = "doc_id IN (" + ",".join("'" + i.replace("'", "''") + "'" for i in ids) + ")"
         desired = sorted(set(groups))
         offset = 0
         while True:

@@ -138,7 +138,7 @@ async def retrieve_metadata_catalog(state, metadata_store=None, generate_fn=None
         from src.api.routes_ingest import get_metadata_store
         metadata_store = get_metadata_store()
 
-    docs = await metadata_store.list_documents(None if "ALL" in user_groups else user_groups)
+    docs = await metadata_store.list_documents(user_groups)
     if state.get("allowed_doc_ids") is not None:
         docs = [d for d in docs if d.doc_id in state["allowed_doc_ids"]]
     try:

@@ -133,14 +133,13 @@ def summarize_documents(
     if not docs:
         # If no category matched, list only documents visible to this caller.
         import asyncio
-        filter_groups = None if "ALL" in user_groups else user_groups
         try:
-            all_docs = asyncio.run(metadata_store.list_documents(filter_groups))
+            all_docs = asyncio.run(metadata_store.list_documents(user_groups))
         except RuntimeError:
             import concurrent.futures
             with concurrent.futures.ThreadPoolExecutor() as pool:
                 all_docs = pool.submit(
-                    asyncio.run, metadata_store.list_documents(filter_groups)
+                    asyncio.run, metadata_store.list_documents(user_groups)
                 ).result()
         docs = [{"doc_id": d.doc_id, "filename": d.filename, "doc_type": d.doc_type, "category": d.category or "uncategorized"} for d in all_docs]
 

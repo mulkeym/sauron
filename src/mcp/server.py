@@ -199,7 +199,7 @@ def create_mcp_server(
             groups = user_groups()
             if category:
                 return list_documents_in_category(category=category, user_groups=groups, metadata_store=metadata_store)
-            docs = await metadata_store.list_documents(None if "ALL" in groups else groups)
+            docs = await metadata_store.list_documents(groups)
             return [{"doc_id": d.doc_id, "filename": d.filename, "doc_type": d.doc_type, "category": d.category or "uncategorized", "chunk_count": d.chunk_count, "uploaded_by": d.uploaded_by, "source_revision": d.content_hash} for d in docs]
         return await run_logged_mcp_tool(tool="list_documents", query_text=category, fn=_run)
 
@@ -270,6 +270,6 @@ def create_mcp_server(
     @mcp.resource("schema://{database_name}")
     def resource_schema(database_name: str) -> dict:
         """Get database schema details."""
-        return get_schema_resource(database_name, user_groups=user_groups(), schema_registry=schema_registry)
+        return get_schema_resource(database_name, user_groups=user_groups(), schema_registry=schema_registry, metadata_store=metadata_store)
 
     return mcp

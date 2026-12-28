@@ -79,12 +79,15 @@ class MetadataStore:
                 ("dataset_id", "web_connectors", "INTEGER DEFAULT 0"),
                 ("summary", "documents", 'TEXT DEFAULT ""'),
                 ("metadata_tags", "documents", "TEXT DEFAULT '{}'"),
+                ("own_groups", "documents", "BOOLEAN DEFAULT FALSE"),
             ]
+            added = set()
             for col, table, col_type in migrations:
                 try:
                     await conn.execute(text(f"SELECT {col} FROM {table} LIMIT 1"))
                 except Exception:
                     await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}"))
+                    added.add(col)
 
             # Migrate data from old applications table to datasets
             try:
@@ -106,6 +109,16 @@ class MetadataStore:
             except Exception:
                 pass
 
+            if "own_groups" in added:
+                # Datasets now decide who can use their documents. One that is shared
+                # differently today keeps its groups, so nobody gains or loses a document.
+                defaults = {row.id: set(row.default_acl_groups or []) for row in
+                            await conn.execute(select(Dataset.id, Dataset.default_acl_groups))}
+                rows = await conn.execute(select(DocumentRecord.doc_id, DocumentRecord.dataset_id, DocumentRecord.acl_groups))
+                for row in rows.all():
+                    if row.dataset_id in defaults and set(row.acl_groups or []) != defaults[row.dataset_id]:
+                        await conn.execute(update(DocumentRecord).where(DocumentRecord.doc_id == row.doc_id).values(own_groups=True))
+
     async def add_document(
         self,
         doc_id,
@@ -120,8 +133,15 @@ class MetadataStore:
         source_url="",
         summary="",
         metadata_tags=None,
+        own_groups=None,
     ):
+        """``own_groups`` says whether the document keeps its groups when its dataset's
+        change. Left out, it does if they differ from the dataset's now."""
+        if own_groups is None:
+            dataset = await self.get_dataset(dataset_id) if dataset_id else None
+            own_groups = dataset is not None and set(acl_groups or []) != set(dataset.default_acl_groups or [])
         record = DocumentRecord(
+            own_groups=own_groups,
             doc_id=doc_id,
             dataset_id=dataset_id,
             source_url=source_url,
@@ -165,11 +185,15 @@ class MetadataStore:
             return await session.get(FigureLinkRecord, token_hash)
 
     async def list_documents(self, user_groups=None):
+        """Every document. With ``user_groups``, only those a person in these groups can use
+        now: shared with one of them (or all, for "ALL"), and not in a dataset that is off."""
         async with self.session_factory() as session:
             result = await session.execute(select(DocumentRecord))
             docs = list(result.scalars().all())
         if user_groups is not None:
-            docs = [d for d in docs if any(g in d.acl_groups for g in user_groups)]
+            off = await self.off_dataset_ids()
+            docs = [d for d in docs if d.dataset_id not in off
+                    and ("ALL" in user_groups or any(g in (d.acl_groups or []) for g in user_groups))]
         return docs
 
     async def update_document_category(self, doc_id: str, category: str):
@@ -267,6 +291,11 @@ class MetadataStore:
                 stmt = stmt.where(Dataset.active == True)
             result = await session.execute(stmt)
             return list(result.scalars().all())
+
+    async def off_dataset_ids(self) -> set[int]:
+        """Datasets whose documents nobody can use until they are turned on again."""
+        async with self.session_factory() as session:
+            return set((await session.execute(select(Dataset.id).where(Dataset.active.is_(False)))).scalars())
 
     async def get_dataset(self, ds_id: int):
         async with self.session_factory() as session:

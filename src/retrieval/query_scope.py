@@ -48,9 +48,11 @@ async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
         metadata_store = get_metadata_store()
     # Read the authoritative catalog, not stale ACL values in vector/graph indexes.
     docs = await metadata_store.list_documents()
+    off = await metadata_store.off_dataset_ids() if hasattr(metadata_store, "off_dataset_ids") else set()
     allowed = set(allowed_doc_ids) if allowed_doc_ids is not None else None
     visible = [d for d in docs
-               if ("ALL" in user_groups or set(user_groups).intersection(d.acl_groups))
+               if d.dataset_id not in off
+               and ("ALL" in user_groups or set(user_groups).intersection(d.acl_groups))
                and (not dataset_id or d.dataset_id == dataset_id)
                and (allowed is None or d.doc_id in allowed)]
     selection = None
@@ -83,7 +85,9 @@ async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
         answer_profile = active_snapshot()
     figures = await metadata_store.list_figures(list(doc_ids)) if hasattr(metadata_store, "list_figures") else []
     figure_revision = sorted((f["doc_id"], f["figure_id"], repr(f.get("assets", {}))) for f in figures)
-    payload = {"figure_revision": figure_revision,
+    from src.api.routes_ingest import get_schema_registry
+    tables = sorted((s.database, s.table, sorted(s.acl_groups or [])) for s in get_schema_registry().list_all())
+    payload = {"figure_revision": figure_revision, "tables": tables,
         "format": 15, "conversation": conversation or [], "edition_decisions": selection.decisions if selection else {}, "documents": sorted(records, key=lambda d: d["doc_id"]),
         "groups": sorted(set(user_groups)), "allowed": doc_ids,
         "dataset_id": dataset_id, "mode": mode,
