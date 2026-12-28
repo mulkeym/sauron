@@ -2,7 +2,7 @@
 import pytest
 from packaging.utils import canonicalize_name
 
-from scripts.library_lists import read_list, wanted_libraries
+from scripts.library_lists import differences, main, read_list, wanted_libraries
 
 # Built from source, or replaced by a library that is.
 REPLACED = {"opencv-python", "opencv-contrib-python", "pikepdf", "hf-xet"}
@@ -35,3 +35,23 @@ def test_only_the_cpu_build_of_pytorch_is_locked():
     assert locked["torch"].endswith("+cpu") and locked["torchvision"].endswith("+cpu")
     assert not [n for n in locked if n.startswith(("nvidia", "cuda"))]
     assert not REPLACED & set(locked)
+
+
+def test_differences_name_what_is_missing_extra_or_another_version():
+    assert differences({"a": "1", "b": "1", "c": "1"}, {"a": "1", "b": "2", "d": "1"}) == [
+        "b: 1 -> 2", "c: 1 -> none", "d: none -> 1"]
+
+
+def test_the_image_gets_no_test_tools():
+    assert not {"pytest", "pytest-asyncio"} & set(read_list("requirements.lock.txt"))
+    assert {"pytest", "pytest-asyncio"} <= set(read_list("requirements-test.lock.txt"))
+
+
+def test_an_image_that_differs_from_its_lists_is_refused(tmp_path, monkeypatch, capsys):
+    (tmp_path / "libraries.txt").write_text("a==1 --hash=sha256:aa\n")
+    (tmp_path / "built.txt").write_text("B_b==2 --hash=sha256:bb\n")
+    check = ["check", str(tmp_path / "libraries.txt"), str(tmp_path / "built.txt")]
+    monkeypatch.setattr("scripts.library_lists.installed", lambda: {"a": "1", "b-b": "2"})
+    assert main(check) == 0
+    monkeypatch.setattr("scripts.library_lists.installed", lambda: {"a": "1", "b-b": "2", "extra": "3"})
+    assert main(check) == 1 and "extra: none -> 3" in capsys.readouterr().out

@@ -167,9 +167,13 @@ jobs:
 
       - name: Run regression tests against packaged source
         run: |
+          # The image has no test tools, so they come from the runner.
+          python3 -m pip install --quiet --no-deps --require-hashes \
+            --target "$RUNNER_TEMP/test-tools" -r requirements-test.lock.txt
           # Runs as the image's unprivileged user; /app/tests is a read-only mount.
           docker run --rm --network none --entrypoint bash \
             -v "$GITHUB_WORKSPACE:/release:ro" \
+            -v "$RUNNER_TEMP/test-tools:/test-tools:ro" \
             -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" sauron-ci:checked -euc '
               mkdir -p /tmp/release-tests
               cd /tmp/release-tests
@@ -178,7 +182,7 @@ jobs:
               cp -R /release/docker .
               ln -s /app/scripts scripts
               ln -s /app/src src
-              PYTHONPATH=/app:/tmp/release-tests python -m pytest tests -q
+              PYTHONPATH=/app:/tmp/release-tests:/test-tools python -m pytest tests -q
             '
 
       - name: Publish the verified artifact

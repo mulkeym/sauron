@@ -26,6 +26,11 @@ lock requirements.txt -c constraints-security.txt -c docker/source-built-wheels.
   --no-emit-package pikepdf --no-emit-package hf-xet \
   "$@" -o requirements.lock.txt
 
+# The test tools, without the libraries that the image has anyway.
+in_image="$(sed -nE 's/^([a-z0-9._-]+)==.*/--no-emit-package \1/p' requirements.lock.txt)"
+# shellcheck disable=SC2086
+lock requirements-test.txt -c requirements.lock.txt $in_image "$@" -o requirements-test.lock.txt
+
 # The tools that install the list. langdetect has no ready-made package, so pip builds it
 # with this setuptools instead of fetching the newest one unchecked.
 printf 'pip\nsetuptools\n' | lock - -c requirements.lock.txt -c constraints-security.txt \

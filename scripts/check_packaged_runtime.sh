@@ -9,6 +9,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Exactly the listed libraries: nothing missing, nothing extra, no other version.
+lists="$(cd "$(dirname "$0")/.." && pwd)"
+docker run --rm --network none --entrypoint python \
+  -v "$lists/requirements.lock.txt:/lists/libraries.txt:ro" \
+  -v "$lists/docker/source-built-wheels.txt:/lists/source-built.txt:ro" \
+  "$image" scripts/library_lists.py check /lists/libraries.txt /lists/source-built.txt
+
 docker run --rm --network none --entrypoint python "$image" -c '
 import importlib, importlib.util, pathlib, shutil, sys
 for module in ("src.main", "src.ingestion.emf", "src.ingestion.visio", "src.ingestion.embedding_isolation", "src.mcp.server", "src.sources.service"):
