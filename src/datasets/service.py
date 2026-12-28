@@ -128,6 +128,14 @@ def inherited_groups(dataset, groups) -> list[str] | None:
     return theirs if dataset is not None and (not groups or set(groups) == set(theirs)) else None
 
 
+def groups_now(dataset, groups, inherited) -> list[str]:
+    """The groups of a document that is still loading: its dataset's current ones if it follows
+    that, whatever they were when it began. ``inherited`` is what ``inherited_groups`` said then."""
+    if dataset is not None and inherited is not None and (dataset.default_acl_groups or inherited):
+        return list(dataset.default_acl_groups or [])
+    return list(groups or [])
+
+
 def _decides(dataset, groups) -> bool:
     """A dataset that never had groups doesn't decide yet, so its documents keep theirs."""
     return bool(groups or dataset.default_acl_groups)
@@ -313,9 +321,7 @@ async def record_document(store, vectors, registry, *, doc_id: str, dataset_id: 
     """
     async with _lock:
         dataset = await _dataset_of(store, dataset_id)
-        groups = list(acl_groups or [])
-        if dataset is not None and inherited is not None and (dataset.default_acl_groups or inherited):
-            groups = list(dataset.default_acl_groups or [])
+        groups = groups_now(dataset, acl_groups, inherited)
         if set(groups) != set(acl_groups or []):
             await _index(vectors, {doc_id: groups})
             tables = await tables_of(store, [doc_id])

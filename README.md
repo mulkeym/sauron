@@ -320,6 +320,10 @@ curl -s http://localhost:8080/api/v1/datasets \
 curl -s -X POST http://localhost:8080/api/v1/ingest/async \
   -H "X-API-Key: <your-app-key>" -H "Authorization: Bearer <jwt>" \
   -F "file=@./doc.pdf" -F "dataset_id=1"
+
+# Follow uploads: your own, and those shared with your groups
+curl -s http://localhost:8080/api/v1/ingest/queue \
+  -H "X-API-Key: <your-app-key>" -H "Authorization: Bearer <jwt>"
 ```
 
 **CORS:** SAURON allows browser origins on `localhost` / `127.0.0.1` for local demos. Production front-ends should call SAURON only from a **backend** (BFF), not the browser—use a dedicated application API key per client.

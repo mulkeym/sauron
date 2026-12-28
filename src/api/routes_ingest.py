@@ -115,13 +115,7 @@ async def ingest_file_async(
     return {"job_id": job_id, "status": "queued", "filename": file.filename, "dataset_id": dataset_id or 0}
 
 
-@router.get("/ingest/status/{job_id}", response_model=dict)
-async def ingest_status(job_id: str):
-    """Check the status of an async ingestion job."""
-    from src.ingestion.queue import ingest_queue
-    job = ingest_queue.get_job(job_id)
-    if not job:
-        return {"error": "Job not found"}
+def _job_status(job) -> dict:
     return {
         "job_id": job.job_id,
         "filename": job.filename,
@@ -134,23 +128,46 @@ async def ingest_status(job_id: str):
     }
 
 
-@router.get("/ingest/queue", response_model=list)
-async def ingest_queue_list():
-    """List all ingestion jobs and their status."""
+async def _visible_jobs(user: UserContext, jobs) -> list:
+    """The uploads this person may know about: their own, and those they can use the document of.
+    While a document loads, that depends on the groups it would get if it were done now."""
+    from src.datasets.service import groups_now
+    from src.ingestion.queue import IngestStep
+    store = get_metadata_store()
+    docs = {d.doc_id for d in await store.list_documents()}
+    usable = {d.doc_id for d in await store.list_documents(user_groups=user.groups)}
+    datasets = {}
+
+    async def may_see(job) -> bool:
+        if job.uploaded_by == user.username or job.doc_id in usable:
+            return True
+        if job.doc_id in docs or job.step == IngestStep.COMPLETE:  # not theirs, or deleted since
+            return False
+        if job.dataset_id and job.dataset_id not in datasets:
+            datasets[job.dataset_id] = await store.get_dataset(job.dataset_id)
+        dataset = datasets.get(job.dataset_id)
+        if dataset is not None and not dataset.active:
+            return False
+        groups = groups_now(dataset, job.acl_groups, job.inherited_groups)
+        return "ALL" in user.groups or bool(set(user.groups).intersection(groups))
+    return [job for job in jobs if await may_see(job)]
+
+
+@router.get("/ingest/status/{job_id}", response_model=dict)
+async def ingest_status(job_id: str, user: UserContext = Depends(require_auth)):
+    """The status of an upload. One the caller may not know about answers as if it didn't exist."""
     from src.ingestion.queue import ingest_queue
-    return [
-        {
-            "job_id": j.job_id,
-            "filename": j.filename,
-            "status": j.step,
-            "progress": j.progress,
-            "doc_id": j.doc_id or None,
-            "chunk_count": j.chunk_count,
-            "error": j.error or None,
-            "warnings": j.warnings,
-        }
-        for j in ingest_queue.list_jobs()
-    ]
+    job = ingest_queue.get_job(job_id)
+    if not job or not await _visible_jobs(user, [job]):
+        return {"error": "Job not found"}
+    return _job_status(job)
+
+
+@router.get("/ingest/queue", response_model=list)
+async def ingest_queue_list(user: UserContext = Depends(require_auth)):
+    """The uploads that the caller may know about, and their status."""
+    from src.ingestion.queue import ingest_queue
+    return [_job_status(job) for job in await _visible_jobs(user, ingest_queue.list_jobs())]
 
 
 @router.get("/documents", response_model=list[DocumentInfo])
