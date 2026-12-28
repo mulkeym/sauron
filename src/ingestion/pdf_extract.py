@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import SpooledTemporaryFile
 
-from src.ingestion.tabular import SheetGrid
+from src.ingestion.tabular import SheetGrid, classify_sheet
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,27 @@ class ExtractedPdf:
     figure_records: list = field(default_factory=list)
 
 
+@dataclass
+class _Table:
+    """A table on one page, and its text for when it isn't stored as a table."""
+    grid: SheetGrid
+    text: ProseBlock
+    whole: bool  # its cells have everything that is written inside its outline
+
+
+def table_text(grid: SheetGrid) -> str:
+    """A table as lines of text, row by row, so that a value stays beside its name."""
+    return "\n".join(" | ".join(cell for cell in row if cell) for row in grid.rows)
+
+
+def _table(grid: SheetGrid, page: int, written: str, bbox=None, guessed: bool = False) -> _Table:
+    """``written`` is the plain text at that place. It is the better text if cells are
+    missing something, or if columns that were only ``guessed`` may cut through words."""
+    whole = sum(len("".join(cell.split())) for row in grid.rows for cell in row) >= len("".join(written.split()))
+    text = written if written and (guessed or not whole) else table_text(grid)
+    return _Table(grid, ProseBlock(text, page, bbox), whole)
+
+
 def normalize_grid(raw_rows: list[list], sheet_name: str, page: int | None = None) -> SheetGrid:
     """Coerce a raw extracted table into a SheetGrid: None -> "", drop
     fully-empty rows and fully-empty columns. ``page`` is the PDF page, from 1."""
@@ -52,21 +73,28 @@ def normalize_grid(raw_rows: list[list], sheet_name: str, page: int | None = Non
     return SheetGrid(sheet_name=sheet_name, rows=rows, row_pages=[page] * len(rows) if page else [])
 
 
+def _stitch(grids: list[SheetGrid]) -> list[tuple[SheetGrid, list[int]]]:
+    """The tables, each with the positions of its parts in ``grids``."""
+    out: list[tuple[SheetGrid, list[int]]] = []
+    for n, g in enumerate(grids):
+        if not g.rows:
+            continue
+        if out and out[-1][0].rows[0] == g.rows[0]:
+            table, parts = out[-1]
+            table.rows.extend(g.rows[1:])      # append data rows, drop dup header
+            table.row_pages.extend(g.row_pages[1:])
+            parts.append(n)
+        else:
+            out.append((SheetGrid(sheet_name=g.sheet_name, rows=[list(r) for r in g.rows],
+                                  row_pages=list(g.row_pages)), [n]))
+    return out
+
+
 def stitch_tables(grids: list[SheetGrid]) -> list[SheetGrid]:
     """Merge consecutive grids whose first (header) row is identical, dropping
     the repeated header on continuations. Header-equality is the merge key so
     unrelated adjacent tables stay separate."""
-    out: list[SheetGrid] = []
-    for g in grids:
-        if not g.rows:
-            continue
-        if out and out[-1].rows and out[-1].rows[0] == g.rows[0]:
-            out[-1].rows.extend(g.rows[1:])      # append data rows, drop dup header
-            out[-1].row_pages.extend(g.row_pages[1:])
-        else:
-            out.append(SheetGrid(sheet_name=g.sheet_name, rows=[list(r) for r in g.rows],
-                                 row_pages=list(g.row_pages)))
-    return out
+    return [table for table, _ in _stitch(grids)]
 
 
 def grid_width_consistent(grid: SheetGrid) -> bool:
@@ -125,8 +153,9 @@ def _text_table_splits_words(page, table) -> bool:
         return False
 
 
-def _page_tables(page, page_no: int) -> tuple[list[SheetGrid], list[tuple]]:
-    """Extract tables once and keep their bounds for prose/figure placement."""
+def _page_tables(page, page_no: int) -> tuple[list[SheetGrid], list[tuple], bool]:
+    """Extract tables once and keep their bounds for prose/figure placement. Also tells
+    whether the tables have no rules, so that their columns are only guessed."""
     grids: list[SheetGrid] = []
     bboxes: list[tuple] = []
     gap = _word_gap(page)
@@ -152,7 +181,7 @@ def _page_tables(page, page_no: int) -> tuple[list[SheetGrid], list[tuple]]:
                     "mis-extraction); ingesting anyway", g.sheet_name)
             grids.append(g)
             bboxes.append(table.bbox)
-    return grids, bboxes
+    return grids, bboxes, inferred
 
 
 def _layout_line_text(line: dict) -> str:
@@ -188,8 +217,17 @@ def _layout_line_text(line: dict) -> str:
     return restored
 
 
-def _page_layout_lines(page, page_no: int, table_bboxes: list[tuple]) -> list[ProseBlock]:
-    """Positioned text lines outside table regions, in page reading order."""
+def _in_table(line: ProseBlock, bbox: tuple) -> bool:
+    x0, top, x1, bottom = line.bbox
+    return bbox[0] <= (x0 + x1) / 2 <= bbox[2] and bbox[1] <= (top + bottom) / 2 <= bbox[3]
+
+
+def _reading_order(block: ProseBlock) -> tuple:
+    return (block.bbox[1], block.bbox[0]) if block.bbox else (0, 0)
+
+
+def _page_layout_lines(page, page_no: int) -> list[ProseBlock]:
+    """Positioned text lines, those of tables too, in page reading order."""
     lines: list[ProseBlock] = []
     try:
         raw_lines = page.extract_text_lines(return_chars=True, **_word_gap(page)) or []
@@ -205,14 +243,6 @@ def _page_layout_lines(page, page_no: int, table_bboxes: list[tuple]) -> list[Pr
         top = float(line.get("top", 0) or 0)
         x1 = float(line.get("x1", x0) or x0)
         bottom = float(line.get("bottom", top) or top)
-        inside_table = False
-        for (bx0, btop, bx1, bbot) in table_bboxes:
-            cx, cy = (x0 + x1) / 2, (top + bottom) / 2
-            if bx0 <= cx <= bx1 and btop <= cy <= bbot:
-                inside_table = True
-                break
-        if inside_table:
-            continue
         chars = line.get("chars") or []
         sizes = [float(c.get("size", 0) or 0) for c in chars if c.get("size")]
         font_size = max(sizes) if sizes else None
@@ -220,11 +250,7 @@ def _page_layout_lines(page, page_no: int, table_bboxes: list[tuple]) -> list[Pr
             text=text, page=page_no, bbox=(x0, top, x1, bottom),
             font_size=font_size,
         ))
-    lines.sort(key=lambda b: (
-        b.bbox[1] if b.bbox else 0,
-        b.bbox[0] if b.bbox else 0,
-    ))
-    return lines
+    return sorted(lines, key=_reading_order)
 
 
 def _page_prose(page, table_bboxes: list[tuple]) -> str:
@@ -293,39 +319,43 @@ def _partition_scanned(path: Path, page_no: int):
         )
 
 
-def _extract_scanned_page(path: Path, page_no: int):
+def _extract_scanned_page(path: Path, page_no: int) -> tuple[list[ProseBlock], list[_Table]]:
+    """The text blocks, those of tables too, and the tables."""
     blocks: list[ProseBlock] = []
-    grids: list[SheetGrid] = []
+    tables: list[_Table] = []
     try:
         elements = _partition_scanned(path, page_no)
     except MemoryError:
         raise
     except Exception as e:
         logger.warning(f"OCR partition failed on page {page_no} of {path.name}: {e}")
-        return blocks, grids
-    n = 0
+        return blocks, tables
     for el in elements:
-        cat = getattr(el, "category", "")
-        if cat == "Table":
-            html = getattr(getattr(el, "metadata", None), "text_as_html", None)
-            g = _html_to_grid(html, f"page{page_no + 1}_ocr{n + 1}", page_no + 1) if html else None
+        txt = str(el).strip()
+        html = getattr(getattr(el, "metadata", None), "text_as_html", None)
+        if getattr(el, "category", "") == "Table" and html:
+            g = _html_to_grid(html, f"page{page_no + 1}_ocr{len(tables) + 1}", page_no + 1)
             if g:
-                grids.append(g); n += 1
-        else:
-            txt = str(el).strip()
-            if txt:
-                blocks.append(ProseBlock(text=txt, page=page_no))
-    return blocks, grids
+                tables.append(_table(g, page_no, txt))
+                blocks.append(tables[-1].text)
+                continue
+        if txt:
+            blocks.append(ProseBlock(text=txt, page=page_no))
+    return blocks, tables
 
 
 def extract_pdf(path: Path) -> ExtractedPdf:
     """Single entry point. Per-page triage: digital pages via pdfplumber, scanned
-    pages via OCR. Raises on hard failure (caller is fail-open)."""
+    pages via OCR. Raises on hard failure (caller is fail-open).
+
+    A table is left out of the text only if it is stored as a table with all its content.
+    Whether it is shows when its parts on several pages have been put together."""
     import pdfplumber
 
-    prose: list[ProseBlock] = []
-    layout: list[ProseBlock] = []
-    grids: list[SheetGrid] = []
+    digital: dict[int, list[ProseBlock]] = {}   # page -> its lines and tables
+    flat: dict[int, str] = {}                   # page -> its text, if it has no lines
+    scanned: dict[int, list[ProseBlock]] = {}
+    tables: list[_Table] = []
     methods: set[str] = set()
     with pdfplumber.open(str(path)) as pdf:
         for i, page in enumerate(pdf.pages):
@@ -333,28 +363,41 @@ def extract_pdf(path: Path) -> ExtractedPdf:
                 text = page.extract_text() or ""
                 if len(text.strip()) >= DIGITAL_MIN_CHARS:
                     methods.add("digital")
-                    page_grids, table_bboxes = _page_tables(page, i)
-                    grids.extend(page_grids)
-                    page_layout = _page_layout_lines(page, i, table_bboxes)
-                    layout.extend(page_layout)
-                    body = "\n".join(block.text for block in page_layout).strip()
-                    if not body:
-                        body = _page_prose(page, table_bboxes).strip()
-                    if body:
-                        prose.append(ProseBlock(text=body, page=i))
+                    page_grids, table_bboxes, guessed = _page_tables(page, i)
+                    lines = _page_layout_lines(page, i)
+                    page_tables = [
+                        _table(grid, i, "\n".join(line.text for line in lines if _in_table(line, bbox)), bbox, guessed)
+                        for grid, bbox in zip(page_grids, table_bboxes)]
+                    lines = [line for line in lines if not any(_in_table(line, bbox) for bbox in table_bboxes)]
+                    if not lines:
+                        flat[i] = _page_prose(page, table_bboxes).strip()
+                    digital[i] = sorted([*lines, *(table.text for table in page_tables)], key=_reading_order)
+                    tables.extend(page_tables)
                 else:
                     methods.add("ocr")
                     # Triage is done; release pdfplumber caches before loading OCR.
                     page.close()
-                    p_blocks, p_grids = _extract_scanned_page(path, i)
-                    prose.extend(p_blocks)
-                    grids.extend(p_grids)
+                    scanned[i], page_tables = _extract_scanned_page(path, i)
+                    tables.extend(page_tables)
             finally:
                 page.close()
 
+    stitched = _stitch([table.grid for table in tables])
+    stored = {id(tables[part].text) for grid, parts in stitched if classify_sheet(grid).route == "clean"
+              for part in parts if tables[part].whole}
+    prose: list[ProseBlock] = []
+    layout: list[ProseBlock] = []
+    for i in sorted({*digital, *scanned}):
+        blocks = [block for block in digital.get(i, scanned.get(i, [])) if id(block) not in stored]
+        if i in scanned:
+            prose.extend(blocks)
+            continue
+        layout.extend(blocks)
+        body = "\n".join(text for text in (flat.get(i, ""), *(block.text for block in blocks)) if text).strip()
+        if body:
+            prose.append(ProseBlock(text=body, page=i))
     method = "mixed" if len(methods) > 1 else (methods.pop() if methods else "digital")
-    stitched = stitch_tables(grids)
     return ExtractedPdf(
-        prose_blocks=prose, table_grids=stitched, method=method,
+        prose_blocks=prose, table_grids=[grid for grid, _ in stitched], method=method,
         layout_blocks=layout,
     )

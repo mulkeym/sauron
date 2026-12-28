@@ -175,3 +175,15 @@ def test_row_narrative_unchanged_without_glossary():
                            key_columns=["grade"], measure_columns=[], table_description="")
     out = build_row_narratives(["grade"], profile, [["E-3"]])
     assert out == ["Pay grade=E-3"]
+
+
+def test_a_row_names_the_columns_that_the_profile_left_out():
+    """A model may call the long text of a row neither a key nor a value. It still has to be found."""
+    profile = TableProfile(column_descriptions={"field": "Field name", "default": "Default", "note": "What it does", "since": "Since"},
+                           key_columns=["field"], measure_columns=["default"])
+    names = ["field", "note", "default", "since"]
+    assert row_narrative(names, profile, ["Pause", "Blocks more attempts for a while", 15, ""]) == (
+        "Field name=Pause: Default is 15; What it does is Blocks more attempts for a while")
+    profile.measure_columns = []
+    assert row_narrative(names, profile, ["Pause", "Blocks more attempts", None, "7.1"]) == (
+        "Field name=Pause: What it does is Blocks more attempts; Since is 7.1")

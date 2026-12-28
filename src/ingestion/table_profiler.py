@@ -121,6 +121,8 @@ def row_narrative(col_names: list[str], profile: TableProfile, row: list,
                   column_glossaries: dict | None = None) -> str:
     """One deterministic sentence for a row: keys as context, then measures.
 
+    Columns that the profile left out follow if they have a value: this text is
+    what a search finds, so nothing in the row may be missing from it.
     Uses the profile's column descriptions as human labels. Cells absent from
     the row (shorter row) render as "(not specified)" — nothing is fabricated.
     When ``column_glossaries`` is provided, key-column values are annotated with
@@ -142,7 +144,9 @@ def row_narrative(col_names: list[str], profile: TableProfile, row: list,
         return value
 
     keys = [f"{profile.column_descriptions.get(k, k)}={cell(k)}" for k in profile.key_columns]
-    measures = [f"{profile.column_descriptions.get(m, m)} is {cell(m)}" for m in profile.measure_columns]
+    others = [c for c in col_names if c not in profile.key_columns and c not in profile.measure_columns
+              and cell(c) != "(not specified)"]
+    measures = [f"{profile.column_descriptions.get(m, m)} is {cell(m)}" for m in [*profile.measure_columns, *others]]
     key_str = ", ".join(keys)
     measure_str = "; ".join(measures)
     if key_str and measure_str:

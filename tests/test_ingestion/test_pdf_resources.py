@@ -198,4 +198,4 @@ def test_layout_memory_exhaustion_propagates():
 
     page = SimpleNamespace(chars=[], extract_text_lines=fail)
     with pytest.raises(MemoryError, match="Layout budget exhausted"):
-        pdf_extract._page_layout_lines(page, 0, [])
+        pdf_extract._page_layout_lines(page, 0)

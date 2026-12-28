@@ -38,10 +38,10 @@ def test_extract_scanned_page_parses_html_tables(monkeypatch):
     ]
     monkeypatch.setattr(pdf_extract, "_partition_scanned", lambda path, page_no: fake)
 
-    blocks, grids = pdf_extract._extract_scanned_page(FIX, 0)
+    blocks, tables = pdf_extract._extract_scanned_page(FIX, 0)
     assert any("Monthly basic pay" in b.text for b in blocks)
-    assert len(grids) == 1
-    assert ["E-1", "2017"] in grids[0].rows
+    assert len(tables) == 1
+    assert ["E-1", "2017"] in tables[0].grid.rows
 
 
 def test_digital_pdf_exposes_positioned_text_lines():
@@ -101,7 +101,7 @@ def test_sheared_caption_uses_baseline_spacing(caption):
     assert line['text'] == caption.replace(' ', '')  # reproduce old extraction
     assert _layout_line_text(line) == caption
     page = SimpleNamespace(chars=line["chars"], extract_text_lines=lambda **kwargs: [line])
-    block, = _page_layout_lines(page, 22, [])
+    block, = _page_layout_lines(page, 22)
     assert block.text == caption and block.page == 22
     assert block.bbox == (20., 10., line['x1'], 18.)
 
@@ -176,3 +176,72 @@ def test_spread_letters_stay_one_word_where_the_page_has_spaces(tmp_path):
     heading = "BT /F1 9 Tf 1.8 Tc 40 830 Td (OVERVIEW) Tj 0 Tc ET"
     result = read_pdf(tmp_path / "heading.pdf", before=heading)
     assert result.prose_blocks[0].text.splitlines()[0] == "OVERVIEW"
+
+
+LIMITS = [["Field", "Description"], ["Attempts before a pause", "Possible values: 1 through 40"],
+          ["Length of the pause", "Possible values: 5 through 90"]]
+SITES = [["Site type", "Uplink used first"], ["Small branch", "Broadband line"], ["Data center", "Private fibre"],
+         ["Sales office", "Mobile network"], ["Test lab", "Leased line"]]
+
+
+def read_pages(path, *pages):
+    from tests.pdf_maker import make_pdf
+    path.write_bytes(make_pdf(pages))
+    return extract_pdf(path)
+
+
+def test_a_table_that_is_too_small_to_be_stored_stays_in_the_text_where_it_was(tmp_path):
+    result = read_pages(tmp_path / "small.pdf", ["Set these options for the test console.", LIMITS, "Save the page when this is done."])
+    [page] = result.prose_blocks
+    assert page.text.split("\n") == [
+        "Set these options for the test console.", "Field | Description",
+        "Attempts before a pause | Possible values: 1 through 40", "Length of the pause | Possible values: 5 through 90",
+        "Save the page when this is done."]
+    # The positioned lines are what the text is built from when the page also has a picture.
+    assert "\n".join(b.text for b in result.layout_blocks) == page.text
+    assert all(b.bbox for b in result.layout_blocks)
+
+
+def test_a_table_that_is_stored_is_not_repeated_in_the_text(tmp_path):
+    result = read_pages(tmp_path / "stored.pdf", ["Each site type has one preferred uplink.", SITES])
+    assert result.prose_blocks[0].text == "Each site type has one preferred uplink."
+    assert result.table_grids[0].rows == SITES
+
+
+def test_parts_of_a_table_on_two_pages_count_as_one_table(tmp_path):
+    first, second = SITES[:3], [SITES[0], *SITES[3:]]
+    result = read_pages(tmp_path / "parts.pdf", ["Each site type has one preferred uplink.", first],
+                        [second, "All other sites have to ask for an uplink."])
+    assert [g.rows for g in result.table_grids] == [SITES]
+    assert [b.text for b in result.prose_blocks] == [
+        "Each site type has one preferred uplink.", "All other sites have to ask for an uplink."]
+
+
+def test_a_page_with_nothing_but_a_small_table_has_text(tmp_path):
+    result = read_pages(tmp_path / "only.pdf", ["The options follow on the next page."], [LIMITS])
+    assert "Length of the pause | Possible values: 5 through 90" in result.prose_blocks[1].text
+    assert result.prose_blocks[1].page == 1
+
+
+def test_small_and_unreadable_tables_of_a_scanned_page_stay_in_the_text(monkeypatch):
+    from types import SimpleNamespace
+    from src.ingestion import pdf_extract
+
+    class Element(SimpleNamespace):
+        def __str__(self):
+            return self.text
+
+    def element(category, text, html=None):
+        return Element(category=category, text=text, metadata=SimpleNamespace(text_as_html=html))
+
+    def html(rows):
+        return "<table>" + "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows) + "</table>"
+    monkeypatch.setattr(pdf_extract, "DIGITAL_MIN_CHARS", 10**9)
+    monkeypatch.setattr(pdf_extract, "_partition_scanned", lambda path, page_no: [
+        element("Title", "Console options"), element("Table", "x", html(LIMITS)),
+        element("Table", "Port 8 is reserved"), element("Table", "y", html(SITES)), element("NarrativeText", "Save the page."),
+    ] if page_no == 0 else [])
+    result = extract_pdf(FIX)
+    assert [b.text for b in result.prose_blocks] == [
+        "Console options", "Field | Description\nAttempts before a pause | Possible values: 1 through 40\n"
+        "Length of the pause | Possible values: 5 through 90", "Port 8 is reserved", "Save the page."]
