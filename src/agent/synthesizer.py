@@ -435,8 +435,8 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
                 "warnings": pack.warnings + ["The generated response had no validated evidence references."],
                 "response_kind": "insufficient_evidence"}
     from src.agent.quote_support import (unsupported_quotes, has_source_quote, repair_quotation_punctuation,
-                                         drop_quotation_marks, credit_quotations)
-    answer = repair_quotation_punctuation(answer, citations)
+                                         drop_quotation_marks, credit_quotations, unquote_edition_notes)
+    answer = unquote_edition_notes(repair_quotation_punctuation(answer, citations), pack.citations)
     asked = state.get("typed_question") or state.get("question", "")
     # Notes name no passage where the original didn't fit, so a quote cited to them
     # is checked against the document they were taken from.
@@ -453,7 +453,7 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
         answer = credited
         ids = set(re.findall(r"\[(E[A-Za-z0-9_-]+)\]", map_prose(answer, lambda text: text, code_replacement="")))
         citations = [c for c in pack.citations if c.evidence_id in ids]
-    failures = unsupported_quotes(answer, citations, asked, documents)
+    failures = unsupported_quotes(answer, citations, asked, documents, {c.filename for c in pack.citations})
     if require_quotes and not has_source_quote(answer, asked, citations):
         failures.append({"quote": "", "evidence_ids": sorted(ids)})
     if failures:
@@ -610,6 +610,7 @@ def native_figure_passages(chunks, *, complete=False):
 def build_evidence_pack(state: AgentState) -> EvidencePack:
     """Pack exact source passages and construct their citations in one pass."""
     from src.config import settings
+    from src.agent.quote_support import edition_note
     from src.agent.state import chunk_key
     synthetic = {"map-reduce", "knowledge-graph", "metadata-context"}
     pack = EvidencePack(warnings=list(state.get("warnings", [])))
@@ -673,7 +674,7 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             label += "; source diagram"
         edition = state.get('edition_decisions', {}).get(m.doc_id, {})
         if edition.get("family"):
-            label += f"; document revision {edition.get('revision') or 'unknown'}; applicability {edition.get('applicability') or 'not stated'}"
+            label += "; " + edition_note(edition)
         evidence_text = native_text if native_text is not None else c.text
         if m.doc_id == "map-reduce":
             label += "; " + NOTES_LABEL

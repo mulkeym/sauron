@@ -61,9 +61,18 @@ def _change_paragraphs(answer, change):
     return "".join(parts)
 
 
-def unsupported_quotes(answer, citations, question="", documents=None):
+def edition_note(edition: dict) -> str:
+    """What Sauron writes above a passage about its document's edition."""
+    if not edition.get("family"):
+        return ""
+    return (f"document revision {edition.get('revision') or 'unknown'}; "
+            f"applicability {edition.get('applicability') or 'not stated'}")
+
+
+def unsupported_quotes(answer, citations, question="", documents=None, filenames=()):
     """Quotations not found in the original they cite. ``documents`` holds, by
-    evidence ID, the original passages that a cited set of notes was taken from."""
+    evidence ID, the original passages that a cited set of notes was taken from.
+    ``filenames`` are the files the model was given passages from."""
     # Mermaid strings are generated drawing syntax, not asserted verbatim quotes.
     # Other code (especially commands) remains subject to literal validation.
     answer = re.sub(r"(?m)^\s*(`{3,}|~{3,})mermaid[^\n]*\n[\s\S]*?^\s*\1\s*$", "", answer)
@@ -82,7 +91,7 @@ def unsupported_quotes(answer, citations, question="", documents=None):
             if not needle or (not is_code and needle.rstrip(".,;:!?") in normalize_quote(question)):
                 continue
             # Names of files and pictures are cited metadata, often formatted as inline code.
-            if quote in pictures or any(quote == by_id[eid].filename for eid in ids if eid in by_id):
+            if quote in pictures or quote in filenames or any(quote == by_id[eid].filename for eid in ids if eid in by_id):
                 continue
             if not any(needle in normalized.get(eid, "") for eid in ids):
                 failures.append({"quote": quote, "evidence_ids": sorted(ids)})
@@ -145,6 +154,21 @@ def drop_quotation_marks(answer, citations, supplied, question="", documents=Non
         return re.sub(r'`[^`\n]+`|["“]([^"”]+)["”]', replace, text)
 
     return _change_paragraphs(answer, paragraph)
+
+
+def unquote_edition_notes(answer, supplied):
+    """Take the quotation marks off Sauron's own notes about a source's edition.
+
+    Models quote them as if the document said so. They are Sauron's words, so they are
+    neither a wrong quotation nor the quotation from a document that a procedure needs.
+    """
+    notes = {_wording(edition_note(c.edition)) for c in supplied} - {""}
+
+    def replace(match):
+        words = _wording(match[1] or "")
+        ours = re.search("revision|applicability", words) and any(_has_wording(note, words) for note in notes)
+        return match[1] if ours else match[0]
+    return _change_paragraphs(answer, lambda text, ids: re.sub(r'`[^`\n]+`|["“]([^"”]+)["”]', replace, text))
 
 
 def credit_quotations(answer, supplied, question="", documents=None):

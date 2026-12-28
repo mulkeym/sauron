@@ -302,3 +302,45 @@ def test_a_short_value_is_not_credited_to_another_passage():
     source, other = citation(text='Restore the configuration after 90 seconds.'), citation('Eother', 'Log in within 60 seconds.')
     answer = 'Restore it "after 90 seconds" [Etext], or "within 60 seconds" [Etext].'
     assert plain(answer, source, other, require_quotes=True)['validation_reason'] == 'unsupported_quote'
+
+
+EDITION = {'family': 'guide', 'revision': '', 'applicability': []}
+
+
+@pytest.mark.parametrize('required', [False, True])
+def test_saurons_own_note_about_a_source_is_not_a_quotation_of_it(required):
+    source = citation(edition=EDITION)
+    quoted = '"If the status is not READY within 90 seconds" [Etext]. '
+    answer = quoted + 'Every passage is marked "document revision unknown; applicability not stated" [Etext].'
+    result = plain(answer, source, require_quotes=required)
+    assert result['answer'] == quoted + 'Every passage is marked document revision unknown; applicability not stated [Etext].'
+    # Nor is it the quotation from the document that a procedure needs.
+    assert plain('It is "applicability not stated" [Etext].', source, require_quotes=True)['validation_reason'] == 'unsupported_quote'
+
+
+@pytest.mark.parametrize('answer', [
+    'It is marked "document revision 17.2" [Etext].',               # not what the note says
+    'It says "applicability stated" [Etext].',
+    'It is "unknown" [Etext].',                                     # too little to be the note
+])
+def test_a_note_that_sauron_did_not_write_is_still_rejected(answer):
+    assert plain(answer, citation(edition=EDITION), require_quotes=True)['validation_reason'] == 'unsupported_quote'
+    assert plain('It says "applicability not stated" [Etext].', citation())['validation_reason'] == 'unsupported_quote'
+
+
+def test_naming_a_supplied_file_needs_no_citation_of_it():
+    source, other = citation(), citation('Eother', 'Something else.')
+    other.filename = 'other-guide.pdf'
+    answer = 'The passages from `other-guide.pdf` are about something else; this one is about restoring [Etext].'
+    assert plain(answer, source, other)['answer'] == answer
+    assert plain(answer.replace('other-guide', 'third-guide'), source, other)['validation_reason'] == 'unsupported_quote'
+
+
+def test_the_note_the_model_reads_is_the_note_the_check_knows():
+    from src.agent.quote_support import edition_note
+    from src.agent.synthesizer import build_evidence_pack
+    chunk = RetrievedChunk(text='Restore it.', score=1, metadata=ChunkMetadata(
+        doc_id='doc', filename='guide.pdf', doc_type='pdf', chunk_index=0, start_char=0, acl_groups=[]))
+    pack = build_evidence_pack({'question': 'q', 'retrieved_chunks': [chunk], 'edition_decisions': {'doc': EDITION}})
+    assert edition_note(pack.citations[0].edition) == 'document revision unknown; applicability not stated'
+    assert edition_note(pack.citations[0].edition) in pack.model_context
