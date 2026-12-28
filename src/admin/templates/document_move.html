@@ -5,7 +5,7 @@
             <option value="0">No dataset</option>
         </select>
     </label>
-    <label class="choice"><input type="checkbox" name="keep" value="on"> Keep the groups it has now ({{ doc.acl_groups | join(", ") or "nobody" }})</label>
+    <label class="choice"><input type="checkbox" name="keep" value="on"{% if doc.own_groups %} checked{% endif %}> Keep the groups it has now ({{ doc.acl_groups | join(", ") or "nobody" }})</label>
     <div class="effect-box" hx-post="/admin/api/documents/{{ doc.doc_id }}/move/preview" hx-trigger="load, change from:#move-{{ doc.doc_id }}" hx-include="#move-{{ doc.doc_id }}" hx-sync="this:replace" aria-live="polite"></div>
     <button type="submit" class="small">Move</button>
     <button type="button" class="small secondary" onclick="this.closest('td').replaceChildren()">Cancel</button>

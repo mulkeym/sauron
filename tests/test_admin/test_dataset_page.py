@@ -145,6 +145,13 @@ async def test_moving_shows_the_effect_first(page):
     assert await page.groups_of("a-1") == ["lab"]
 
 
+async def test_a_restricted_document_keeps_its_groups_unless_told_otherwise(page):
+    from bs4 import BeautifulSoup
+    for doc_id, keeps in (("a-1", False), ("b-1", True)):
+        html = BeautifulSoup((await page.client.get(f"/admin/api/documents/{doc_id}/move")).text, "html.parser")
+        assert html.find("input", {"name": "keep"}).has_attr("checked") is keeps
+
+
 async def test_moving_into_a_dataset_that_is_off_says_so(page):
     await page.save(active=False)
     effect = (await page.client.post("/admin/api/documents/elsewhere/move/preview", data={"dataset_id": page.dataset.id})).text

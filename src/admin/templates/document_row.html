@@ -2,7 +2,7 @@
 <tr{% if saved %} class="upload-ok"{% endif %}>
     <td><input type="checkbox" class="doc-select" value="{{ doc.doc_id }}" onchange="updateBulkActions()"></td>
     <td>{{ doc.filename }}{% if doc.source_url %} <a href="{{ doc.source_url }}" target="_blank" rel="noopener noreferrer" style="font-size:0.75rem; color:#3b82f6;">🔗</a>{% endif %}</td>
-    <td>{% if dataset %}<a href="/admin/datasets/{{ dataset.id }}">{{ dataset.name }}</a>{% if not dataset.active %} (off){% endif %}{% else %}—{% endif %}</td>
+    <td>{% if dataset %}<a class="text-link" href="/admin/datasets/{{ dataset.id }}">{{ dataset.name }}</a>{% if not dataset.active %} (off){% endif %}{% else %}—{% endif %}</td>
     <td>{{ doc.doc_type }}</td>
     {% if editing %}
     <td><select name="category" form="edit-{{ doc.doc_id }}">

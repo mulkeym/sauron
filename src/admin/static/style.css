@@ -166,6 +166,7 @@ tr.inactive-row { opacity: 0.55; }
 .effect .warn { color: var(--danger); }
 .document-editor > td:empty { display: none; }
 .document-editor:hover, .document-editor > td { background: var(--bg-card-alt); }
+.text-link { color: var(--accent); }
 .muted { color: var(--text-secondary); font-size: 0.85rem; }
 [role="alert"]:empty { display: none; }
 

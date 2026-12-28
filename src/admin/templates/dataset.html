@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ dataset.name }} - SAURON{% endblock %}
 {% block content %}
-<p style="margin-bottom:0.5rem;"><a href="/admin/datasets">← All datasets</a></p>
+<p style="margin-bottom:0.5rem;"><a class="text-link" href="/admin/datasets">← All datasets</a></p>
 <h1>{{ dataset.name }} <span class="badge {{ 'on' if dataset.active else 'off' }}">{{ "On" if dataset.active else "Off" }}</span></h1>
 {% if done %}<p class="upload-result upload-ok" role="status">{{ done }}</p>{% endif %}
 
