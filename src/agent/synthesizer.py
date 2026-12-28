@@ -91,7 +91,7 @@ def _filter_relevant_chunks(chunks, question):
     return synthetic + filtered
 
 
-def get_system_prompt(answer_profile=None, *, technical_intent="", repair="", question="", partly_read_table=False):
+def get_system_prompt(answer_profile=None, *, technical_intent="", repair="", question="", partly_read_table=False, query_type=None):
     from src.agent.profiles import active_snapshot, AnswerProfile, response_policy
     from src.agent.strategies.technical import GUIDANCE
     snapshot = answer_profile or active_snapshot()
@@ -100,7 +100,7 @@ def get_system_prompt(answer_profile=None, *, technical_intent="", repair="", qu
     if partly_read_table:
         parts.append(UNREAD_RULE)
     from src.figures.service import image_policy
-    if image_policy(question, snapshot):
+    if image_policy(question, snapshot, query_type):
         parts.append("When a supplied figure passage directly helps explain the answer, discuss and cite it "
                      "in the relevant paragraph even if the user did not explicitly ask for a diagram. "
                      "The service will place the stored source image beside that citation. Do not invent image "
@@ -138,6 +138,8 @@ def get_system_prompt(answer_profile=None, *, technical_intent="", repair="", qu
 
 def edition_clarification(state):
     from src.agent.profiles import profile_for_state, CLARIFICATION_QUESTIONS
+    if str(state.get('query_type') or '') == 'metadata':
+        return None  # A question about the files covers every edition.
     profile = profile_for_state(state)
     fields = state.get('revision_missing_details', [])
     if profile and profile.clarification == 'when_needed':
@@ -181,27 +183,71 @@ def synthesis_question(state):
     return retrieval_question(state)
 
 
+def _plain(text):
+    """Text from a document or its name, shown as it is in Markdown."""
+    from html import escape
+    return re.sub(r"([\\`*_{}\[\]!|])", r"\\\1", escape(str(text), quote=False)).replace('\n', ' ')
+
+
 def diagram_listing_answer(state):
     """Render verified stored figure candidates without generative synthesis."""
-    from html import escape
-    import re
     pack = build_evidence_pack(state)
     citations = [c for c in pack.citations if c.figure_id]
     if not citations:
         return {"answer": "No stored figures were found for this request within the selected documents and your access groups.",
                 "citations": [], "warnings": pack.warnings, "response_kind": "insufficient_evidence"}
-    def label(text):
-        return re.sub(r"([\\`*_{}\[\]!|])", r"\\\1", escape(str(text), quote=False)).replace('\n', ' ')
     rows = []
     for c in citations:
         caption = ' '.join((c.caption or '').split())
-        detail = ' — ' + label(caption[:180]) if caption else ''
-        rows.append(f"- Figure **{label(c.figure_id)}**{detail} [{c.evidence_id}]")
+        detail = ' — ' + _plain(caption[:180]) if caption else ''
+        rows.append(f"- Figure **{_plain(c.figure_id)}**{detail} [{c.evidence_id}]")
     result = {"answer": f"Found {len(citations)} stored figure candidates for your request (up to 10 search results):\n\n" + '\n'.join(rows),
               "citations": citations, "warnings": pack.warnings, "response_kind": "answer"}
     if state.get('preview'):
         result['preview_evidence'] = [c.model_dump() for c in citations]
     return result
+
+
+def file_listing_answer(state):
+    """List files straight from the catalog, without generative synthesis."""
+    listing = state["file_listing"]
+    rows, found, total = listing["rows"], listing["found"], listing["total"]
+    if not total:
+        return {"answer": "There are no files you can use here yet.", "citations": [], "response_kind": "answer"}
+    if not found:
+        return {"answer": "None of your files has pictures that Sauron stored.", "citations": [], "response_kind": "answer"}
+    everything = "Your only file is" if total == 1 else f"These are all {total} files you have access to"
+    if listing["failed"]:
+        text = f"I could not work out which files match. {everything}"
+    elif not listing["matching"]:
+        text = f"No file matches. {everything}"
+    elif not listing["filtered"]:
+        text = "You have access to " + ("1 file" if found == 1 else f"{found} files")
+    elif found == total:
+        text = {1: "Your only file matches", 2: "Both files match"}.get(total, f"All {total} files match")
+    else:
+        text = f"{found} of the {total} files {'matches' if found == 1 else 'match'}"
+    citations, lines = [], []
+    for r in rows:
+        snippet = f"{r['filename']} (type: {r['doc_type']})" + (f": {r['summary']}" if r["summary"] else "")
+        citations.append(Citation(
+            doc_id=r["doc_id"], filename=r["filename"], doc_type=r["doc_type"], chunk_index=0, snippet=snippet,
+            relevance=1.0, source_url=r["source_url"], evidence_id=_evidence_id(r["doc_id"], snippet),
+            source_kind="catalog", source_revision=r["source_revision"]))
+        note = " (answers don't use this edition or copy)" if r["unused"] else ""
+        lines.append(f"| {_plain(r['filename'])}{note} [{citations[-1].evidence_id}] | {_plain(r['doc_type'].upper())} "
+                     f"| {_plain(r['dataset'])} | {r['added']} |" + (f" {r['pictures']} |" if listing["pictured"] else ""))
+    head = "| File | Type | Dataset | Added |" + (" Pictures |" if listing["pictured"] else "")
+    answer = f"{text}:\n\n{head}\n|{'---|' * (5 if listing['pictured'] else 4)}\n" + "\n".join(lines)
+    if found > len(rows):
+        answer += (f"\n\nOnly the first {len(rows)} are shown, by dataset and name. "
+                   "Ask for the files of one dataset or type to see the others.")
+    if listing["pictured"]:
+        answer += "\n\nPictures counts every diagram, drawing page and other image that Sauron stored from the file."
+    if listing["by_topic"]:
+        answer += ("\n\nThis looked at file names, summaries and keywords, not at the full text, so a file can be missing. "
+                   "Ask about the subject itself to search inside the files.")
+    return {"answer": answer, "citations": citations, "response_kind": "answer"}
 
 
 # Passages Sauron put together itself, which name no single document.
@@ -218,6 +264,8 @@ def synthesize_answer(state: AgentState) -> dict:
         return clarification
     if state.get("diagram_discovery"):
         return diagram_listing_answer(state)
+    if state.get("file_listing"):
+        return file_listing_answer(state)
     generation_kwargs = answer_generation_kwargs()
     pack = build_evidence_pack(state)
     from src.agent.diagram_answers import native_mermaid_answer
@@ -239,7 +287,8 @@ def synthesize_answer(state: AgentState) -> dict:
         activity("found", {"passages": len(pack.citations), "documents": list(dict.fromkeys(
             c.filename for c in pack.citations if c.doc_id not in COMBINED))})
         answer = generate(
-            system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, question=state["question"], partly_read_table=partly_read),
+            system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, question=state["question"], partly_read_table=partly_read,
+                                            query_type=state.get("query_type")),
             user_prompt=USER_PROMPT_TEMPLATE.format(context=pack.model_context or pack.context, question=synthesis_question(state)),
             max_tokens=settings.llm_max_output_tokens, **generation_kwargs,
         )
@@ -277,7 +326,8 @@ def synthesize_answer(state: AgentState) -> dict:
             logger.warning("Retrying synthesis after %s", reason)
             activity("rewriting", {"reason": reason})
             answer = generate(
-                system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, repair=repair, question=state["question"], partly_read_table=partly_read),
+                system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, repair=repair, question=state["question"], partly_read_table=partly_read,
+                                            query_type=state.get("query_type")),
                 user_prompt=USER_PROMPT_TEMPLATE.format(
                     context=pack.model_context or pack.context, question=synthesis_question(state)),
                 max_tokens=settings.llm_max_output_tokens, **generation_kwargs,

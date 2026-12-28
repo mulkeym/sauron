@@ -17,6 +17,9 @@ def page_label(page, page_end=None) -> str:
     return f"pages {page}–{page_end}" if page_end is not None and page_end > page else f"page {page}"
 
 
+CATALOG_ENTRY = "catalog entry"
+
+
 def citation_label(citation) -> str:
     c = _record(citation)
     filename = str(c.get("filename") or "Source")
@@ -35,6 +38,8 @@ def citation_label(citation) -> str:
         parts.append("query result")
     elif kind == "derived":
         parts.append("derived summary")
+    elif kind == "catalog":
+        parts.append(CATALOG_ENTRY)
     elif not parts and c.get("chunk_index") is not None:
         parts.append(f"passage {int(c['chunk_index']) + 1}")
     revision = c.get("edition", {}).get("revision")
@@ -65,9 +70,9 @@ def citation_url(citation) -> str:
         return ""
 
 
-def citation_markdown(citation, *, target=None) -> str:
+def citation_markdown(citation, *, target=None, label=None) -> str:
     # Metadata is untrusted. Escape labels independently from validated URLs.
-    label = re.sub(r"([\\`*_{}\[\]!|])", r"\\\1", escape(citation_label(citation), quote=False))
+    label = re.sub(r"([\\`*_{}\[\]!|])", r"\\\1", escape(label or citation_label(citation), quote=False))
     url = target if target is not None else citation_url(citation)
     return f"[{label}]({url})" if url else f"[{label}]"
 
@@ -98,7 +103,9 @@ def render_citations(answer, citations, *, local_links=False, aliases=None):
     for ordinal, citation in enumerate(citations, 1):
         c = _record(citation)
         key = c.get("evidence_id") or str(ordinal)
-        label = citation_markdown(c, target=f"#citation-{ordinal}" if local_links else None)
+        label = citation_markdown(c, target=f"#citation-{ordinal}" if local_links else None,
+                                  # A list of files already names each one right before its source.
+                                  label=CATALOG_ENTRY if c.get("source_kind") == "catalog" else None)
         labels[key] = label
     if aliases:
         labels.update({alias: labels[eid] for alias, eid in aliases.items() if eid in labels})

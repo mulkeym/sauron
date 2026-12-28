@@ -184,8 +184,9 @@ async def judged_cache_lookup(question: str, user_groups: list,
     """Return fresh retrieval whenever cache scope or applicability is uncertain."""
     d = CacheDecision()
     t0 = time.time()
-    if settings.query_cache_mode == "off" or not user_groups:
-        return d
+    from src.agent.strategies.metadata_catalog import FROM_CATALOG, file_list_question
+    if settings.query_cache_mode == "off" or not user_groups or file_list_question(question) in FROM_CATALOG:
+        return d  # Reading the list from the catalog takes no time, and is never old.
     try:
         from src.retrieval.query_scope import resolve_query_scope
         scope = await resolve_query_scope(user_groups, metadata_store,

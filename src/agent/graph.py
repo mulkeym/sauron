@@ -96,10 +96,13 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             conversation=state.get("conversation", []),
         )
         from src.figures.service import diagram_discovery_question
-        return {"diagram_discovery": diagram_discovery_question(state.get("question", "")),
-                "allowed_doc_ids": list(scope.doc_ids), "answer_profile": answer_profile,
+        from src.agent.strategies.metadata_catalog import FROM_CATALOG, file_list_question
+        file_list = file_list_question(state.get("question", ""))
+        return {"diagram_discovery": not file_list and diagram_discovery_question(state.get("question", "")),
+                "allowed_doc_ids": list(scope.doc_ids), "left_out_doc_ids": list(scope.left_out),
+                "answer_profile": answer_profile,
                 "edition_decisions": scope.edition_decisions, "revision_missing_details": list(scope.missing_details),
-                "warnings": list(scope.warnings)}
+                "warnings": [] if file_list in FROM_CATALOG else list(scope.warnings)}  # A list shows every edition.
 
     graph.add_node("scope", scope_documents)
     classify_text = _classify_node_factory(schema_registry)
@@ -108,6 +111,10 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
         if state.get("diagram_discovery"):
             return {"query_type": QueryType.LOOKUP, "sub_tasks": [],
                     "reason": "Direct stored-diagram discovery; no catalog SQL or answer generation needed."}
+        from src.agent.strategies.metadata_catalog import FROM_CATALOG, file_list_question
+        if file_list_question(state.get("question", "")) in FROM_CATALOG:
+            return {"query_type": QueryType.METADATA, "sub_tasks": [],
+                    "reason": "Asks which files there are; the catalog lists them without a model."}
         return await classify_text(state)
 
     graph.add_node("classify", classify)
@@ -355,7 +362,10 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             state = {**state, **recovered, "retrieved_chunks": _merge_chunks(
                 state.get('retrieved_chunks', []), recovered.get('retrieved_chunks', []))}
         from src.figures.service import image_policy, search_chunks
-        if image_policy(state.get("question", ""), state.get("answer_profile")):
+        pictures = image_policy(state.get("question", ""), state.get("answer_profile"), state.get("query_type"))
+        if state.get("file_listing") or (state.get("query_type") == QueryType.METADATA and not pictures):
+            return recovered  # The catalog's rows are the answer; nothing competes for a place in it.
+        if pictures:
             try:
                 figures = await search_chunks(
                     state["question"], state.get("user_groups", []), vector_store, metadata_store,

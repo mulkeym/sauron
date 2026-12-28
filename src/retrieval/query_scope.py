@@ -16,6 +16,7 @@ class QueryScope:
     warnings: tuple[str, ...] = ()
     missing_details: tuple[str, ...] = ()
     edition_candidates: tuple = ()
+    left_out: tuple[str, ...] = ()  # visible documents in an edition that answers don't use
 
 
 def resolve_query_scope_sync(user_groups, metadata_store=None, **kwargs):
@@ -88,7 +89,7 @@ async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
     from src.api.routes_ingest import get_schema_registry
     tables = sorted((s.database, s.table, sorted(s.acl_groups or [])) for s in get_schema_registry().list_all())
     payload = {"figure_revision": figure_revision, "tables": tables,
-        "format": 15, "conversation": conversation or [], "edition_decisions": selection.decisions if selection else {}, "documents": sorted(records, key=lambda d: d["doc_id"]),
+        "format": 16, "conversation": conversation or [], "edition_decisions": selection.decisions if selection else {}, "documents": sorted(records, key=lambda d: d["doc_id"]),
         "groups": sorted(set(user_groups)), "allowed": doc_ids,
         "dataset_id": dataset_id, "mode": mode,
         "index_revision": index_revision,
@@ -105,4 +106,5 @@ async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
     return QueryScope(doc_ids, revision, decisions,
                       tuple(selection.warnings) if selection else (),
                       tuple(selection.missing_details) if selection else (),
-                      tuple(selection.candidates) if selection else ())
+                      tuple(selection.candidates) if selection else (),
+                      tuple(sorted({d.doc_id for d in visible} - set(doc_ids))))

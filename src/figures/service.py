@@ -39,7 +39,10 @@ def diagram_discovery_question(question):
                     r"(?:do|does) .+? (?:contain|include|have) (?:any )?(?:figures?|diagrams?|images?|pictures?))\b", q))
 
 
-def image_policy(question, profile=None):
+def image_policy(question, profile=None, query_type=None):
+    """How many pictures an answer may show. A question about the files themselves gets none unless it asks."""
+    if str(query_type or "") == "metadata" and not visual_question(question):
+        return 0
     config = (profile or {}).get("config", {})
     mode = config.get("images", "inherit")
     mode = settings.answer_images if mode == "inherit" else mode

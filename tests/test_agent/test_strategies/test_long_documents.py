@@ -11,6 +11,7 @@ from src.agent.strategies import map_reduce
 from src.config import settings
 from src.generation.llm_client import LLMConnectionError, LLMError, LLMOutputLimitError
 from src.retrieval.models import ChunkMetadata, RetrievedChunk
+from src.retrieval.query_scope import QueryScope
 
 QUESTION = "compare the uplink of every site"
 
@@ -351,8 +352,8 @@ def answered(library, monkeypatch):
     async def classify(state):
         return {"query_type": state["forced_type"] if "forced_type" in state else QueryType.SWEEP, "sub_tasks": [QUESTION]}
     monkeypatch.setattr(agent_graph, "_classify_node_factory", lambda registry: classify)
-    monkeypatch.setattr("src.retrieval.query_scope.resolve_query_scope", AsyncMock(return_value=SimpleNamespace(
-        doc_ids=["guide"], edition_decisions={}, missing_details=[], warnings=["Scope warning."])))
+    monkeypatch.setattr("src.retrieval.query_scope.resolve_query_scope", AsyncMock(return_value=QueryScope(
+        ("guide",), "revision", warnings=("Scope warning.",))))
     monkeypatch.setattr("src.figures.service.image_policy", lambda *a: False)
     monkeypatch.setattr("src.agent.strategies.graph_sources.retrieve_graph_sources", AsyncMock(return_value={}))
     monkeypatch.setattr(agent_graph, "structured_enabled", lambda state: False)

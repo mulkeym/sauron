@@ -11,6 +11,10 @@ without requiring words such as *diagram* or *topology*. Candidates remain withi
 the selected documents, dataset, revisions and access groups. Normal relevance
 ranking and evidence validation apply. Only figures actually cited in the answer
 are selected, bounded by `ANSWER_MAX_IMAGES` and the answer profile's limit.
+Questions about the files themselves, such as "how many PDFs do we have?", search
+for figures only when they mention one. A question that only asks which files there
+are, or which have diagrams, such as "what files are available?", is answered
+straight from the catalog, without a model.
 The `requested` and `off` image policies retain their previous behavior.
 
 At delivery, Sauron places each selected image after the first prose block citing
