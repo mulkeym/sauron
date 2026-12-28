@@ -19,7 +19,7 @@ from src.api import openwebui
 from src.api.openwebui_draft import NOTICE, Draft, safe
 from src.api.routes_ingest import get_metadata_store, get_schema_registry, get_vector_store
 from src.config import settings
-from src.generation.llm_client import llm_session, stop_model_calls_on_cancel
+from src.generation.llm_client import LLMOutputLimitError, llm_session, stop_model_calls_on_cancel
 from src.generation.rag_chain import agent_query_streamed
 
 logger = logging.getLogger(__name__)
@@ -195,11 +195,11 @@ async def stream_answer(*, question: str, conversation: list[dict], groups: list
                     yield line
         try:
             remaining = task.result()
-        except Exception:
+        except Exception as exc:
             logger.exception("A streamed answer failed")
             if for_open_webui:
                 yield _status("Couldn't finish the answer", done=True)
-            yield _line({"error": {"message": FAILED}})
+            yield _line({"error": {"message": openwebui.TOO_LONG if isinstance(exc, LLMOutputLimitError) else FAILED}})
             yield "data: [DONE]\n\n"
             return
         for line in remaining:

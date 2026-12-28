@@ -86,6 +86,17 @@ async def test_a_long_document_is_read_to_the_end(library):
 
 
 @pytest.mark.asyncio
+async def test_documents_that_were_never_looked_at_are_counted(library):
+    """The best matching documents are read. With very many, the rest must be mentioned."""
+    library.docs.update({f"d{i}": document(f"d{i}", 1) for i in range(400)})
+    result = await read(library)
+    looked_at = len({c.metadata.filename for c in result["retrieved_chunks"]})
+    assert 0 < looked_at < 400
+    assert result["warnings"] == [f"{400 - looked_at} of 400 documents were not looked at, because the others matched "
+                                  "the question better. Ask about one dataset or a narrower subject to cover them."]
+
+
+@pytest.mark.asyncio
 async def test_one_very_long_passage_is_split_without_losing_text(library):
     text = "".join(f"FACT-guide-{i:03d} ".ljust(100, "x") for i in range(120))
     library.docs["guide"] = [passage("guide", 0, text)]

@@ -39,6 +39,38 @@ def diagram_discovery_question(question):
                     r"(?:do|does) .+? (?:contain|include|have) (?:any )?(?:figures?|diagrams?|images?|pictures?))\b", q))
 
 
+def every_diagram_question(question):
+    """Whether a request to browse figures names no subject, so that it means all of them."""
+    q = re.sub(r"[?.!\s]+$", "", question.strip().lower())
+    q = re.sub(r"^(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?", "", q)
+    return bool(re.fullmatch(
+        r"(?:(?:list|show|display|find)(?:\s+me)?|what|which|(?:do|have) (?:you|we|i) (?:have|got)|are there)\s+"
+        r"(?:(?:all|every|any|the|of|a|list|available|stored|your|our|my)\s+)*(?:figures|diagrams|images|pictures|drawings)"
+        r"(?:\s+(?:that|which|are|do|there|available|stored|(?:you|we|i) have|"
+        r"(?:in|from) (?:(?:all|the|your|our|my|these) )*(?:files|documents|docs)))*", q))
+
+
+async def every_figure_chunks(groups, metadata_store, doc_ids):
+    """All stored figures of these documents, by file and page. A search finds the best ones only."""
+    from src.retrieval.models import ChunkMetadata, RetrievedChunk
+    docs = {d.doc_id: d for d in await metadata_store.list_documents(groups) if d.doc_id in set(doc_ids)}
+    found = []
+    for figure in await metadata_store.list_figures(list(docs)):
+        doc = docs[figure["doc_id"]]
+        try:
+            if not reference(doc, figure):
+                continue
+        except (ValueError, OSError):
+            continue
+        page, slide, caption = figure.get("page"), figure.get("slide"), figure.get("caption") or ""
+        found.append(((doc.filename.lower(), doc.doc_id, page or 0, slide or 0, figure["figure_id"]), RetrievedChunk(
+            text=f"Figure: {figure['figure_id']}\nCaption: {caption}", score=1.0, metadata=ChunkMetadata(
+                doc_id=doc.doc_id, filename=doc.filename, doc_type=doc.doc_type, chunk_index=0, start_char=0,
+                acl_groups=doc.acl_groups, content_type="figure", figure_id=figure["figure_id"], caption=caption,
+                page=page + 1 if page is not None else None, slide=slide + 1 if slide is not None else None))))
+    return [chunk for _, chunk in sorted(found, key=lambda pair: pair[0])]
+
+
 def image_policy(question, profile=None, query_type=None):
     """How many pictures an answer may show. A question about the files themselves gets none unless it asks."""
     if str(query_type or "") == "metadata" and not visual_question(question):
@@ -197,6 +229,8 @@ async def answer_images(question, citations, groups, metadata_store, profile=Non
     for c in records:
         for key in await _drawn_pages(c, metadata_store):
             cited.setdefault(key, []).append(c)
+    if len(cited) > limit and every_diagram_question(question):
+        return []  # The answer is a list of all pictures, and each can be opened from there.
     for key, by in cited.items():
         try:
             doc, figure = await authorized_figure(*key, groups, metadata_store)

@@ -59,6 +59,10 @@ async def run_task(messages: list[dict]) -> str:
     return reply
 
 
+TOO_LONG = ("The model reached its output limit before the answer was finished, so no part of it is shown. Ask for a "
+            "smaller part, or have an administrator raise the answer output limit or lower the thinking level.")
+
+
 def limitations(warnings: list[str]) -> str:
     return "\n\nEvidence limitations:\n" + "\n".join("- " + w for w in warnings)
 

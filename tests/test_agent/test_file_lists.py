@@ -220,10 +220,11 @@ async def test_counts_include_other_editions(ask):
 
 
 @pytest.mark.asyncio
-async def test_a_very_long_list_says_what_is_missing(ask):
-    docs = [_doc(f"d{i}", f"guide {i:04}.pdf") for i in range(501)]
+async def test_a_very_long_list_is_complete(ask):
+    docs = [_doc(f"d{i}", f"guide {i:04}.pdf") for i in range(1200)]
     result = await ask("list all files", docs=docs, visible=[d.doc_id for d in docs])
-    assert "501 files" in result["answer"] and "first 500" in result["answer"] and len(result["citations"]) == 500
+    assert "1200 files" in result["answer"] and len(result["citations"]) == 1200
+    assert "guide 0000.pdf" in result["answer"] and "guide 1199.pdf" in result["answer"]
 
 
 def test_the_source_is_the_catalog_not_a_passage():

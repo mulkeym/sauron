@@ -126,7 +126,12 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
         if edition_clarification(state) or not state.get("user_groups"):
             return {"retrieved_chunks": [], "sql_results": []}
         if state.get("diagram_discovery"):
-            from src.figures.service import search_chunks, authorized_figure, reference
+            from src.figures.service import (
+                authorized_figure, every_diagram_question, every_figure_chunks, reference, search_chunks)
+            if every_diagram_question(state["question"]):
+                figures = await every_figure_chunks(state["user_groups"], metadata_store, state.get("allowed_doc_ids") or [])
+                return {"retrieved_chunks": figures, "sql_results": [], "every_figure": True, "figure_total": len(figures)}
+            stored = await metadata_store.list_figures(state.get("allowed_doc_ids") or [])
             candidates = await search_chunks(
                 state["question"], state.get("user_groups", []), vector_store, metadata_store,
                 top_k=10, allowed_doc_ids=state.get("allowed_doc_ids"), dataset_id=state.get("dataset_id", 0))
@@ -142,7 +147,7 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
                         seen.add(key)
                 except (FileNotFoundError, ValueError, OSError):
                     continue
-            return {"retrieved_chunks": figures, "sql_results": []}
+            return {"retrieved_chunks": figures, "sql_results": [], "figure_total": len(stored)}
         query_type = state.get("query_type", QueryType.LOOKUP)
         attempts = state.get("retrieval_attempts", 0)
 

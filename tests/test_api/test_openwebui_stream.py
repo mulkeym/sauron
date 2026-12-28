@@ -292,6 +292,18 @@ async def test_without_stream_nothing_changes(query):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False])
+async def test_an_answer_over_the_length_limit_says_so(query, stream):
+    """No part of it is shown as if it were the answer, and "try again" would not help."""
+    from src.generation.llm_client import LLMOutputLimitError
+    query.error = LLMOutputLimitError("used all 32768 output tokens on secret-host")
+    response = await post(OPEN_WEBUI, stream=stream)
+    assert "output limit before the answer was finished" in response.text and "Ask for a smaller part" in response.text
+    assert "secret-host" not in response.text and "try again" not in response.text
+    assert response.status_code == (200 if stream else 502)
+
+
+@pytest.mark.asyncio
 async def test_problems_found_before_streaming_are_ordinary_errors(query):
     assert (await post({**OPEN_WEBUI, "X-API-Key": "wrong"}, stream=True)).status_code == 403
     assert (await post(stream=True, messages=[{"role": "user", "content": ""}])).status_code == 400

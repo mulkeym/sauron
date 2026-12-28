@@ -53,7 +53,8 @@ async def test_diagram_discovery_bypasses_llm_catalog_and_reranking(monkeypatch,
     monkeypatch.setattr(service, 'authorized_figure', AsyncMock(return_value=(SimpleNamespace(), {})))
     monkeypatch.setattr(service, 'reference', lambda *a: {'available': True})
     vs = MagicMock()
-    graph = create_agent_graph(vs, MagicMock(), MagicMock())
+    store = SimpleNamespace(list_figures=AsyncMock(return_value=[{'doc_id': 'd1', 'figure_id': f'f{i}'} for i in range(12)]))
+    graph = create_agent_graph(vs, MagicMock(), store)
     result = await graph.ainvoke({'question':question, 'user_groups':['team'], 'retrieved_chunks':[]})
     classifier.assert_not_called()
     vs.rerank_chunks.assert_not_called()
@@ -61,9 +62,63 @@ async def test_diagram_discovery_bypasses_llm_catalog_and_reranking(monkeypatch,
     if has_access:
         assert len(result['citations']) == 1
         assert result['citations'][0].figure_id == 'p2-fig-001'
-        assert 'Found 1 stored figure' in result['answer']
+        assert 'This is the stored figure that fits your request best, of 12 in your files.' in result['answer']
     else:
         assert result['citations'] == [] and 'No stored figures' in result['answer']
+
+
+@pytest.mark.parametrize('question,expected', [
+    ('list all diagrams', True), ('Show me the diagrams', True), ('what diagrams do you have?', True),
+    ('Which pictures are available?', True), ('do we have any figures', True),
+    ('please list all diagrams in my files', True), ('what diagrams are there in the documents?', True),
+    ('list the diagrams for sdwan', False), ('show a Venn diagram', False),
+    ('Which network diagrams are available?', False), ('show me the diagram of the hub', False), ('show me the diagram', False)])
+def test_requests_for_every_diagram(question, expected):
+    from src.figures.service import every_diagram_question
+    assert every_diagram_question(question) == expected
+
+
+@pytest.mark.asyncio
+async def test_every_diagram_is_listed_by_file_and_page(monkeypatch):
+    from src.agent import graph as graph_module, synthesizer
+    from src.figures import service
+    from src.retrieval import query_scope
+    monkeypatch.setattr(query_scope, 'resolve_query_scope', AsyncMock(return_value=QueryScope(('d1', 'd2'), 'revision')))
+    monkeypatch.setattr(graph_module, '_classify_node_factory', lambda registry: AsyncMock(side_effect=AssertionError('No model')))
+    monkeypatch.setattr(synthesizer, 'generate', MagicMock(side_effect=AssertionError('No model')))
+    monkeypatch.setattr(synthesizer, '_source_urls', lambda ids: {})
+    monkeypatch.setattr(service, 'search_chunks', AsyncMock(side_effect=AssertionError('No search, which finds ten at most')))
+    monkeypatch.setattr(service, 'reference', lambda doc, figure: {'available': True} if figure['figure_id'] != 'gone' else None)
+    figures = [{'doc_id': 'd2', 'figure_id': 'map', 'page': 0, 'caption': 'Network map'},
+               *({'doc_id': 'd1', 'figure_id': f'fig-{i}', 'page': i, 'caption': ''} for i in reversed(range(40))),
+               {'doc_id': 'd1', 'figure_id': 'gone', 'page': 0}]
+    docs = [SimpleNamespace(doc_id=d, filename=f, doc_type='pdf', acl_groups=['team']) for d, f in
+            (('d1', 'branch guide.pdf'), ('d2', 'overview.vsdx'), ('d3', 'other team.pdf'))]
+    store = SimpleNamespace(list_figures=AsyncMock(side_effect=lambda ids: [f for f in figures if f['doc_id'] in ids]),
+                            list_documents=AsyncMock(return_value=docs))
+    result = await create_agent_graph(MagicMock(), MagicMock(), store).ainvoke(
+        {'question': 'list all diagrams', 'user_groups': ['team'], 'retrieved_chunks': []})
+    assert result['answer'].startswith('Your files hold 41 stored figures:')
+    assert [c.figure_id for c in result['citations']] == [*(f'fig-{i}' for i in range(40)), 'map']
+    lines = result['answer'].splitlines()
+    assert lines[2].startswith('- **branch guide.pdf**, page 1: fig-0 [E')
+    assert lines[-1].startswith('- **overview.vsdx**, page 1: Network map [E')
+    assert result['warnings'] == []
+
+
+def test_a_diagram_list_that_does_not_fit_gives_the_total(monkeypatch):
+    from src.agent import synthesizer
+    from src.config import settings
+    monkeypatch.setattr(synthesizer, '_source_urls', lambda ids: {})
+    monkeypatch.setattr(settings, 'llm_max_context', 5000)
+    chunks = [RetrievedChunk(text=f'Figure: f{i}', score=1., metadata=ChunkMetadata(
+        doc_id='d1', filename='guide.pdf', doc_type='pdf', acl_groups=['team'], chunk_index=0, start_char=0,
+        content_type='figure', figure_id=f'f{i}', page=i + 1)) for i in range(200)]
+    result = synthesizer.diagram_listing_answer({'question': 'list all diagrams', 'retrieved_chunks': chunks,
+                                                 'every_figure': True, 'figure_total': 200})
+    listed = len(result['citations'])
+    assert 10 < listed < 200 and result['warnings']
+    assert result['answer'].startswith(f'Your files hold 200 stored figures. The first {listed} are listed, by file and page:')
 
 
 @pytest.mark.asyncio
@@ -96,3 +151,35 @@ async def test_normal_explanations_search_figures_according_to_policy(monkeypatc
     if expected:
         assert search.await_args.kwargs['allowed_doc_ids'] == ['d1']
         assert result['retrieved_chunks'][0].metadata.figure_id == 'p2-fig-001'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stored,shown', [(44, 0), (2, 2)])
+async def test_a_list_of_every_diagram_does_not_pick_two_of_them(monkeypatch, stored, shown):
+    """Comparing all of them with the question took most of the time, for two arbitrary pictures."""
+    from src.config import settings
+    from src.figures import service
+    monkeypatch.setattr(settings, 'answer_images', 'auto')
+    monkeypatch.setattr(settings, 'answer_max_images', 2)
+    monkeypatch.setattr(service, 'authorized_figure', AsyncMock(side_effect=lambda d, f, *a: (SimpleNamespace(), {'figure_id': f})))
+    monkeypatch.setattr(service, 'reference', lambda doc, figure, relevance=None: {'figure_id': figure['figure_id'], 'caption': ''})
+    monkeypatch.setattr(service, '_best_fitting', AsyncMock(side_effect=lambda question, images: images))
+    citations = [{'doc_id': 'd1', 'figure_id': f'f{i}', 'doc_type': 'pdf'} for i in range(stored)]
+    images = await service.answer_images('list all diagrams', citations, ['team'], MagicMock())
+    assert len(images) == shown
+    assert len(await service.answer_images('explain the hub diagram', citations, ['team'], MagicMock())) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('question,noted', [('list all diagrams', False), ('explain the hub diagram', True)])
+async def test_a_diagram_list_without_pictures_does_not_call_them_unavailable(monkeypatch, question, noted):
+    from src.config import settings
+    from src.figures import service
+    from src.generation import rag_chain
+    monkeypatch.setattr(settings, 'answer_images', 'auto')
+    result = SimpleNamespace(citations=[SimpleNamespace(figure_id='f1')], images=[], warnings=[])
+    monkeypatch.setattr(rag_chain, '_agent_query_streamed_bound', AsyncMock(return_value=result))
+    monkeypatch.setattr(service, 'answer_images', AsyncMock(return_value=[]))
+    await rag_chain.agent_query_streamed(question=question, user_groups=['team'], vector_store=MagicMock(),
+                                         schema_registry=MagicMock(), metadata_store=MagicMock())
+    assert bool(result.warnings) == noted

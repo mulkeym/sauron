@@ -212,7 +212,12 @@ def _classify_node_factory(schema_registry):
                 result["reason"] = "Structured lookup is disabled by the answer profile."
             tasks = result.get("sub_tasks") or []
             tasks = [t.strip() for t in tasks if isinstance(t, str) and t.strip() and t.strip() != state["question"]]
-            result["sub_tasks"] = [state["question"], *list(dict.fromkeys(tasks))[:profile.max_subtasks]]
+            tasks = list(dict.fromkeys(tasks))
+            result["sub_tasks"] = [state["question"], *tasks[:profile.max_subtasks]]
+            if len(tasks) > profile.max_subtasks > 0:
+                result["warnings"] = result.get("warnings", []) + [
+                    f"The question has {len(tasks)} parts, and only the first {profile.max_subtasks} got a search of their "
+                    "own, so this answer may be incomplete. Ask about the others separately."]
         result["strategy_memory"] = memory_decision if memory_enabled else None
         progress("classify.done", {"kind": "classification", "data": {
             "query_type": str(result["query_type"]),

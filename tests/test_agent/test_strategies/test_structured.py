@@ -421,6 +421,7 @@ async def test_structured_applies_feedback_boosts_to_narratives(monkeypatch):
 
     class FakeTrace:
         status = "ran"
+        sql = "SELECT x FROM all_gs"
         rows = [{"x": 1}]
         def to_dict(self):
             return {"status": "ran"}

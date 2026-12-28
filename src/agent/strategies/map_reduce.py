@@ -280,6 +280,7 @@ async def retrieve_map_reduce(
 
     meta_by_id: dict = {}
     doc_relevance: dict = {}
+    in_scope: set = set()
     if metadata_store:
         q_terms = _query_terms(question)
         all_docs = await metadata_store.list_documents(user_groups)
@@ -291,6 +292,7 @@ async def retrieve_map_reduce(
         for doc in all_docs:
             if allowed_set is not None and doc.doc_id not in allowed_set:
                 continue  # not in selected dataset
+            in_scope.add(doc.doc_id)
             meta = getattr(doc, 'metadata_tags', {}) or {}
             if doc.doc_id not in existing_candidates:
                 blob = _metadata_blob(meta)
@@ -371,6 +373,10 @@ async def retrieve_map_reduce(
         logger.info(f"Map-reduce: {len(relevant_doc_ids)} docs pass relevance threshold (from {len(candidate_doc_ids)} candidates)")
     for did in relevant_doc_ids:
         logger.info(f"  - {doc_filenames.get(did, did)}")
+    warnings = []
+    if passed_over := len(in_scope - set(relevant_doc_ids)):
+        warnings.append(f"{passed_over} of {len(in_scope)} documents were not looked at, because the others matched the "
+                        "question better. Ask about one dataset or a narrower subject to cover them.")
 
     # Pre-MAP relevance gate: a cheap YES/NO judgment on each doc's summary so
     # we don't spend a full extraction call on clearly-irrelevant docs. Docs
@@ -491,10 +497,9 @@ async def retrieve_map_reduce(
     logger.info(f"Map-reduce: {len(notes)}/{len(relevant_doc_ids)} documents had relevant data")
 
     # An incomplete answer must never look like a complete one.
-    warnings = []
     if unread:
         warnings.append(unread_warning(unread, out_of_time))
-        logger.warning(f"Map-reduce: {warnings[0]}")
+        logger.warning(f"Map-reduce: {warnings[-1]}")
 
     # Step 3: REDUCE — combine the notes if they would leave no room for original passages
     async def combine(text, target):

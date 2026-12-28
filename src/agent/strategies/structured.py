@@ -108,6 +108,20 @@ def _classify_sql_result(rows: list[dict]) -> str:
     return "satisfactory"
 
 
+_NUMBER_WORDS = dict(zip("two three four five six seven eight nine ten twelve twenty".split(),
+                         (2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 20), strict=True))
+
+
+def stopped_early(sql: str, rows: list[dict], question: str) -> str | None:
+    """A note for the answer if the query's LIMIT can have left rows out unasked."""
+    limit = re.search(r"(?i)\blimit\s+(\d+)\s*;?\s*$", sql or "")
+    if not limit or len(rows) < int(limit[1]) or len(rows) < 2:
+        return None
+    asked = {int(n) for n in re.findall(r"\b\d+\b", question)}
+    asked |= {n for word, n in _NUMBER_WORDS.items() if re.search(rf"(?i)\b{word}\b", question)}
+    return None if int(limit[1]) in asked else f"The table query stopped at {len(rows)} rows, so there may be more."
+
+
 def _repair_feedback(verdict: str, *, rows: list[dict], sql: str, question: str,
                      error: str = "", judge_reason: str = "") -> str:
     """Failure-specific guidance appended to the next text-to-SQL attempt."""
@@ -670,4 +684,5 @@ async def retrieve_structured(state, vector_store, schema_registry) -> dict:
 
     return {"sql_results": trace.rows, "retrieved_chunks": chunks,
             "structured_trace": trace.to_dict(), "feedback_boosts": _boosts,
-            "warnings": [LOOKUP_FAILED] if trace.status == "error" else []}
+            "warnings": [LOOKUP_FAILED] if trace.status == "error" else [
+                note for note in [stopped_early(trace.sql, trace.rows, question)] if note]}

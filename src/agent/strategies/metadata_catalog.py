@@ -25,11 +25,10 @@ filenames are stored human-readable (spaces, not %20) — match them with ILIKE 
 wildcards (e.g. filename ILIKE '%newsletter january 2021%'), not exact =, since the
 user may give a partial or differently-spaced name;
 when listing specific files, always SELECT filename AND doc_id;
-add LIMIT 100 when listing rows, unless the question asks for all rows or for a count."""
+only add LIMIT when the question asks for a number of rows."""
 
-
-# A longer list is cut, and says so.
-MAX_LISTED = 500
+# How much of the file list a model gets when no query could answer the question.
+SNAPSHOT_CHARS = 40_000
 
 _FILES = r"(?:files|documents|docs)"
 _NO_LIMIT = r"(?:(?:all|the|your|our|my|these|those|any|available|current)\s+)*"  # words that leave no file out
@@ -166,13 +165,18 @@ def _catalog_snapshot_chunk(docs, dataset_names=None) -> RetrievedChunk:
     by_type = Counter(d.doc_type for d in docs)
     lines = [f"Total documents you can access: {len(docs)}",
              "By type: " + ", ".join(f"{k}: {v}" for k, v in sorted(by_type.items()))]
-    for d in docs[:50]:  # cap the inline list to keep the snapshot within the LLM context budget
+    size, listed = 0, 0
+    for d in docs:
         dataset = (dataset_names or {}).get(getattr(d, "dataset_id", 0))
-        lines.append(f"- {_clean_filename(d.filename)} (type {d.doc_type}, " + (f"dataset {dataset}, " if dataset else "")
-                     + (f"uploaded {d.created_at.date()}, " if getattr(d, "created_at", None) else "")
-                     + f"{getattr(d, 'chunk_count', 0) or 0} chunks)")
-    if len(docs) > 50:
-        more = len(docs) - 50
+        line = (f"- {_clean_filename(d.filename)} (type {d.doc_type}, " + (f"dataset {dataset}, " if dataset else "")
+                + (f"uploaded {d.created_at.date()}, " if getattr(d, "created_at", None) else "")
+                + f"{getattr(d, 'chunk_count', 0) or 0} chunks)")
+        size += len(line) + 1
+        if size > SNAPSHOT_CHARS:
+            break
+        lines.append(line)
+        listed += 1
+    if more := len(docs) - listed:
         lines.append(f"{more} more {'document is' if more == 1 else 'documents are'} not listed here.")
     return RetrievedChunk(
         text="Document catalog (metadata):\n" + "\n".join(lines),
@@ -200,7 +204,7 @@ def _file_listing(docs, all_docs, dataset_names, unused, *, filtered=False, by_t
              "pictures": (pictures or {}).get(d.doc_id, 0)}
             for d in docs]
     rows.sort(key=lambda r: (r["dataset"].lower(), r["filename"].lower(), r["doc_id"]))
-    return {"rows": rows[:MAX_LISTED], "found": len(rows), "matching": matching, "failed": failed, "total": len(all_docs),
+    return {"rows": rows, "matching": matching, "failed": failed, "total": len(all_docs),
             "filtered": filtered, "by_topic": by_topic, "pictured": pictures is not None}
 
 
@@ -247,7 +251,7 @@ async def retrieve_metadata_catalog(state, metadata_store=None, generate_fn=None
         con = build_catalog_connection(docs, dataset_names, datasets, categories)
         try:
             trace.sql = generate_sql(CATALOG_SCHEMA, question, generate_fn=generate_fn)
-            if asked:  # The limit protects the model's context. A list isn't written by it.
+            if asked:  # Models like to add this one, and a list of files is complete.
                 trace.sql = re.sub(r"\s+LIMIT\s+100\s*;?\s*$", "", trace.sql, flags=re.I)
             rows = execute_duckdb_sql(con, trace.sql, allowed_tables=_ALLOWED)
             rows = _json_safe_rows(rows)
@@ -263,6 +267,9 @@ async def retrieve_metadata_catalog(state, metadata_store=None, generate_fn=None
         trace.error = str(e)
         logger.warning("Metadata catalog SQL failed: %s", e)
 
+    from src.agent.strategies.structured import stopped_early
+    note = stopped_early(trace.sql, rows, question)
+    warnings = [note] if note else []
     by_id = {d.doc_id: d for d in docs}
     if asked and all(r.get("doc_id") in by_id for r in rows):
         found = [by_id[i] for i in dict.fromkeys(r["doc_id"] for r in rows)]
@@ -273,11 +280,11 @@ async def retrieve_metadata_catalog(state, metadata_store=None, generate_fn=None
         return {"retrieved_chunks": [], "sql_results": rows, "structured_trace": trace.to_dict(),
                 "file_listing": _file_listing(found, docs, dataset_names, unused, filtered=True, by_topic=by_topic,
                                               failed=trace.status != "ran"),
-                "retrieval_attempts": attempts}
+                "retrieval_attempts": attempts, "warnings": warnings}
     if trace.status == "ran" and rows:
         return {"retrieved_chunks": _citations_from_rows(rows, docs),
                 "sql_results": rows, "structured_trace": trace.to_dict(),
-                "retrieval_attempts": attempts}
+                "retrieval_attempts": attempts, "warnings": warnings}
 
     # Fallback: prose snapshot so we answer "what I can see" instead of "no data".
     trace.fell_back = True

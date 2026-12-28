@@ -102,8 +102,9 @@ async def agent_query_streamed(
             from src.api.routes_ingest import get_metadata_store
             metadata_store = get_metadata_store()
         result.images = await answer_images(question, result.citations, user_groups, metadata_store, answer_profile)
-        from src.figures.service import image_policy
-        if image_policy(question, answer_profile) and any(c.figure_id for c in result.citations) and not result.images:
+        from src.figures.service import every_diagram_question, image_policy
+        if (image_policy(question, answer_profile) and any(c.figure_id for c in result.citations) and not result.images
+                and not every_diagram_question(question)):  # A list of all of them shows none on purpose.
             result.warnings.append("The cited diagram image is unavailable; its indexed description is included in the evidence.")
         return result
 

@@ -94,7 +94,7 @@ async def chat_completions(
     user_groups = identity.groups
     agent_id = identity.agent_id or identity.username
 
-    from src.generation.llm_client import LLMError, llm_session
+    from src.generation.llm_client import LLMError, LLMOutputLimitError, llm_session
     try:
         task = openwebui.task_name(http.headers)
     except ValueError as exc:
@@ -133,27 +133,30 @@ async def chat_completions(
 
     from src.audit.activity import query_activity_span
 
-    async with query_activity_span(
-        source="openai", tool="chat.completions",
-        username=identity.username, user_groups=list(user_groups),
-        query_text=question,
-    ) as span:
-        search_question = question
-        if openwebui.is_open_webui(http.headers):
-            with llm_session(headers=http.headers, agent_id=agent_id):
-                search_question = await standalone_question(question, history)
-        result = await agent_query(
-            question=search_question, typed_question=question,
-            conversation=[{**m, "content": m["content"][:4000]} for m in history],
-            user_groups=user_groups,
-            vector_store=get_vector_store(),
-            schema_registry=get_schema_registry(),
-            metadata_store=get_metadata_store(),
-            session_headers=http.headers,
-            agent_id=agent_id,
-        )
-        span.strategy = result.query_type or ("cache" if result.cached else "")
-        span.cache_hit = bool(result.cached)
+    try:
+        async with query_activity_span(
+            source="openai", tool="chat.completions",
+            username=identity.username, user_groups=list(user_groups),
+            query_text=question,
+        ) as span:
+            search_question = question
+            if openwebui.is_open_webui(http.headers):
+                with llm_session(headers=http.headers, agent_id=agent_id):
+                    search_question = await standalone_question(question, history)
+            result = await agent_query(
+                question=search_question, typed_question=question,
+                conversation=[{**m, "content": m["content"][:4000]} for m in history],
+                user_groups=user_groups,
+                vector_store=get_vector_store(),
+                schema_registry=get_schema_registry(),
+                metadata_store=get_metadata_store(),
+                session_headers=http.headers,
+                agent_id=agent_id,
+            )
+            span.strategy = result.query_type or ("cache" if result.cached else "")
+            span.cache_hit = bool(result.cached)
+    except LLMOutputLimitError as exc:
+        raise HTTPException(status_code=502, detail=openwebui.TOO_LONG) from exc
 
     answer, images = await openwebui.plain_answer(result, user_groups, get_metadata_store())
     return _completion(payload.model, answer, question=question, sauron_images=images)

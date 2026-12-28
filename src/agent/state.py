@@ -52,6 +52,8 @@ class AgentState(TypedDict, total=False):
     question: str
     typed_question: str | None  # the person's own words, when question is a rewritten follow-up
     diagram_discovery: bool  # direct search/list/show of stored figures
+    every_figure: bool  # the question asks for all of them, so none are searched for
+    figure_total: int  # how many figures the files in scope have
     original_question: str  # preserved across retries
     user_groups: list[str]
     query_type: QueryType | None

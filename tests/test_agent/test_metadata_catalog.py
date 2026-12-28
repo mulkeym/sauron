@@ -198,8 +198,12 @@ async def test_empty_rows_falls_back_to_snapshot(monkeypatch):
     assert out["retrieved_chunks"][0].metadata.doc_id == "metadata-context"
 
 
-def test_snapshot_gives_dates_and_says_what_it_leaves_out():
+def test_snapshot_gives_dates_and_says_what_it_leaves_out(monkeypatch):
     docs = [_doc(doc_id=str(i), filename=f"guide%20{i}.pdf") for i in range(51)]
+    text = mc._catalog_snapshot_chunk(docs, {2: "Branches"}).text
+    assert "guide 50.pdf" in text and "not listed" not in text
+    files = sum(len(line) + 1 for line in text.splitlines() if line.startswith("- "))
+    monkeypatch.setattr(mc, "SNAPSHOT_CHARS", files - 1)
     text = mc._catalog_snapshot_chunk(docs, {2: "Branches"}).text
     assert "guide 0.pdf (type pdf, dataset Branches, uploaded 2025-05-01" in text
     assert "1 more document is not listed here" in text
