@@ -248,8 +248,7 @@ Modify `.github/workflows/docker-publish.yml` to implement:
 - [ ] A post-publish scan by immutable digest.
 - [x] A scheduled scan so newly disclosed CVEs are detected without a source
       commit.
-- [x] A scheduled dependency-lock update process.
-- [ ] A scheduled base-digest update process.
+- [x] A scheduled base-digest and dependency-lock update process.
 
 For the air-gapped enterprise pipeline:
 

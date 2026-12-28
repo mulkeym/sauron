@@ -11,7 +11,6 @@ on:
 
 permissions:
   contents: read
-  packages: read
   actions: write
 
 jobs:
@@ -22,6 +21,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -29,12 +30,10 @@ jobs:
           python-version: "3.13"
 
       - name: Scan the published image
-        env:
-          TRIVY_USERNAME: ${{ github.actor }}
-          TRIVY_PASSWORD: ${{ github.token }}
         run: |
+          # The image is public, so the scanner needs no token.
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
-          docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD -v "$RUNNER_TEMP:/out" \
+          docker run --rm -v "$RUNNER_TEMP:/out" \
             aquasec/trivy:0.74.0 image --image-src remote --platform linux/amd64 --timeout 30m \
             --scanners vuln --format json --output /out/report.json "ghcr.io/${GITHUB_REPOSITORY,,}:latest"
 
@@ -54,14 +53,13 @@ jobs:
             echo '```'
             cat "$RUNNER_TEMP/found.txt"
             echo '```'
+            echo "The pull request \"Update libraries\" is being renewed. Merge it once its test build has passed."
             if grep -q '^library ' "$RUNNER_TEMP/found.txt"; then
-              echo "- **library:** the pull request \"Update libraries\" is being renewed. Merge it once its test build has passed. A library that it doesn't change is held back by \`requirements.txt\`."
+              echo "- **library:** if it doesn't change one of these, \`requirements.txt\` or another library holds that one back, or it is built from source (\`docker/source-built-wheels.txt\`) and has to be raised by hand."
             fi
             if grep -q '^system ' "$RUNNER_TEMP/found.txt"; then
-              echo "- **system:** run the \"Docker\" workflow on the default branch. A new build takes the fixed system packages."
+              echo "- **system:** glibc, OpenSSL and zlib come with the base image, which the pull request raises. For any other package, run the \"Docker\" workflow on the default branch: a manual run takes the newest packages."
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          if grep -q '^library ' "$RUNNER_TEMP/found.txt"; then
-            gh workflow run update-libraries.yml
-          fi
+          gh workflow run update-libraries.yml --repo "$GITHUB_REPOSITORY"
           exit 1

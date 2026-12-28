@@ -3,7 +3,8 @@
 # the same package set on Wolfi scans clean. Override with a digest-pinned
 # mirror copy for reproducible/air-gapped builds.
 #
-# Pinned by digest: bump it periodically. Packages added below come from the
+# Pinned by digest: the weekly "Update libraries" pull request raises it, or
+# scripts/raise_base_image.sh by hand. Packages added below come from the
 # current Wolfi repository, but the base locks its own libraries (glibc,
 # OpenSSL, zlib) to exact versions, which `apk upgrade` leaves alone. Only a new
 # digest updates those. If the base falls too far behind, new packages stop

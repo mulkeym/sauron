@@ -100,14 +100,14 @@ HTTPS through the MITM proxy trusts the inspection CA. Prefer this over
 **Admin → Models → Ignore SSL certificate errors**.
 
 During build, `scripts/prefetch_hf_models.py` downloads embeddings, rerankers,
-and unstructured layout/table models. Hugging Face Hub 1.x uses **httpx** and
+and unstructured layout/table models. Hugging Face Hub 2.x uses **httpx2** and
 does not use the older requests backend configuration. Sauron installs an
-explicit Hub 1.x client factory whose verified `SSLContext` is built from
+explicit Hub 2.x client factory whose verified `SSLContext` is built from
 `/etc/ssl/certs/ca-certificates.crt`. It also refreshes certifi from that bundle
 for older libraries. Look for this build message:
 
 ```text
-prefetch_hf_models: huggingface_hub 1.x httpx client factory verify=/etc/ssl/certs/ca-certificates.crt
+prefetch_hf_models: huggingface_hub 2.x httpx2 client factory verify=/etc/ssl/certs/ca-certificates.crt
 ```
 
 If prefetch still fails with `SSL: CERTIFICATE_VERIFY_FAILED` against

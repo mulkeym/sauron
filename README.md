@@ -502,8 +502,9 @@ runtime never calls Hugging Face:
 
 `docker/models.json` fixes the version of each model and names the files to
 download. A model of your own (`EMBEDDING_MODEL_NAME` or `RERANK_MODEL` as a
-build argument) should be added there. Otherwise the build takes its newest
-version with all its files, and says so in the log.
+build argument) should be added there, together with the repository of its
+program code if that is a separate one (`auto_map` in its `config.json`).
+Otherwise the build takes the newest version of both, and says so in the log.
 
 **Artifactory / corporate HF proxy** (recommended on work networks): set in `.env`
 before `docker compose build`:
@@ -553,8 +554,8 @@ and extraction behavior; it does not reduce the image's total size.
 - **Base:** [Wolfi](https://github.com/wolfi-dev) (`cgr.dev/chainguard/wolfi-base`,
   glibc, continuously patched) with Python 3.13, pinned by digest via the
   `WOLFI_IMAGE` build arg; the runtime stage runs `apk upgrade`. That doesn't
-  update the base's own OpenSSL and glibc, so bump the digest regularly. Mirror
-  the base image for air-gapped builds.
+  update the base's own OpenSSL and glibc, so the weekly pull request raises the
+  digest. Mirror the base image for air-gapped builds.
 - **Source-built Python packages:** `pikepdf` and OpenCV are compiled against
   Wolfi's patched libraries (`docker/source-built-wheels.txt`), because their
   PyPI wheels bundle outdated native copies (libjpeg-turbo 1.5.3; OpenSSL 1.1.1k,
@@ -682,18 +683,23 @@ stay as they are. `scripts/lock_libraries.sh --upgrade` takes the newest
 versions that `requirements.txt` accepts, and
 `scripts/lock_libraries.sh --upgrade-package NAME` does that for one library.
 
-System packages are not on a list: every build takes the newest ones from Wolfi.
+System packages are not on a list. A build takes the newest ones from Wolfi,
+unless it reuses its cache: a manual run of the "Docker" workflow never does, and
+on your own computer `docker compose build --no-cache` does the same. glibc,
+OpenSSL and zlib come with the base image, which is fixed in the `Dockerfile`
+and raised by `scripts/raise_base_image.sh`.
 
 ### Staying up to date
 
 Fixed versions grow old, so two scheduled workflows look after them:
 
 - **Update libraries** (Mondays) opens a pull request with the newest accepted
-  versions and starts a test build for it. It also names the libraries that
-  `requirements.txt` keeps on an older version. Merging is up to you.
+  versions and the newest base image, and starts a test build for it. It also
+  names the libraries that `requirements.txt` keeps on an older version. Merging
+  is up to you.
 - **Check published image** (daily) scans the published `latest` image. If a
-  Critical or High finding has a fix, the run fails and says what to do, and
-  GitHub notifies you. For a library it also renews the pull request at once.
+  Critical or High finding has a fix, it renews that pull request at once, and
+  the run fails and says what to do, so that GitHub notifies you.
 
 What you need to know:
 
@@ -702,7 +708,9 @@ What you need to know:
   Allow GitHub Actions to create and approve pull requests**.
 - GitHub switches off scheduled workflows in a public repository after 60 days
   without activity. Switch them on again under **Actions**.
-- The models are only changed by hand. After a change of the embedding model,
+- What the build compiles from source (pikepdf, OpenCV, Inkscape, libvisio) is
+  only raised by hand.
+- The models are only changed by hand too. After a change of the embedding model,
   all documents have to be processed again.
 
 Every build also uploads an inventory of the image (CycloneDX,
@@ -716,7 +724,8 @@ pip install pip-audit
 pip-audit --disable-pip --require-hashes -r requirements.lock.txt
 ```
 
-`constraints-security.txt` holds the lowest versions that past security
+It skips PyTorch, because PyPI does not know the CPU build. The scan of the
+finished image covers that. `constraints-security.txt` holds the lowest versions that past security
 findings allow. The script never goes below them.
 
 ### CPU-only PyTorch and package mirrors
@@ -756,7 +765,7 @@ At **image build** time the Dockerfile:
 1. Copies `certs/` into the image (the directory always exists; the `.pem` is optional)
 2. If `Trusted_Root_CAs.pem` is present and non-empty, installs it via `update-ca-certificates`
 3. Sets `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, and `PIP_CERT` to the system CA bundle so **OS tools, pip, and Python** trust those roots
-4. Configures Hugging Face Hub 1.x through its supported `set_client_factory`
+4. Configures Hugging Face Hub 2.x through its supported `set_client_factory`
    API with an explicit `SSLContext` created from that merged system bundle
 
 This runs in both the **builder** (pip → PyPI / pytorch.org through the proxy)
@@ -783,12 +792,12 @@ Builder `pip` also defaults `--trusted-host` for `pypi.org`,
 inspection cannot break package downloads even when the CA chain is incomplete.
 Override with `--build-arg PIP_TRUSTED_HOST="..."`.
 
-Hugging Face model prefetch uses **httpx** in Hub 1.x. Sauron configures that
+Hugging Face model prefetch uses **httpx2** in Hub 2.x. Sauron configures that
 client explicitly with the merged system bundle and also refreshes certifi for
 libraries that still use it. The build log should contain:
 
 ```text
-prefetch_hf_models: huggingface_hub 1.x httpx client factory verify=/etc/ssl/certs/ca-certificates.crt
+prefetch_hf_models: huggingface_hub 2.x httpx2 client factory verify=/etc/ssl/certs/ca-certificates.crt
 ```
 
 If prefetch still fails, use the insecure option only for one diagnostic build.
