@@ -228,16 +228,22 @@ RUN set -eu; \
       --require-hashes -r /tmp/source-built-wheels.txt -w /opt/source-wheels; \
     ls -l /opt/source-wheels
 
-COPY requirements.txt constraints-security.txt ./
+COPY docker/install-tools.txt /tmp/install-tools.txt
+COPY requirements.lock.txt ./
 
-# CPU-only PyTorch. Default PyPI Linux wheels pull multi-GB nvidia-* CUDA
-# packages we never need here (local embeddings + CrossEncoder run on CPU;
-# LLM inference is external). Install from the official CPU wheel index first;
-# with torch already satisfied, the full requirements install will not replace
-# it with a CUDA build from PyPI.
+# Exactly the libraries in requirements.lock.txt, each checked against its
+# checksum. scripts/lock_libraries.sh writes that list from requirements.txt.
+# --no-deps: the list is complete, and it leaves out what this image replaces
+# (opencv-python and pikepdf are built from source above). --no-build-isolation:
+# the one package that has to be built uses the setuptools installed first.
 #
-# Override only if you mirror torch (air-gap). MITM sites can leave the default
-# once certs/Trusted_Root_CAs.pem trusts the inspection proxy.
+# The list names the CPU build of PyTorch, which only TORCH_CPU_INDEX has. The
+# default builds on PyPI bring multi-GB nvidia-* packages that Sauron, which
+# calls its chat model over the network, never needs.
+#
+# Override the indexes only if you mirror them (air-gap). A mirror has to serve
+# the same files, or their checksums won't match. MITM sites can leave the
+# default once certs/Trusted_Root_CAs.pem trusts the inspection proxy.
 # Re-declare ARG so this RUN layer sees the values (Docker ARG scope).
 ARG PIP_TRUSTED_HOST="pypi.org files.pythonhosted.org pypi.python.org pythonhosted.org download.pytorch.org"
 ARG PIP_INDEX_URL=
@@ -251,30 +257,14 @@ RUN set -eu; \
     if [ -n "${PIP_EXTRA_INDEX_URL}" ]; then IDX_ARGS="${IDX_ARGS} --extra-index-url ${PIP_EXTRA_INDEX_URL}"; fi; \
     echo "pip trusted-host args:${TH_ARGS}"; \
     echo "pip index args:${IDX_ARGS}"; \
-    pip install --no-cache-dir --upgrade 'pip>=26.2.0' 'setuptools>=83.0.0' 'wheel>=0.46.2' \
-      -c constraints-security.txt \
+    pip install --no-cache-dir --require-hashes -r /tmp/install-tools.txt \
       --cert /etc/ssl/certs/ca-certificates.crt \
       ${TH_ARGS} ${IDX_ARGS}; \
-    pip install --no-cache-dir \
-      torch torchvision \
-      -c constraints-security.txt \
-      --index-url "${TORCH_CPU_INDEX}" \
-      --cert /etc/ssl/certs/ca-certificates.crt \
-      ${TH_ARGS}; \
-    pip install --no-cache-dir /opt/source-wheels/*.whl \
-      -c constraints-security.txt \
+    pip install --no-cache-dir --no-deps /opt/source-wheels/*.whl; \
+    pip install --no-cache-dir --no-deps --no-build-isolation --require-hashes -r requirements.lock.txt \
+      --extra-index-url "${TORCH_CPU_INDEX}" \
       --cert /etc/ssl/certs/ca-certificates.crt \
       ${TH_ARGS} ${IDX_ARGS}; \
-    pip install --no-cache-dir \
-      -r requirements.txt \
-      -c constraints-security.txt \
-      --cert /etc/ssl/certs/ca-certificates.crt \
-      ${TH_ARGS} ${IDX_ARGS}; \
-    # unstructured-inference depends on opencv-python by name; replace that
-    # bundled-library wheel with the source-built headless OpenCV (same cv2).
-    pip uninstall -y opencv-python opencv-contrib-python >/dev/null 2>&1 || true; \
-    pip install --no-cache-dir --no-deps --force-reinstall /opt/source-wheels/opencv_python_headless-*.whl; \
-    pip uninstall -y hf-xet hf_xet >/dev/null 2>&1 || true; \
     python - <<'PY'
 import importlib.metadata as md
 import pathlib
