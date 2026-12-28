@@ -145,6 +145,9 @@ jobs:
           }
           # The multi-GB image needs longer than Trivy's default 5 min analysis.
           trivy image --timeout 30m --scanners vuln --format json --output /out/trivy-full.json sauron-ci:checked
+          # What is in the image, with the tools and models that a scanner doesn't find.
+          trivy image --timeout 30m --format cyclonedx --output /out/trivy-inventory.json sauron-ci:checked
+          python3 scripts/build_inventory.py "$RUNNER_TEMP/trivy-inventory.json" "$RUNNER_TEMP/sauron-inventory.cdx.json"
           trivy image --timeout 30m --scanners vuln --ignore-unfixed --severity CRITICAL,HIGH \
             --exit-code 1 sauron-ci:checked
           grype() {
@@ -155,7 +158,7 @@ jobs:
           grype sauron-ci:checked -q -o json --file /out/grype-full.json
           grype sauron-ci:checked -q --only-fixed --fail-on high
 
-      - name: Upload vulnerability report
+      - name: Upload vulnerability reports and inventory
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -163,6 +166,7 @@ jobs:
           path: |
             ${{ runner.temp }}/trivy-full.json
             ${{ runner.temp }}/grype-full.json
+            ${{ runner.temp }}/sauron-inventory.cdx.json
           if-no-files-found: ignore
 
       - name: Run regression tests against packaged source
