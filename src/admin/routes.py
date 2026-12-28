@@ -168,6 +168,14 @@ async def dashboard(request: Request):
         "activity": activity, "activity_error": activity_error,
     })
 
+
+async def kept_originals(docs) -> set[str]:
+    """The documents whose original file is still there, so that it can be read again."""
+    from src.sources.storage import OriginalStore
+    originals = OriginalStore()
+    return await asyncio.to_thread(lambda: {d.doc_id for d in docs if originals.kept(d.doc_id, d.content_hash)})
+
+
 @router.get("/documents", response_class=HTMLResponse)
 async def documents_page(request: Request):
     redirect = _require_login(request)
@@ -177,7 +185,7 @@ async def documents_page(request: Request):
     docs = await store.list_documents()
     datasets = await store.list_datasets(active_only=False)
     return templates.TemplateResponse(request, "documents.html", {
-        "documents": docs, "datasets": [d for d in datasets if d.active], "dataset_of": {d.id: d for d in datasets}})
+        "documents": docs, "kept": await kept_originals(docs), "datasets": [d for d in datasets if d.active], "dataset_of": {d.id: d for d in datasets}})
 
 @router.get("/categories", response_class=HTMLResponse)
 async def categories_page(request: Request):
@@ -576,6 +584,28 @@ async def delete_hint_route(hint_id: int):
     return {"ok": True}
 
 
+@router.post("/api/documents/read-again")
+async def read_documents_again(doc_ids: list[str] = Form([])):
+    """Queue documents to be read from their kept originals. They stay the same documents."""
+    chosen = set(doc_ids)
+    docs = [d for d in await get_metadata_store().list_documents() if d.doc_id in chosen]
+    kept = await kept_originals(docs)
+    ready = [d for d in docs if d.doc_id in kept]
+    if ready:
+        await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
+    for doc in ready:
+        ingest_queue.enqueue_read_again(doc)
+    parts = []
+    if ready:
+        what = escape_html(ready[0].filename) + " is" if len(ready) == 1 else f"{len(ready)} documents are"
+        parts.append(f'<p>{what} being read again. Answers use the current version until the new one is complete. '
+                     '<a class="text-link" href="/admin/queue">See the progress</a></p>')
+    if missing := [escape_html(d.filename) for d in docs if d.doc_id not in kept]:
+        parts.append(f'<p class="status-err">Sauron has no original file for {", ".join(missing)}. '
+                     'Delete and upload again instead.</p>')
+    return HTMLResponse("".join(parts) or '<p class="status-err">These documents are no longer there. Reload the page.</p>')
+
+
 async def _document_row(request: Request, doc_id: str, editing: bool = False, saved: bool = False):
     from src.datasets.service import version
     store = get_metadata_store()
@@ -584,7 +614,7 @@ async def _document_row(request: Request, doc_id: str, editing: bool = False, sa
         raise HTTPException(status_code=404, detail="Document not found")
     dataset = await store.get_dataset(doc.dataset_id) if doc.dataset_id else None
     return templates.TemplateResponse(request, "document_row.html", {
-        "doc": doc, "dataset_of": {dataset.id: dataset} if dataset else {}, "editing": editing, "saved": saved,
+        "doc": doc, "kept": await kept_originals([doc]), "dataset_of": {dataset.id: dataset} if dataset else {}, "editing": editing, "saved": saved,
         "version": version(doc), "categories": [c.name for c in await store.list_categories()] if editing else []})
 
 
@@ -1573,7 +1603,7 @@ async def queue_status():
 
         error_row = ""
         if job.step == "failed":
-            error_row = f'<tr><td colspan="7" class="status-err" style="font-size:0.85rem;">{job.error}</td></tr>'
+            error_row = f'<tr><td colspan="7" class="status-err" style="font-size:0.85rem;">{escape_html(job.error)}</td></tr>'
 
         if job.step == 'complete':
             kg_info = f"{job.entity_count} / {job.relationship_count}"
@@ -1583,8 +1613,8 @@ async def queue_status():
             kg_info = '-'
 
         rows += f"""<tr>
-            <td>{job.filename}</td><td>{status}</td><td>{job.progress}</td>
-            <td>{job.uploaded_by}</td><td>{job.category or '-'}</td>
+            <td>{escape_html(job.filename)}</td><td>{status}</td><td>{escape_html(job.progress)}</td>
+            <td>{escape_html(job.uploaded_by)}</td><td>{escape_html(job.category or '-')}</td>
             <td>{job.chunk_count if job.chunk_count > 0 else '-'}</td>
             <td>{kg_info}</td>
             <td>{elapsed}</td>

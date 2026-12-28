@@ -6,6 +6,8 @@ persist the schema, and embed deterministic per-row narratives (the raw rows
 stay authoritative in DuckDB). Fail-open per sheet — one bad sheet never aborts
 the others or the surrounding document ingestion.
 """
+import asyncio
+import dataclasses
 import logging
 from pathlib import Path
 
@@ -90,6 +92,17 @@ async def _save_and_embed_clean(metadata_store, vector_store, schema, col_names,
     return chunk_index
 
 
+async def _connect_when_free():
+    """DuckDB can't open its file for writing while a question about a table reads it."""
+    import duckdb
+    for wait in (0.1, 0.2, 0.5, 1, 2, 4):
+        try:
+            return connect_tabular(read_only=False)
+        except duckdb.Error:
+            await asyncio.sleep(wait)
+    return connect_tabular(read_only=False)
+
+
 async def ingest_spreadsheet_tables(file_path, doc_id, filename, doc_type, acl_groups,
                                     category, vector_store, metadata_store,
                                     schema_registry=None, generate_fn=None) -> int:
@@ -107,11 +120,11 @@ async def ingest_spreadsheet_tables(file_path, doc_id, filename, doc_type, acl_g
 
 async def ingest_grids(grids, doc_id, filename, doc_type, acl_groups, category,
                        vector_store, metadata_store, schema_registry=None,
-                       generate_fn=None, dataset_id=None, hint_store=None):
+                       generate_fn=None, dataset_id=None, hint_store=None, strict=False):
     """Structured-ingest a list of already-acquired SheetGrids: clean sheets ->
     DuckDB + schema + per-row narratives; messy sheets -> region narratives.
-    Returns (classifications, ingested_names). Fully fail-open per grid. Shared by
-    Excel (ingest_structured_sheets) and PDF (pipeline PDF branch)."""
+    Returns (classifications, ingested_names). Fully fail-open per grid, unless
+    ``strict``. Shared by Excel (ingest_structured_sheets) and PDF (pipeline PDF branch)."""
     if schema_registry is None:
         from src.api.routes_ingest import get_schema_registry
         schema_registry = get_schema_registry()
@@ -128,7 +141,7 @@ async def ingest_grids(grids, doc_id, filename, doc_type, acl_groups, category,
     chunk_index = 0
     con = None
     try:
-        con = connect_tabular(read_only=False)
+        con = await _connect_when_free()
         for grid, cls in zip(grids, classifications):
             if cls.route == "clean":
                 try:
@@ -150,6 +163,8 @@ async def ingest_grids(grids, doc_id, filename, doc_type, acl_groups, category,
                     logger.warning(
                         f"Tabular ingest: failed on clean sheet '{grid.sheet_name}' "
                         f"of {filename}: {e}")
+                    if strict:
+                        raise
                     continue
             else:  # messy: deterministic region narratives (no LLM, no DuckDB)
                 try:
@@ -182,6 +197,8 @@ async def ingest_grids(grids, doc_id, filename, doc_type, acl_groups, category,
                     logger.warning(
                         f"Tabular ingest: region narratives failed on messy sheet "
                         f"'{grid.sheet_name}' of {filename}: {e}")
+                    if strict:
+                        raise
                     continue
     finally:
         if con is not None:
@@ -273,6 +290,42 @@ async def cleanup_spreadsheet_tables(doc_id, metadata_store, schema_registry=Non
         logger.warning(f"DuckDB table cleanup failed for doc {doc_id}: {e}")
 
     return dropped
+
+
+async def replace_tables(doc_id, staged_id, groups, metadata_store, schema_registry) -> None:
+    """Swap a document's tables for those stored under ``staged_id``, which get its name and groups."""
+    from src.ingestion.tabular_store import DUCKDB_DATABASE, duckdb_table_name
+    ours, staged = duckdb_table_name(doc_id, ""), duckdb_table_name(staged_id, "")
+    schemas = [s for s in await metadata_store.load_all_schemas()
+               if s.database == DUCKDB_DATABASE and s.table.startswith((ours, staged))]
+    if not schemas:
+        return
+    con = await _connect_when_free()
+    try:
+        names = [r[0] for r in con.execute("SELECT table_name FROM information_schema.tables").fetchall()]
+        con.execute("BEGIN")
+        try:
+            for name in names:
+                if name.startswith(ours):
+                    con.execute(f'DROP TABLE "{name}"')
+            for name in names:
+                if name.startswith(staged):
+                    con.execute(f'ALTER TABLE "{name}" RENAME TO "{ours + name.removeprefix(staged)}"')
+            con.execute("COMMIT")
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
+    finally:
+        con.close()
+    new = [dataclasses.replace(s, table=ours + s.table.removeprefix(staged), acl_groups=list(groups),
+                               description=s.description.replace(staged_id, doc_id))
+           for s in schemas if s.table.startswith(staged)]
+    for schema in new:
+        await metadata_store.save_schema(schema)
+        schema_registry.register(schema)
+    for name in {s.table for s in schemas} - {s.table for s in new}:
+        await metadata_store.delete_schema(DUCKDB_DATABASE, name)
+        schema_registry.remove(DUCKDB_DATABASE, name)
 
 
 async def purge_orphan_schemas(metadata_store, schema_registry=None) -> int:

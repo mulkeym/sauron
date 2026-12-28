@@ -570,6 +570,23 @@ class VectorStore:
         """Delete all chunks for a given document."""
         self.table.delete(f"doc_id = '{doc_id}'")
 
+    def replace_document(self, doc_id: str, staged_id: str, groups: list[str], category: str) -> None:
+        """Swap a document's passages for those stored under ``staged_id``, in one step.
+
+        A search finds either all of the earlier passages or all of the new ones.
+        """
+        def of(value):
+            return "doc_id = '" + value.replace("'", "''") + "'"
+        schema = self.table.schema
+        rows = self.table.search().where(of(staged_id)).select(schema.names).limit(None).to_arrow().select(schema.names)
+        if not set(rows["chunk_size_tier"].to_pylist()) - {"summary"}:
+            raise ValueError("No text was found in it.")
+        for name, value in (("doc_id", doc_id), ("acl_groups", list(groups)), ("category", category)):
+            kind = schema.field(name).type
+            rows = rows.set_column(schema.names.index(name), schema.field(name), pa.array([value] * len(rows), kind))
+        (self.table.merge_insert("id").when_matched_update_all()
+         .when_not_matched_by_source_delete(of(doc_id)).execute(rows))
+
     def optimize(self) -> None:
         """Compact files and clean up old versions."""
         from datetime import timedelta

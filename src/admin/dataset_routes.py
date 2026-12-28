@@ -100,6 +100,7 @@ async def dataset_page(request: Request, dataset_id: int, done: str = ""):
                   key=lambda d: d.filename.casefold())
     groups = dataset.default_acl_groups or []
     return _render(request, "dataset.html", dataset=dataset, documents=docs, version=version(dataset),
+                   kept=await _admin().kept_originals(docs),
                    tables=await service.tables_of(store, [d.doc_id for d in docs]),
                    group_options=await _group_options(store, groups), chosen=groups, done=DONE.get(done, ""),
                    **await _effect(store, dataset, groups, dataset.active, False))

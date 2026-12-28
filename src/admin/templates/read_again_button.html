@@ -1,0 +1,5 @@
+{% if doc.doc_id in kept %}
+<button class="small" data-doc="{{ doc.doc_id }}" hx-post="/admin/api/documents/read-again" hx-vals='{{ {"doc_ids": doc.doc_id} | tojson }}' hx-target="#read-again-status" title="Read the original file again, with this version of Sauron">Read again</button>
+{% else %}
+<span title="Sauron has no original file for this document. Delete it and upload it again instead."><button class="small" data-doc="{{ doc.doc_id }}" hx-post="/admin/api/documents/read-again" disabled>Read again</button></span>
+{% endif %}

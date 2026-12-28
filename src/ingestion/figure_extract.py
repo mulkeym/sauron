@@ -1819,6 +1819,29 @@ def process_image_regions(
     return result
 
 
+def _described(status) -> bool:
+    return status in ("complete", "source_extracted", "visual_interpretation")
+
+
+def undescribed_note(figures) -> str:
+    missing = sum(not _described(f.analysis_status) for f in figures)
+    return (f"{missing} stored figure(s) have no completed visual analysis; available source text and OCR "
+            "remain searchable.") if missing else ""
+
+
+def keep_descriptions(figures, earlier) -> None:
+    """Give a picture without a description the one that the same picture had before.
+
+    ``earlier`` are the stored details of the document's pictures.
+    """
+    known = {f["content_hash"]: f for f in earlier if f.get("content_hash") and _described(f.get("analysis_status"))}
+    for figure in figures:
+        before = known.get(figure.content_hash)
+        if before and not _described(figure.analysis_status):
+            for name in ("description", "kind", "ocr_text", "vision_description", "analysis_status"):
+                setattr(figure, name, before.get(name, getattr(figure, name)))
+
+
 def enrich_pdf_with_figures(
     path: Path | str,
     extracted: ExtractedPdf,

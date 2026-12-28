@@ -41,6 +41,7 @@
 </div>
 
 <h2 style="margin:2rem 0 1rem;">Documents ({{ documents | length }})</h2>
+<div id="read-again-status" class="sticky-status" aria-live="polite"></div>
 {% if documents %}
 <table>
     <thead><tr><th>Document</th><th>Who can use it</th><th>Tables</th><th>Added</th><th>Actions</th></tr></thead>
@@ -55,6 +56,7 @@
             <td>
                 <button class="small" hx-get="/admin/api/documents/{{ doc.doc_id }}/access" hx-target="next .document-editor > td">Access</button>
                 <button class="small" hx-get="/admin/api/documents/{{ doc.doc_id }}/move" hx-target="next .document-editor > td">Move</button>
+                {% include "read_again_button.html" %}
                 <button class="danger small" hx-delete="/admin/api/documents/{{ doc.doc_id }}" hx-confirm="Delete {{ doc.filename }}? This also deletes its {{ own_tables | length }} table{{ '' if own_tables | length == 1 else 's' }}, and can't be undone." hx-target="closest tbody" hx-swap="outerHTML">Delete</button>
                 <p class="status-err" role="alert"></p>
             </td>

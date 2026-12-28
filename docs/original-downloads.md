@@ -45,6 +45,18 @@ python -m scripts.backfill_original --doc-id DOCUMENT_ID --file /private/path/or
 
 The CLI reads the authoritative catalog and refuses bytes that do not match `content_hash`. It does not reindex or change document permissions. Empty/legacy hashes require verified re-ingestion; do not attach an arbitrary replacement to an old citation. Byte-identical originals are required. Deleting a catalog document also deletes its retained directory. Back up catalog and originals together. Interrupted ingestion can leave inaccessible orphan bytes that require administrator cleanup; there is no automatic retention expiry or external-object garbage collector.
 
+## Reading a document again
+
+A new version of Sauron can read files better, but documents that are already loaded keep the text they were loaded with. Uploading the same file again is refused as a duplicate. Instead, choose **Read again** for the document, on the Documents page or on its dataset's page. To do this for many documents, select them on the Documents page and choose **Read Selected Again**.
+
+- Sauron reads the kept original again, and replaces the document's passages, tables, pictures and summary.
+- It stays the same document: its ID, dataset, groups, category and upload date don't change, so links in earlier answers keep working.
+- Answers use the earlier version until the new one is complete. If anything fails, the earlier version stays, and the queue page says why.
+- If the language model can't be reached, the earlier summary and picture descriptions are kept. The queue page names what is missing for new pictures.
+- If the document is in the knowledge graph, that part of the graph is rebuilt afterwards. This can take much longer than the reading itself. Answers from passages already use the new text by then.
+
+This needs the original, so it is only offered for documents that were loaded while `SOURCE_ORIGINALS_DIR` was set, or whose original was added with `scripts.backfill_original`. Text, Markdown and CSV files are not kept as originals: delete these and upload them again.
+
 ## Adding page numbers to PDFs and Visio drawings already loaded
 
 PDFs and Visio drawings loaded by an earlier version have no page numbers on their passages. If their originals are retained, add the pages inside the Sauron container without uploading again:

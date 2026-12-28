@@ -167,6 +167,10 @@ tr.inactive-row { opacity: 0.55; }
 .document-editor > td:empty { display: none; }
 .document-editor:hover, .document-editor > td { background: var(--bg-card-alt); }
 .text-link { color: var(--accent); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+/* Says what a button far down in a long table did, wherever the page is scrolled to. */
+.sticky-status { position: sticky; top: 0.5rem; z-index: 5; }
+.sticky-status > p { padding: 0.75rem 1rem; margin-bottom: 0.75rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-card); }
 .muted { color: var(--text-secondary); font-size: 0.85rem; }
 [role="alert"]:empty { display: none; }
 

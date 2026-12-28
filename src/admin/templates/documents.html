@@ -47,9 +47,11 @@
 
 <h2 style="margin-top: 2rem; margin-bottom: 1rem;">Indexed Documents ({{ documents | length }})</h2>
 <div id="bulk-actions" style="display:none; margin-bottom:0.75rem;">
+    <button hx-post="/admin/api/documents/read-again" hx-include=".doc-select:checked" hx-target="#read-again-status">Read Selected Again</button>
     <button class="danger" onclick="bulkDelete()">Delete Selected (<span id="selected-count">0</span>)</button>
     <button class="secondary" onclick="clearSelection()" style="margin-left:0.5rem;">Clear Selection</button>
 </div>
+<div id="read-again-status" class="sticky-status" aria-live="polite"></div>
 <p id="document-delete-error" role="alert" style="color:var(--danger,#ef4444);"></p>
 <table id="doc-table">
     <thead><tr>

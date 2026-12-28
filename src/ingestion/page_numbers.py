@@ -6,7 +6,6 @@ import asyncio
 import logging
 import math
 import re
-import shutil
 import tempfile
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
@@ -194,14 +193,9 @@ async def fill_page_numbers(metadata_store, vector_store, *, apply: bool = False
 async def _read_original(doc):
     from src.ingestion.isolation import extract_in_worker
     from src.sources.storage import OriginalStore
-
-    def copy(target):
-        stream, _ = OriginalStore().open_verified(doc.doc_id, doc.content_hash)
-        with stream, target.open("wb") as out:
-            shutil.copyfileobj(stream, out)
     with tempfile.TemporaryDirectory(prefix="sauron-pages-") as folder:
         path = Path(folder) / f"original.{doc.doc_type}"
-        await asyncio.to_thread(copy, path)
+        await asyncio.to_thread(OriginalStore().copy, doc.doc_id, doc.content_hash, path)
         # Pictures are the only part of reading these that asks a model.
         return await extract_in_worker(path, doc.filename, figure_extraction_enabled=False)
 
