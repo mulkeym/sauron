@@ -7,7 +7,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from src.datasets import service
-from src.datasets.service import DatasetError, clean_groups, count
+from src.datasets.service import DatasetError, Outdated, clean_groups, version
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -44,6 +44,8 @@ async def _run(change):
     """Await a change, and turn what goes wrong into something to show."""
     try:
         return await change
+    except Outdated as error:
+        raise HTTPException(409, str(error)) from None
     except DatasetError as error:
         raise HTTPException(422, str(error)) from None
     except LookupError as error:
@@ -97,7 +99,7 @@ async def dataset_page(request: Request, dataset_id: int, done: str = ""):
     docs = sorted((d for d in await store.list_documents() if d.dataset_id == dataset_id),
                   key=lambda d: d.filename.casefold())
     groups = dataset.default_acl_groups or []
-    return _render(request, "dataset.html", dataset=dataset, documents=docs,
+    return _render(request, "dataset.html", dataset=dataset, documents=docs, version=version(dataset),
                    tables=await service.tables_of(store, [d.doc_id for d in docs]),
                    group_options=await _group_options(store, groups), chosen=groups, done=DONE.get(done, ""),
                    **await _effect(store, dataset, groups, dataset.active, False))
@@ -109,7 +111,8 @@ async def _effect(store, dataset, groups, active, include_own) -> dict:
     known = {g.name for g in await store.list_acl_groups()}
     return {"effects": service.effects(plan), "own": plan.own, "things": service.things(plan.documents, plan.tables),
             "turning": None if active == dataset.active else ("on" if active else "off"),
-            "nobody": not groups, "unknown": [g for g in groups if g not in known],
+            "nobody": not groups and bool(dataset.default_acl_groups), "undecided": not groups and not dataset.default_acl_groups,
+            "unknown": [g for g in groups if g not in known],
             "saving_fixes": set(groups) == set(dataset.default_acl_groups or []) and not include_own}
 
 
@@ -138,7 +141,7 @@ async def save_dataset(request: Request, dataset_id: int):
     await _run(service.save_dataset(
         store, vectors, registry, dataset_id, name=form.get("name", ""), description=form.get("description", ""),
         groups=_chosen(form, dataset.default_acl_groups or []), active=bool(form.get("active")),
-        include_own=bool(form.get("include_own"))))
+        include_own=bool(form.get("include_own")), seen=form.get("seen")))
     return _go_to(dataset_id, "saved")
 
 
@@ -148,7 +151,7 @@ async def access_form(request: Request, doc_id: str):
     doc = await _found(store.get_document(doc_id), "Document")
     dataset = await store.get_dataset(doc.dataset_id) if doc.dataset_id else None
     theirs = (dataset.default_acl_groups or []) if dataset else []
-    return _render(request, "document_access.html", doc=doc, dataset=dataset, theirs=theirs,
+    return _render(request, "document_access.html", doc=doc, dataset=dataset, theirs=theirs, version=version(doc),
                    group_options=await _group_options(store, theirs, doc.acl_groups or []))
 
 
@@ -162,7 +165,7 @@ async def save_access(request: Request, doc_id: str):
         groups = _chosen(form, doc.acl_groups or [])
         if not groups:
             raise HTTPException(422, "Choose at least one group.")
-    await _run(service.set_document(*stores, doc_id, groups=groups, own=groups is not None))
+    await _run(service.set_document(*stores, doc_id, groups=groups, own=groups is not None, seen=form.get("seen")))
     return _go_to(doc.dataset_id, "access")
 
 
@@ -177,8 +180,9 @@ async def move_form(request: Request, doc_id: str):
 @router.post("/api/documents/{doc_id}/move/preview", response_class=HTMLResponse)
 async def preview_move(request: Request, doc_id: str, dataset_id: int = Form(0), keep: str = Form("")):
     store, _, _ = _stores()
-    plan, dataset = await _run(service.plan_move(store, doc_id, dataset_id, bool(keep)))
-    return _render(request, "document_move_effect.html", effects=service.effects(plan), dataset=dataset)
+    plan, source, dataset = await _run(service.plan_move(store, doc_id, dataset_id, bool(keep)))
+    return _render(request, "document_move_effect.html", effects=service.effects(plan), source=source, dataset=dataset,
+                   groups=plan.targets[doc_id])
 
 
 @router.post("/api/documents/{doc_id}/move")

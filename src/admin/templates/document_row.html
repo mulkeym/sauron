@@ -21,6 +21,7 @@
     <td>
         {% if editing %}
         <form id="edit-{{ doc.doc_id }}" hx-put="/admin/api/documents/{{ doc.doc_id }}" hx-target="closest tr" hx-swap="outerHTML" style="display:inline;">
+            <input type="hidden" name="seen" value="{{ version }}">
             <button type="submit" class="small">Save</button>
         </form>
         <button class="small secondary" hx-get="/admin/api/documents/{{ doc.doc_id }}/row" hx-target="closest tr" hx-swap="outerHTML">Cancel</button>

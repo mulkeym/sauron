@@ -23,7 +23,7 @@
                 <select id="conn_app" name="dataset_id">
                     <option value="0">None</option>
                     {% for app in datasets %}
-                    <option value="{{ app.id }}">{{ app.name }}</option>
+                    <option value="{{ app.id }}">{{ app.name }}{% if not app.active %} (off){% endif %}</option>
                     {% endfor %}
                 </select>
             </div>
@@ -117,7 +117,7 @@
                             <select name="dataset_id">
                                 <option value="0" {{ 'selected' if c.dataset_id == 0 }}>None</option>
                                 {% for app in datasets %}
-                                <option value="{{ app.id }}" {{ 'selected' if c.dataset_id == app.id }}>{{ app.name }}</option>
+                                <option value="{{ app.id }}" {{ 'selected' if c.dataset_id == app.id }}>{{ app.name }}{% if not app.active %} (off){% endif %}</option>
                                 {% endfor %}
                             </select>
                         </div>

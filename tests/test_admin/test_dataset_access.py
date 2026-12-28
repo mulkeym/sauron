@@ -22,6 +22,7 @@ async def library(tmp_path, monkeypatch):
     """A dataset shared with "ops": two documents that follow it, and one of its own ("legal")."""
     monkeypatch.setattr(settings, "lancedb_path", str(tmp_path / "vectors"))
     monkeypatch.setattr(settings, "embedding_dimension", 3)
+    monkeypatch.setattr(service, "_lock", asyncio.Lock())  # each test has its own event loop
     store = MetadataStore(f"sqlite+aiosqlite:///{tmp_path}/metadata.db")
     await store.init()
     lib = SimpleNamespace(store=store, vectors=VectorStore(), registry=SchemaRegistry())
@@ -181,14 +182,143 @@ async def test_moving_a_document(library):
         await move("a-1", 999, True)
 
 
-async def test_a_document_that_finishes_loading_after_a_change_gets_the_new_groups(library):
+async def load(library, doc_id, started_with, inherited, dataset=None, **fields):
+    """What loading a document leaves behind, and then its last step."""
+    library.vectors.upsert([f"About {doc_id}"], [[1., 0., 0.]], [ChunkMetadata(
+        doc_id=doc_id, filename=f"{doc_id}.pdf", doc_type="pdf", chunk_index=0, start_char=0, acl_groups=started_with)])
+    schema = TableSchema(DUCKDB_DATABASE, duckdb_table_name(doc_id, "page1_table1"), [ColumnSchema("a", "TEXT")], acl_groups=list(started_with))
+    await library.store.save_schema(schema)
+    library.registry.register(schema)
+    return await service.record_document(
+        library.store, library.vectors, library.registry, doc_id=doc_id, filename=f"{doc_id}.pdf", doc_type="pdf", chunk_count=1,
+        uploaded_by="t", acl_groups=started_with, inherited=inherited, dataset_id=library.dataset.id if dataset is None else dataset, **fields)
+
+
+async def test_a_document_that_finishes_loading_after_a_change_gets_the_new_groups(library, monkeypatch):
     await library.save(["engineering"])
-    await library.add("late", ["ops"], tables=1, own_groups=False)
-    await service.align_document(library.store, library.vectors, library.registry, "late")
+    added, add = [], library.store.add_document
+
+    async def watch(**fields):
+        # By the time anyone can find the document, nothing of it has the old groups.
+        rows = library.vectors.table.search().where(f"doc_id = '{fields['doc_id']}'").select(["acl_groups"]).to_list()
+        tables = [t for t in await library.store.load_all_schemas() if t.table.startswith(duckdb_table_name(fields["doc_id"], ""))]
+        added.append((fields["acl_groups"], [list(r["acl_groups"]) for r in rows], [t.acl_groups for t in tables]))
+        return await add(**fields)
+    monkeypatch.setattr(library.store, "add_document", watch)
+    await load(library, "late", ["ops"], inherited=["ops"])
+    assert added == [(["engineering"], [["engineering"]], [["engineering"]])]
     assert await library.groups_of("late") == ["engineering"]
-    await library.add("late-own", ["legal"], own_groups=True)
-    await service.align_document(library.store, library.vectors, library.registry, "late-own")
+    assert not (await library.store.get_document("late")).own_groups
+    await load(library, "late-own", ["legal"], inherited=None)
     assert await library.groups_of("late-own") == ["legal"]
+    assert (await library.store.get_document("late-own")).own_groups
+    await load(library, "loose", ["legal"], inherited=None, dataset=0)
+    assert not (await library.store.get_document("loose")).own_groups
+
+
+async def test_a_document_waits_for_a_change_that_is_being_saved(library):
+    """Whichever goes first, the document ends up with the new groups."""
+    await asyncio.gather(library.save(["engineering"]), load(library, "late", ["ops"], inherited=["ops"]))
+    assert await library.groups_of("late") == ["engineering"]
+
+
+async def test_a_dataset_without_groups_does_not_decide_yet(library):
+    """Documents can be added first. They keep their category's groups until the dataset has some."""
+    empty = await library.store.add_dataset("New", "new")
+    await load(library, "early", [], inherited=[], dataset=empty.id)
+    await load(library, "by-category", ["finance"], inherited=[], dataset=empty.id)
+
+    async def save(groups):
+        return await service.save_dataset(library.store, library.vectors, library.registry, empty.id,
+                                          name="Renamed", description="", groups=groups, active=True)
+    assert not service.effects(await save([]))
+    assert await library.groups_of("by-category") == ["finance"], "Renaming it takes nothing away"
+    await save(["ops"])
+    assert await library.groups_of("early") == await library.groups_of("by-category") == ["ops"]
+    await save([])
+    assert await library.groups_of("early") == [], "Removing the last group does"
+
+
+@pytest.mark.parametrize("groups, inherited", [([], ["ops"]), (["ops"], ["ops"]), (["legal"], None), (["ops", "legal"], None)])
+async def test_a_new_document_follows_its_dataset_unless_it_was_given_other_groups(library, groups, inherited):
+    assert service.inherited_groups(library.dataset, groups) == inherited
+    assert service.inherited_groups(None, groups) is None
+
+
+async def test_removing_every_group_reaches_a_document_that_is_still_loading(library):
+    await library.save([])
+    await load(library, "late", ["ops"], inherited=["ops"])
+    assert await library.groups_of("late") == []
+
+
+async def test_a_form_that_was_opened_before_another_change_is_refused(library):
+    """Otherwise saving something else would give back access that was just taken away."""
+    dataset, doc = await library.store.get_dataset(library.dataset.id), await library.store.get_document("a-1")
+    await library.save(["engineering"])
+    with pytest.raises(service.Outdated):
+        await service.save_dataset(library.store, library.vectors, library.registry, dataset.id, name="WAN", description="",
+                                   groups=["ops"], active=True, seen=service.version(dataset))
+    with pytest.raises(service.Outdated):
+        await service.set_document(library.store, library.vectors, library.registry, "a-1", groups=["ops"],
+                                   seen=service.version(doc), category="guides")
+    assert await library.groups_of("a-1") == ["engineering"]
+    doc = await library.store.get_document("a-1")
+    await service.set_document(library.store, library.vectors, library.registry, "a-1", groups=["ops"], seen=service.version(doc))
+    assert await library.groups_of("a-1") == ["ops"]
+
+
+async def test_a_save_that_stopped_halfway_can_be_repeated_from_the_same_form(library, monkeypatch):
+    dataset, doc = await library.store.get_dataset(library.dataset.id), await library.store.get_document("b-1")
+    original, calls = library.vectors.synchronize_document_acl, []
+
+    def fails_at_the_end(ids, groups):
+        calls.append(groups)
+        if len(calls) % 2 == 0:
+            raise OSError("disk full")
+        return original(ids, groups)
+
+    async def save():
+        await service.save_dataset(library.store, library.vectors, library.registry, dataset.id, name="WAN", description="",
+                                   groups=["engineering"], active=True, seen=service.version(dataset))
+
+    async def share():
+        await service.set_document(library.store, library.vectors, library.registry, "b-1", groups=["hr"], seen=service.version(doc))
+    for change, doc_id, expected in ((save, "a-1", ["engineering"]), (share, "b-1", ["hr"])):
+        monkeypatch.setattr(library.vectors, "synchronize_document_acl", fails_at_the_end)
+        with pytest.raises(OSError):
+            await change()
+        monkeypatch.setattr(library.vectors, "synchronize_document_acl", original)
+        await change()
+        assert await library.groups_of(doc_id) == expected
+
+
+async def test_passages_written_by_another_job_get_the_documents_groups(library):
+    library.vectors.upsert(["More"], [[1., 0., 0.]], [ChunkMetadata(
+        doc_id="a-1", filename="a-1.pdf", doc_type="pdf", chunk_index=1, start_char=0, acl_groups=["former"])])
+    await service.align_passages(library.store, library.vectors, "a-1")
+    assert await library.groups_of("a-1") == ["ops"]
+
+
+async def test_an_upgrade_that_was_interrupted_is_finished_at_the_next_start(library):
+    async with library.store.engine.begin() as conn:
+        await conn.execute(text("ALTER TABLE documents DROP COLUMN own_groups"))
+        await conn.execute(text("ALTER TABLE documents ADD COLUMN own_groups BOOLEAN"))
+    await library.store.init()
+    assert {d.doc_id: d.own_groups for d in await library.store.list_documents()} == {
+        "a-1": False, "a-2": False, "b-1": True, "elsewhere": True}
+
+
+async def test_a_document_taken_out_of_its_dataset_stays_out(library):
+    """Databases from before datasets had another name kept the old number next to the new one."""
+    async with library.store.engine.begin() as conn:
+        await conn.execute(text(f"UPDATE documents SET application_id = {library.dataset.id} WHERE doc_id IN ('a-1', 'a-2')"))
+        await conn.execute(text("UPDATE documents SET dataset_id = 0 WHERE doc_id = 'a-2'"))
+    await library.store.init()
+    assert (await library.store.get_document("a-2")).dataset_id == library.dataset.id, "Carried over once"
+    for doc_id in ("a-1", "a-2"):
+        await service.move_document(library.store, library.vectors, library.registry, doc_id, 0, True)
+    await library.store.init()
+    assert [(await library.store.get_document(d)).dataset_id for d in ("a-1", "a-2")] == [0, 0]
 
 
 async def test_connectors_with_the_datasets_groups_follow_it(library):

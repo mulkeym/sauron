@@ -161,6 +161,8 @@ tr.inactive-row { opacity: 0.55; }
 .effect { border-left: 3px solid var(--accent); background: var(--bg-card-alt); padding: 0.75rem 1rem; margin: 1rem 0; border-radius: 0 4px 4px 0; }
 .effect p { margin: 0.25rem 0; color: var(--text); font-size: 0.9rem; }
 .effect ul { margin: 0.25rem 0 0.25rem 1.2rem; color: var(--text); font-size: 0.9rem; }
+.effect-box.htmx-request .effect { opacity: 0.35; }
+.effect-box.htmx-request::before { content: "Checking what this changes..."; font-size: 0.9rem; color: var(--text-secondary); }
 .effect .warn { color: var(--danger); }
 .document-editor > td:empty { display: none; }
 .document-editor:hover, .document-editor > td { background: var(--bg-card-alt); }

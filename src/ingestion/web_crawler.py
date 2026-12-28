@@ -122,13 +122,10 @@ def _extract_links(html: str, base_url: str, url_pattern: str = "") -> list[str]
     return list(links)
 
 
-async def connector_groups(connector, metadata_store) -> tuple[list[str], bool]:
-    """Who can use what a connector finds, and whether that is its dataset's choice."""
-    if connector.acl_groups or not connector.dataset_id:
-        return list(connector.acl_groups or []), False
-    dataset = await metadata_store.get_dataset(connector.dataset_id)
-    groups = list(dataset.default_acl_groups or []) if dataset else []
-    return groups, bool(groups)
+async def connector_groups(connector, metadata_store) -> tuple[list[str], list[str] | None]:
+    """Who can use what a connector finds, and which of that comes from its dataset."""
+    from src.datasets import service
+    return await service.connector_groups(metadata_store, connector)
 
 
 async def crawl_connector(connector, metadata_store, ingest_queue, vector_store, progress_callback=None) -> dict:
@@ -143,7 +140,7 @@ async def crawl_connector(connector, metadata_store, ingest_queue, vector_store,
     max_pages = connector.max_pages
     url_pattern = connector.url_pattern or ""
     download_types = connector.download_file_types or []
-    acl_groups, follows_dataset = await connector_groups(connector, metadata_store)
+    acl_groups, inherited_groups = await connector_groups(connector, metadata_store)
     category = connector.category or ""
     ds_id = connector.dataset_id
 
@@ -190,7 +187,7 @@ async def crawl_connector(connector, metadata_store, ingest_queue, vector_store,
             if _is_file_url(url, download_types):
                 await _download_and_ingest_file(
                     url, acl_groups, category, ds_id, ingest_queue, metadata_store,
-                    browser_page=browser_page, follows_dataset=follows_dataset,
+                    browser_page=browser_page, inherited_groups=inherited_groups,
                 )
                 files_downloaded += 1
                 pages_found += 1
@@ -254,7 +251,7 @@ async def crawl_connector(connector, metadata_store, ingest_queue, vector_store,
                 acl_groups=acl_groups, uploaded_by="web-crawler",
                 category=category, dataset_id=ds_id, source_url=url,
                 auto_categorize=not bool(category),
-                build_graph=True, follows_dataset=follows_dataset,
+                build_graph=True, inherited_groups=inherited_groups,
             )
             pages_ingested += 1
             logger.info(f"Crawled: {url} → {filename} ({len(markdown)} chars)")
@@ -298,7 +295,7 @@ async def crawl_connector(connector, metadata_store, ingest_queue, vector_store,
 
 
 async def _download_and_ingest_file(url, acl_groups, category, ds_id, ingest_queue, metadata_store, browser_page=None,
-                                    follows_dataset=False):
+                                    inherited_groups=None):
     """Download a file from a URL and queue it for ingestion.
 
     If browser_page is provided, uses in-page fetch for cookie-authenticated downloads.
@@ -337,6 +334,6 @@ async def _download_and_ingest_file(url, acl_groups, category, ds_id, ingest_que
         acl_groups=acl_groups, uploaded_by="web-crawler",
         category=category, dataset_id=ds_id, source_url=url,
         auto_categorize=not bool(category),
-        build_graph=True, follows_dataset=follows_dataset,
+        build_graph=True, inherited_groups=inherited_groups,
     )
     logger.info(f"Downloaded: {url} → {filename} ({len(resp.content)} bytes)")

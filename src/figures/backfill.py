@@ -74,6 +74,8 @@ async def backfill_figures(doc_id, source, metadata_store, vector_store):
                 await asyncio.to_thread(vector_store.delete_ids, previous)
             except Exception:
                 prepared.warnings.append("Older figure index rows could not be retired; search results remain deduplicated.")
+            from src.datasets.service import align_passages
+            await align_passages(metadata_store, vector_store, doc_id)
             return {"doc_id": doc_id, "stored": len(figures), "warnings": prepared.warnings}
         finally:
             store.discard(prepared.figure_staging)

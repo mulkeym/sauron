@@ -9,6 +9,8 @@ document.body.addEventListener('htmx:beforeRequest', event => {
     if (place) place.textContent = '';
 });
 function showDatasetError(event) {
+    // What the page said about the earlier choices no longer holds.
+    if (event.detail.elt.classList.contains('effect-box')) event.detail.elt.replaceChildren();
     const place = datasetError(event);
     if (!place) return;
     let message = 'That did not work. Please try again.';

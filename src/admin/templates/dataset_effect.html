@@ -13,6 +13,9 @@
     {% if own %}
     <p>{{ own | length }} document{{ " keeps its" if own | length == 1 else "s keep their" }} own groups: {% for doc in own[:5] %}{{ doc.filename }} ({{ doc.acl_groups | join(", ") or "nobody" }}){% if not loop.last %}, {% endif %}{% endfor %}{% if own | length > 5 %} and {{ own | length - 5 }} more{% endif %}.</p>
     {% endif %}
+    {% if undecided %}
+    <p class="warn">Choose who can use this dataset. Until then, a document can only be used by the groups it got from its category, if any.</p>
+    {% endif %}
     {% if nobody %}
     <p class="warn">Nobody will be able to use this dataset's documents, because no group is chosen.</p>
     {% endif %}

@@ -125,3 +125,13 @@ def test_delete_last_document_purges_knowledge_graph(client, auth_headers):
 
     assert resp.status_code == 200
     purge.assert_awaited_once_with(reason="all metadata documents deleted")
+
+
+def test_a_document_in_a_dataset_that_is_off_cannot_be_deleted_by_its_users(client, auth_headers):
+    store = AsyncMock()
+    store.get_document.return_value = MagicMock(doc_id="d1", filename="hidden.pdf", acl_groups=["finance"], dataset_id=7)
+    store.off_dataset_ids.return_value = {7}
+    with patch("src.api.routes_ingest.get_metadata_store", return_value=store):
+        resp = client.delete("/api/v1/documents/d1", headers=auth_headers)
+    assert resp.status_code == 404 and "hidden" not in resp.text
+    store.delete_document.assert_not_awaited()

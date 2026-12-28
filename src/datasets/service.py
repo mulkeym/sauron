@@ -9,6 +9,8 @@ taken away.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -22,8 +24,28 @@ _lock = asyncio.Lock()
 _BATCH = 200
 
 
+def version(record) -> str:
+    """Changes whenever a dataset's or document's name, groups or place does."""
+    parts = [getattr(record, name, None) for name in ("name", "description", "active", "category", "dataset_id", "own_groups")]
+    groups = record.default_acl_groups if hasattr(record, "default_acl_groups") else record.acl_groups
+    return hashlib.sha256(json.dumps([parts, sorted(groups or [])]).encode()).hexdigest()[:16]
+
+
+def _check(record, seen: str | None, **wanted) -> None:
+    """Refuse a change made on an old view of the record. Repeating one that stopped halfway is fine."""
+    def same(name, value):
+        now = getattr(record, name)
+        return set(now or []) == set(value or []) if name.endswith("acl_groups") else now == value
+    if seen is not None and seen != version(record) and not all(same(*item) for item in wanted.items()):
+        raise Outdated("This was changed since you opened it. Reload the page, check what it says now, and try again.")
+
+
 class DatasetError(Exception):
     """Something the person can put right. They are shown the text."""
+
+
+class Outdated(DatasetError):
+    """Someone else changed it in the meantime."""
 
 
 @dataclass
@@ -99,11 +121,24 @@ async def _changes(store, docs, targets) -> list[Change]:
     return changes
 
 
+def inherited_groups(dataset, groups) -> list[str] | None:
+    """What a new document gets from its dataset (nothing yet, if that has no groups). It
+    follows the dataset from then on. ``None`` if it was given other groups, or has no dataset."""
+    theirs = list(dataset.default_acl_groups or []) if dataset is not None else []
+    return theirs if dataset is not None and (not groups or set(groups) == set(theirs)) else None
+
+
+def _decides(dataset, groups) -> bool:
+    """A dataset that never had groups doesn't decide yet, so its documents keep theirs."""
+    return bool(groups or dataset.default_acl_groups)
+
+
 async def plan_dataset(store, dataset, groups, include_own=False) -> Plan:
     docs = [d for d in await store.list_documents() if d.dataset_id == dataset.id]
-    follows = {d.doc_id for d in docs if include_own or not d.own_groups}
-    targets = {d.doc_id: list(groups if d.doc_id in follows else d.acl_groups or []) for d in docs}
-    return Plan(targets, await _changes(store, docs, targets), [d for d in docs if d.doc_id not in follows],
+    own = [d for d in docs if d.own_groups and not include_own]
+    kept = {d.doc_id for d in (own if _decides(dataset, groups) else docs)}
+    targets = {d.doc_id: list(d.acl_groups or [] if d.doc_id in kept else groups) for d in docs}
+    return Plan(targets, await _changes(store, docs, targets), own,
                 len(docs), sum(len(t) for t in (await tables_of(store, targets)).values()))
 
 
@@ -131,6 +166,14 @@ async def _write_tables(session, tables, targets) -> None:
             ).values(acl_groups=targets[doc_id]))
 
 
+def _share_live(registry, tables, targets) -> None:
+    for doc_id, schemas in tables.items():
+        for schema in schemas:
+            live = registry.get_schema(schema.database, schema.table)
+            if live is not None:
+                live.acl_groups = list(targets[doc_id])
+
+
 async def _apply(store, vectors, registry, targets: dict[str, list[str]], record=None) -> None:
     """Give each document its groups in every place. ``record(session)`` adds to the same transaction."""
     docs = [d for d in await store.list_documents() if d.doc_id in targets]
@@ -144,16 +187,13 @@ async def _apply(store, vectors, registry, targets: dict[str, list[str]], record
         if record is not None:
             await record(session)
         await session.commit()
-    for doc_id, schemas in tables.items():
-        for schema in schemas:
-            live = registry.get_schema(schema.database, schema.table)
-            if live is not None:
-                live.acl_groups = list(targets[doc_id])
+    _share_live(registry, tables, targets)
     await _index(vectors, targets)
 
 
 async def save_dataset(store, vectors, registry, dataset_id: int, *, name: str, description: str,
-                       groups: list[str], active: bool, include_own: bool = False) -> Plan:
+                       groups: list[str], active: bool, include_own: bool = False, seen: str | None = None) -> Plan:
+    """``seen`` is the ``version`` a form showed. The save is refused if that is no longer the case."""
     name = name.strip()
     if not name:
         raise DatasetError("Give the dataset a name.")
@@ -161,6 +201,7 @@ async def save_dataset(store, vectors, registry, dataset_id: int, *, name: str, 
         dataset = await store.get_dataset(dataset_id)
         if dataset is None:
             raise LookupError("Dataset not found")
+        _check(dataset, seen, name=name, description=description.strip(), default_acl_groups=groups, active=active)
         if any(d.name == name and d.id != dataset_id for d in await store.list_datasets(active_only=False)):
             raise DatasetError(f'Another dataset is already called "{name}".')
         plan = await plan_dataset(store, dataset, groups, include_own)
@@ -169,7 +210,7 @@ async def save_dataset(store, vectors, registry, dataset_id: int, *, name: str, 
         async def record(session):
             await session.execute(update(Dataset).where(Dataset.id == dataset_id).values(
                 name=name, description=description.strip(), default_acl_groups=groups, active=active))
-            if include_own:
+            if include_own and _decides(dataset, groups):
                 await session.execute(update(DocumentRecord).where(DocumentRecord.dataset_id == dataset_id)
                                       .values(own_groups=False))
             # A connector without groups of its own uses the dataset's, whatever they are by then.
@@ -204,9 +245,11 @@ async def _dataset_of(store, dataset_id):
     return await store.get_dataset(dataset_id) if dataset_id else None
 
 
-async def set_document(store, vectors, registry, doc_id: str, *, groups: list[str] | None, own: bool | None = None, **fields):
+async def set_document(store, vectors, registry, doc_id: str, *, groups: list[str] | None, own: bool | None = None,
+                       seen: str | None = None, **fields):
     """Change one document. ``groups=None`` makes it use its dataset's groups again. ``own``
-    says it keeps its groups from now on, even if they are the dataset's at the moment."""
+    says it keeps its groups from now on, even if they are the dataset's at the moment.
+    ``seen`` is the ``version`` a form showed."""
     async with _lock:
         doc = await _document(store, doc_id)
         dataset = await _dataset_of(store, doc.dataset_id)
@@ -221,6 +264,7 @@ async def set_document(store, vectors, registry, doc_id: str, *, groups: list[st
             own = doc.own_groups
         else:
             own = dataset is not None and set(groups) != set(theirs)
+        _check(doc, seen, acl_groups=groups, own_groups=own, **fields)
 
         async def record(session):
             await session.execute(update(DocumentRecord).where(DocumentRecord.doc_id == doc_id)
@@ -239,10 +283,10 @@ async def _move_target(store, doc, dataset_id: int, keep_groups: bool):
 
 
 async def plan_move(store, doc_id: str, dataset_id: int, keep_groups: bool):
-    """What a move changes, and the dataset it goes to."""
+    """What a move changes, and the datasets it goes from and to."""
     doc = await _document(store, doc_id)
     dataset, groups, _ = await _move_target(store, doc, dataset_id, keep_groups)
-    return Plan({doc_id: groups}, await _changes(store, [doc], {doc_id: groups})), dataset
+    return Plan({doc_id: groups}, await _changes(store, [doc], {doc_id: groups})), await _dataset_of(store, doc.dataset_id), dataset
 
 
 async def move_document(store, vectors, registry, doc_id: str, dataset_id: int, keep_groups: bool):
@@ -259,10 +303,44 @@ async def move_document(store, vectors, registry, doc_id: str, dataset_id: int, 
         return await _document(store, doc_id)
 
 
-async def align_document(store, vectors, registry, doc_id: str) -> None:
-    """Loading a document can take minutes. If its dataset's groups changed meanwhile, use the new ones."""
+async def record_document(store, vectors, registry, *, doc_id: str, dataset_id: int, acl_groups: list[str],
+                          inherited: list[str] | None, **fields):
+    """The last step of loading a document: from here on, people can find it.
+
+    Loading can take minutes, and its passages and tables were stored with the groups of
+    when it began. If its dataset has other ones by now, they get those first.
+    ``inherited`` is what ``inherited_groups`` said then.
+    """
+    async with _lock:
+        dataset = await _dataset_of(store, dataset_id)
+        groups = list(acl_groups or [])
+        if dataset is not None and inherited is not None and (dataset.default_acl_groups or inherited):
+            groups = list(dataset.default_acl_groups or [])
+        if set(groups) != set(acl_groups or []):
+            await _index(vectors, {doc_id: groups})
+            tables = await tables_of(store, [doc_id])
+            async with store.session_factory() as session:
+                await _write_tables(session, tables, {doc_id: groups})
+                await session.commit()
+            _share_live(registry, tables, {doc_id: groups})
+        return await store.add_document(doc_id=doc_id, dataset_id=dataset_id, acl_groups=groups,
+                                        own_groups=dataset is not None and inherited is None, **fields)
+
+
+async def connector_groups(store, connector) -> tuple[list[str], list[str] | None]:
+    """Who can use what a connector finds, and its ``inherited_groups``."""
+    async with _lock:
+        connector = await store.get_web_connector(connector.id) or connector
+        groups = list(connector.acl_groups or [])
+        dataset = await _dataset_of(store, connector.dataset_id)
+        inherited = inherited_groups(dataset, groups)
+        return (groups if inherited is None else inherited), inherited
+
+
+async def align_passages(store, vectors, doc_id: str) -> None:
+    """For jobs that add passages to a document people already use. Its groups may have
+    changed while they ran."""
     async with _lock:
         doc = await store.get_document(doc_id)
-        dataset = await _dataset_of(store, doc.dataset_id) if doc is not None and not doc.own_groups else None
-        if dataset is not None and set(doc.acl_groups or []) != set(dataset.default_acl_groups or []):
-            await _apply(store, vectors, registry, {doc_id: list(dataset.default_acl_groups or [])})
+        if doc is not None:
+            await _index(vectors, {doc_id: list(doc.acl_groups or [])})

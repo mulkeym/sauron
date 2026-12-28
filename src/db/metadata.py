@@ -79,15 +79,13 @@ class MetadataStore:
                 ("dataset_id", "web_connectors", "INTEGER DEFAULT 0"),
                 ("summary", "documents", 'TEXT DEFAULT ""'),
                 ("metadata_tags", "documents", "TEXT DEFAULT '{}'"),
-                ("own_groups", "documents", "BOOLEAN DEFAULT FALSE"),
+                ("own_groups", "documents", "BOOLEAN"),  # empty until it is worked out below
             ]
-            added = set()
             for col, table, col_type in migrations:
                 try:
                     await conn.execute(text(f"SELECT {col} FROM {table} LIMIT 1"))
                 except Exception:
                     await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}"))
-                    added.add(col)
 
             # Migrate data from old applications table to datasets
             try:
@@ -102,22 +100,26 @@ class MetadataStore:
             except Exception:
                 pass  # applications table may not exist on fresh installs
 
-            # Copy application_id values to dataset_id for existing records
-            try:
-                await conn.execute(text("UPDATE documents SET dataset_id = application_id WHERE dataset_id = 0 AND application_id != 0"))
-                await conn.execute(text("UPDATE web_connectors SET dataset_id = application_id WHERE dataset_id = 0 AND application_id != 0"))
-            except Exception:
-                pass
+            # Carry application_id over to dataset_id, once. It is cleared, because a document
+            # that is taken out of its dataset later must not go back at the next start.
+            for table in ("documents", "web_connectors"):
+                try:
+                    await conn.execute(text(f"UPDATE {table} SET dataset_id = CASE WHEN dataset_id = 0 THEN application_id "
+                                            "ELSE dataset_id END, application_id = 0 WHERE application_id != 0"))
+                except Exception:
+                    pass  # only older databases have the column
 
-            if "own_groups" in added:
-                # Datasets now decide who can use their documents. One that is shared
-                # differently today keeps its groups, so nobody gains or loses a document.
+            # Datasets now decide who can use their documents. One that is shared differently
+            # today keeps its groups, so nobody gains or loses a document. SQLite adds a column
+            # at once, so an interrupted upgrade is finished here at the next start.
+            undecided = (await conn.execute(select(DocumentRecord.doc_id, DocumentRecord.dataset_id, DocumentRecord.acl_groups)
+                                            .where(DocumentRecord.own_groups.is_(None)))).all()
+            if undecided:
                 defaults = {row.id: set(row.default_acl_groups or []) for row in
                             await conn.execute(select(Dataset.id, Dataset.default_acl_groups))}
-                rows = await conn.execute(select(DocumentRecord.doc_id, DocumentRecord.dataset_id, DocumentRecord.acl_groups))
-                for row in rows.all():
-                    if row.dataset_id in defaults and set(row.acl_groups or []) != defaults[row.dataset_id]:
-                        await conn.execute(update(DocumentRecord).where(DocumentRecord.doc_id == row.doc_id).values(own_groups=True))
+                for row in undecided:
+                    own = row.dataset_id in defaults and set(row.acl_groups or []) != defaults[row.dataset_id]
+                    await conn.execute(update(DocumentRecord).where(DocumentRecord.doc_id == row.doc_id).values(own_groups=own))
 
     async def add_document(
         self,

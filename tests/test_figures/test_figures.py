@@ -362,6 +362,12 @@ async def test_http_authorization_and_admin_page(tmp_path, figures_root, monkeyp
             assert 'diagram-search' in page.text
             response = await client.get('/admin/api/figure-documents/doc-1/figures/' + record.figure_id + '/content')
             assert response.content.startswith(storage.PNG)
+            # Only the admin pages show the pictures of a dataset that is off.
+            hidden = await ms.add_dataset("Off", "off")
+            await ms.update_document("doc-1", dataset_id=hidden.id)
+            monkeypatch.setattr(ms, "off_dataset_ids", AsyncMock(return_value={hidden.id}))
+            assert (await client.get(path, headers={"X-API-Key": "test-key-1", "Authorization": "Bearer " + token})).status_code == 404
+            assert (await client.get('/admin/api/figure-documents/doc-1/figures/' + record.figure_id + '/content')).status_code == 200
     finally:
         await ms.engine.dispose()
 

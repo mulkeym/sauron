@@ -149,6 +149,9 @@ async def test_moving_into_a_dataset_that_is_off_says_so(page):
     await page.save(active=False)
     effect = (await page.client.post("/admin/api/documents/elsewhere/move/preview", data={"dataset_id": page.dataset.id})).text
     assert "is off" in words(effect)
+    # And the other way round: nobody's groups change, but answers can use it again.
+    effect = words((await page.client.post("/admin/api/documents/a-1/move/preview", data={"dataset_id": 0})).text)
+    assert "answers can use it again" in effect and "changes nobody's access" not in effect
 
 
 async def test_the_documents_page_keeps_tables_and_ownership_right(page):
@@ -172,11 +175,13 @@ async def test_uploads_without_groups_follow_the_dataset(page, monkeypatch):
     queue = IngestQueue()
     monkeypatch.setattr(queue, "start_worker", AsyncMock())
     monkeypatch.setattr(routes, "ingest_queue", queue)
-    for groups in ("", "legal"):
+    empty = await page.store.add_dataset("New", "new")
+    for groups, dataset in (("", page.dataset), ("ops", page.dataset), ("legal", page.dataset), ("", empty)):
         await page.client.post("/admin/api/documents/upload", files={"files": ("x.txt", b"hello")},
-                               data={"dataset_id": page.dataset.id, "acl_groups": groups})
+                               data={"dataset_id": dataset.id, "acl_groups": groups})
     jobs = sorted(queue.list_jobs(), key=lambda j: j.created_at)
-    assert [(j.acl_groups, j.follows_dataset) for j in jobs] == [(["ops"], True), (["legal"], False)]
+    assert [(j.acl_groups, j.inherited_groups) for j in jobs] == [
+        (["ops"], ["ops"]), (["ops"], ["ops"]), (["legal"], None), ([], [])]
 
 
 async def test_a_loaded_document_gets_the_groups_its_dataset_has_by_then(page, monkeypatch, tmp_path):
@@ -203,11 +208,45 @@ async def test_a_loaded_document_gets_the_groups_its_dataset_has_by_then(page, m
     upload.write_text("Uplinks are redundant. " * 30)
     job = queue.get_job(queue.enqueue("late.txt", str(upload), ["ops"], "t", category="uncategorized",
                                       dataset_id=page.dataset.id, auto_categorize=False, build_graph=False,
-                                      follows_dataset=True))
+                                      inherited_groups=["ops"]))
     await queue._process_job(job, page.vectors, page.store)
     assert changed and not job.error
     assert await page.groups_of(job.doc_id) == ["engineering"]
     assert not (await page.store.get_document(job.doc_id)).own_groups
+
+
+async def test_saving_a_form_that_is_out_of_date_is_refused(page):
+    from bs4 import BeautifulSoup
+
+    async def seen(url):
+        return BeautifulSoup((await page.client.get(url)).text, "html.parser").find("input", {"name": "seen"})["value"]
+    row, access = "/admin/api/documents/a-1/edit", "/admin/api/documents/a-1/access"
+    old = {"dataset": await seen(page.url), "row": await seen(row), "access": await seen(access)}
+    await page.save(["engineering"])
+    for reply in (await page.client.post(page.api, data={**FORM, "groups": ["ops"], "seen": old["dataset"]}),
+                  await page.client.put("/admin/api/documents/a-1", data={"category": "x", "acl_groups": "ops", "seen": old["row"]}),
+                  await page.client.post(access, data={"mode": "own", "groups": ["ops"], "seen": old["access"]})):
+        assert reply.status_code == 409 and "Reload" in reply.json()["detail"]
+    assert await page.groups_of("a-1") == ["engineering"]
+    reply = await page.client.put("/admin/api/documents/a-1", data={"category": "x", "acl_groups": "engineering", "seen": await seen(row)})
+    assert reply.status_code == 200
+
+
+async def test_editing_a_connector_keeps_it_in_a_dataset_that_is_off(page):
+    from bs4 import BeautifulSoup
+    await page.store.add_web_connector(name="w", base_url="https://w.example", dataset_id=page.dataset.id, acl_groups=[])
+    await page.save(active=False)
+    html = BeautifulSoup((await page.client.get("/admin/connectors")).text, "html.parser")
+    chosen = [o.text for select in html.find_all("select", {"name": "dataset_id"}) for o in select.find_all("option", selected=True)]
+    assert chosen == ["WAN (off)"]
+
+
+async def test_documents_wait_for_a_dataset_without_groups(page):
+    empty = await page.store.add_dataset("New", "new")
+    await page.add("n-1", ["finance"], dataset=empty.id, own_groups=False)
+    text = words((await page.client.get(f"/admin/datasets/{empty.id}")).text)
+    assert "finance, until you choose who can use the dataset" in text
+    assert "Choose who can use this dataset" in text and "loses access" not in text
 
 
 async def test_connectors_without_groups_store_none(page):
@@ -224,9 +263,16 @@ async def test_connectors_without_groups_store_none(page):
 async def test_crawled_pages_take_the_datasets_groups(page):
     from src.ingestion.web_crawler import connector_groups
     connector = await page.store.add_web_connector(name="w", base_url="https://w.example", dataset_id=page.dataset.id, acl_groups=[])
-    assert await connector_groups(connector, page.store) == (["ops"], True)
-    connector.acl_groups = ["legal"]
-    assert await connector_groups(connector, page.store) == (["legal"], False)
+    assert await connector_groups(connector, page.store) == (["ops"], ["ops"])
+    await page.store.update_web_connector(connector.id, acl_groups=["legal"])
+    assert await connector_groups(connector, page.store) == (["legal"], None)
+    # Connectors used to get a copy of the dataset's groups. That isn't a choice of their own,
+    # also when the dataset changes just before the crawl looks.
+    await page.store.update_web_connector(connector.id, acl_groups=["ops"])
+    copied = await page.store.get_web_connector(connector.id)
+    assert await connector_groups(copied, page.store) == (["ops"], ["ops"])
+    await page.save(["engineering"])
+    assert await connector_groups(copied, page.store) == (["engineering"], ["engineering"])
 
 
 async def test_api_uploads_follow_the_dataset_too(page, monkeypatch):
@@ -235,6 +281,18 @@ async def test_api_uploads_follow_the_dataset_too(page, monkeypatch):
     monkeypatch.setattr(routes_ingest, "get_metadata_store", lambda: page.store)
     user = SimpleNamespace(groups=["mine"])
     resolve = routes_ingest._resolve_ingest_groups
-    assert await resolve("[]", page.dataset.id, user) == (["ops"], True)
-    assert await resolve('["legal"]', page.dataset.id, user) == (["legal"], False)
-    assert await resolve("[]", 0, user) == (["mine"], False)
+    assert await resolve("[]", page.dataset.id, user) == (["ops"], ["ops"])
+    assert await resolve('["legal"]', page.dataset.id, user) == (["legal"], None)
+    assert await resolve('["ops"]', page.dataset.id, user) == (["ops"], ["ops"])
+    assert await resolve("[]", 0, user) == (["mine"], None)
+    empty = await page.store.add_dataset("New", "new")
+    assert await resolve("[]", empty.id, user) == (["mine"], [])
+
+
+async def test_what_is_inside_a_form_does_not_take_over_its_htmx_settings(page):
+    """htmx hands a form's settings down. The preview must not get the form's "show nothing"."""
+    from bs4 import BeautifulSoup
+    for url in (page.url, "/admin/api/documents/a-1/move"):
+        form = next(f for f in BeautifulSoup((await page.client.get(url)).text, "html.parser").find_all("form", {"hx-swap": "none"})
+                    if f.find(attrs={"hx-post": True}))
+        assert form.get("hx-disinherit") == "*", url

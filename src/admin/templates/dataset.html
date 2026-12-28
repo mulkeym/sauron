@@ -7,7 +7,8 @@
 
 <div class="settings-section">
     <h2>Settings</h2>
-    <form id="dataset-form" hx-post="/admin/api/datasets/{{ dataset.id }}" hx-swap="none" hx-disabled-elt="find button[type=submit]" autocomplete="off">
+    <form id="dataset-form" hx-post="/admin/api/datasets/{{ dataset.id }}" hx-swap="none" hx-disinherit="*" hx-disabled-elt="find button[type=submit]" autocomplete="off">
+        <input type="hidden" name="seen" value="{{ version }}">
         <div class="form-row">
             <div class="form-group">
                 <label for="name">Name</label>
@@ -31,7 +32,7 @@
             <label class="switch-row"><input type="checkbox" name="include_own" value="on"> <span>Also use these groups for the {{ own | length }} document{{ "" if own | length == 1 else "s" }} that {{ "has its" if own | length == 1 else "have their" }} own.</span></label>
         </div>
         {% endif %}
-        <div id="effect" aria-live="polite" hx-post="/admin/api/datasets/{{ dataset.id }}/preview" hx-trigger="change from:#dataset-form" hx-include="#dataset-form" hx-sync="this:replace">
+        <div id="effect" class="effect-box" aria-live="polite" hx-post="/admin/api/datasets/{{ dataset.id }}/preview" hx-trigger="change from:#dataset-form" hx-include="#dataset-form" hx-sync="this:replace">
             {% include "dataset_effect.html" %}
         </div>
         <button type="submit">Save</button> <span class="htmx-indicator">Saving...</span>
@@ -48,7 +49,7 @@
     <tbody id="document-{{ doc.doc_id }}">
         <tr>
             <td>{{ doc.filename }}</td>
-            <td>{% if doc.own_groups %}<span class="badge own">Own groups</span> {{ doc.acl_groups | join(", ") or "nobody" }}{% else %}Same as dataset{% endif %}</td>
+            <td>{% if doc.own_groups %}<span class="badge own">Own groups</span> {{ doc.acl_groups | join(", ") or "nobody" }}{% elif doc.acl_groups and not chosen %}{{ doc.acl_groups | join(", ") }}, until you choose who can use the dataset{% else %}Same as dataset{% endif %}</td>
             <td>{{ own_tables | length }} table{{ "" if own_tables | length == 1 else "s" }}</td>
             <td>{{ doc.created_at.strftime('%Y-%m-%d') if doc.created_at else '—' }}</td>
             <td>

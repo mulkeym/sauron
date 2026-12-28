@@ -45,7 +45,7 @@ async def ingest_document(
     auto_categorize=False,
     original_filename="",
     dataset_id=None,
-    follows_dataset=False,
+    inherited_groups=None,
 ):
     doc_id = str(uuid.uuid4())
     prepared = await extract_in_worker(Path(file_path), original_filename or Path(file_path).name)
@@ -216,7 +216,10 @@ async def ingest_document(
         from src.sources.storage import OriginalStore
         import asyncio
         await asyncio.to_thread(OriginalStore().retain, file_path, doc_id, content_hash, parsed.filename)
-        await metadata_store.add_document(
+        from src.api.routes_ingest import get_schema_registry
+        from src.datasets.service import record_document
+        await record_document(
+            metadata_store, vector_store, get_schema_registry(), inherited=inherited_groups,
             doc_id=doc_id,
             filename=parsed.filename,
             doc_type=parsed.doc_type,
@@ -226,12 +229,7 @@ async def ingest_document(
             category=category, content_hash=content_hash,
             dataset_id=dataset_id or 0,
             metadata_tags={"document_identity": parsed.metadata.get("document_identity", {}), "ingestion_warnings": prepared.warnings},
-            own_groups=False if follows_dataset else None,
         )
-        if follows_dataset:
-            from src.api.routes_ingest import get_schema_registry
-            from src.datasets.service import align_document
-            await align_document(metadata_store, vector_store, get_schema_registry(), doc_id)
         # (Spreadsheet structured ingest + de-dup happened in the chunking loop above.)
         # Ensure category exists in categories table
         if category and category != "uncategorized":

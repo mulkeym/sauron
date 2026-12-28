@@ -1,8 +1,12 @@
+{% set back = source and not source.active and (not dataset or dataset.active) %}
 <div class="effect">
     {% if effects %}
     <ul>{% for line in effects %}<li>{{ line }}</li>{% endfor %}</ul>
-    {% else %}
+    {% elif not back %}
     <p>Moving it changes nobody's access.</p>
+    {% endif %}
+    {% if back %}
+    <p class="warn">{{ source.name }} is off. After the move, answers can use it again, for {{ groups | join(", ") or "nobody" }}.</p>
     {% endif %}
     {% if dataset and not dataset.active %}
     <p class="warn">{{ dataset.name }} is off, so answers won't use this document until you turn {{ dataset.name }} on.</p>

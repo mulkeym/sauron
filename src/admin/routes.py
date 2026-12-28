@@ -204,7 +204,7 @@ async def connectors_page(request: Request):
         return redirect
     store = get_metadata_store()
     connectors = await store.list_web_connectors(active_only=False)
-    apps = await store.list_datasets()
+    apps = await store.list_datasets(active_only=False)
     return templates.TemplateResponse(request, "connectors.html", {"connectors": connectors, "datasets": apps, "active": "connectors"})
 
 
@@ -577,6 +577,7 @@ async def delete_hint_route(hint_id: int):
 
 
 async def _document_row(request: Request, doc_id: str, editing: bool = False, saved: bool = False):
+    from src.datasets.service import version
     store = get_metadata_store()
     doc = await store.get_document(doc_id)
     if doc is None:
@@ -584,7 +585,7 @@ async def _document_row(request: Request, doc_id: str, editing: bool = False, sa
     dataset = await store.get_dataset(doc.dataset_id) if doc.dataset_id else None
     return templates.TemplateResponse(request, "document_row.html", {
         "doc": doc, "dataset_of": {dataset.id: dataset} if dataset else {}, "editing": editing, "saved": saved,
-        "categories": [c.name for c in await store.list_categories()] if editing else []})
+        "version": version(doc), "categories": [c.name for c in await store.list_categories()] if editing else []})
 
 
 @router.get("/api/documents/{doc_id}/edit")
@@ -598,12 +599,15 @@ async def document_row(request: Request, doc_id: str):
 
 
 @router.put("/api/documents/{doc_id}")
-async def update_document(request: Request, doc_id: str, category: str = Form(""), acl_groups: str = Form("")):
-    from src.datasets.service import set_document
+async def update_document(request: Request, doc_id: str, category: str = Form(""), acl_groups: str = Form(""),
+                          seen: str | None = Form(None)):
+    from src.datasets.service import Outdated, set_document
     groups = [g.strip() for g in acl_groups.split(",") if g.strip()]
     try:
         await set_document(get_metadata_store(), get_vector_store(), get_schema_registry(), doc_id,
-                           groups=groups, category=category or "uncategorized")
+                           groups=groups, category=category or "uncategorized", seen=seen)
+    except Outdated as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
     except LookupError:
         raise HTTPException(status_code=404, detail="Document not found") from None
     except Exception:
@@ -1469,11 +1473,10 @@ async def bulk_upload(
     do_build_graph = build_graph == "true"
 
     # Without groups of its own, a document has its dataset's and follows them.
-    follows_dataset = False
-    if dataset_id > 0 and not groups:
-        dataset = await get_metadata_store().get_dataset(dataset_id)
-        if dataset and dataset.default_acl_groups:
-            groups, follows_dataset = list(dataset.default_acl_groups), True
+    from src.datasets.service import inherited_groups
+    dataset = await get_metadata_store().get_dataset(dataset_id) if dataset_id > 0 else None
+    inherited = inherited_groups(dataset, groups)
+    groups = groups if inherited is None else inherited
 
     # Start the queue worker if not running
     await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
@@ -1486,7 +1489,7 @@ async def bulk_upload(
             filename=file.filename, file_path=str(tmp_path),
             acl_groups=groups, uploaded_by="admin",
             category=category, dataset_id=dataset_id,
-            auto_categorize=do_auto_cat, build_graph=do_build_graph, follows_dataset=follows_dataset,
+            auto_categorize=do_auto_cat, build_graph=do_build_graph, inherited_groups=inherited,
         )
         job_ids.append((file.filename, job_id))
 
@@ -2832,6 +2835,7 @@ async def backfill_metadata():
         from src.ingestion.embedder import embed_texts
         vs = get_vector_store()
         from src.retrieval.models import ChunkMetadata
+        from src.datasets.service import align_passages
 
         for i, doc in enumerate(missing):
             try:
@@ -2859,6 +2863,7 @@ async def backfill_metadata():
                             category=doc.category, chunk_size_tier="summary",
                         )
                         await asyncio.to_thread(vs.upsert, texts=[doc_context], vectors=vectors, metadatas=[meta])
+                        await align_passages(store, vs, doc.doc_id)
             except Exception as e:
                 logging.getLogger(__name__).warning(f"Backfill failed for {doc.filename}: {e}")
 
