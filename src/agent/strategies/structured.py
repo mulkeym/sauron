@@ -475,6 +475,17 @@ def _generate_run_fit(con, question: str, schemas, *, hints=None, generate_fn=No
     raise exc
 
 
+UNREAD_COLUMNS = "The table also has these columns, but this query did not read them"
+
+
+def _unread_columns(sql: str, rows: list[dict], schemas) -> list[str]:
+    """Columns of the queried tables that the query neither returned nor used. A query reads
+    only what the question needs, so without this an answer can call the rest unknown."""
+    returned = set(rows[0]) if rows else set()
+    names = dict.fromkeys(c.name for s in schemas for c in s.columns)
+    return [n for n in names if n not in returned and not re.search(rf"(?i)\b{re.escape(n)}\b", sql)]
+
+
 def run_structured_lookup(question: str, schemas, query_type: str,
                           gate: list | None = None, generate_fn=None, hints=None) -> StructuredLookupTrace:
     """Generate + run SQL (with the bounded repair loop) and capture a full trace.
@@ -498,6 +509,8 @@ def run_structured_lookup(question: str, schemas, query_type: str,
         # Carry the meaning of the queried table(s) forward to the synthesizer.
         referenced = [s for s in schemas if s.table in fit.sql] or list(schemas)
         trace.schema_context = schema_context_for_synthesis(referenced, hints=hints)
+        if fit.rows and (unread := _unread_columns(fit.sql, fit.rows, referenced)):
+            trace.schema_context += f"\n\n{UNREAD_COLUMNS}: " + ", ".join(unread)
         trace.status = "ran"
         trace.rows = fit.rows
         trace.row_count = len(fit.rows)

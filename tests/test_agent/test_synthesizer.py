@@ -74,6 +74,21 @@ def test_build_synthesis_context_includes_sql_block():
     assert "23440" in ctx
 
 
+@pytest.mark.parametrize("unread", ["role, site", ""])
+def test_only_an_answer_from_a_partly_read_table_gets_the_rule_for_it(unread):
+    """The rule keeps an answer from calling the other columns unknown. Other answers don't need it."""
+    from src.agent.strategies.structured import UNREAD_COLUMNS
+    from src.agent.synthesizer import UNREAD_RULE
+    reference = "Table devices" + (f"\n\n{UNREAD_COLUMNS}: {unread}" if unread else "")
+    state = AgentState(
+        question="How many ports?", user_groups=["finance"], query_type=QueryType.ANALYTICAL,
+        retrieved_chunks=[], sql_results=[{"ports": 48}],
+        structured_trace={"status": "ran", "sql": "SELECT ports FROM devices", "schema_context": reference})
+    with patch("src.agent.synthesizer.generate", return_value="STATUS: answer\n\n48 ports [E1].") as generate:
+        synthesize_answer(state)
+    assert (UNREAD_RULE in generate.call_args_list[0].kwargs["system_prompt"]) is bool(unread)
+
+
 def test_build_citations_preserves_distinct_passages():
     from src.agent.synthesizer import build_citations
     state = AgentState(

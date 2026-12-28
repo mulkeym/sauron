@@ -34,6 +34,29 @@ def test_structured_sql_rows_generates_and_runs(tmp_path, monkeypatch):
     assert len(rows) == 4
 
 
+def _lookup(schema, monkeypatch, sql):
+    monkeypatch.setattr(structured, "generate", lambda **kw: sql)
+    return structured.run_structured_lookup("pay", [schema], "analytical")
+
+
+def test_columns_the_query_did_not_read_are_named(tmp_path, monkeypatch):
+    """An answer said that a switch's role was unknown, because only its ports were looked up."""
+    schema, _ = _pay_schema_and_db(tmp_path, monkeypatch)
+    trace = _lookup(schema, monkeypatch, f'SELECT grade FROM "{schema.table}" LIMIT 1')
+    assert trace.schema_context.endswith("The table also has these columns, but this query did not read them: step, salary")
+
+
+@pytest.mark.parametrize("sql", [
+    'SELECT * FROM "{t}"',
+    'SELECT grade, salary FROM "{t}" WHERE step = 5',
+    'SELECT grade, MAX(salary) AS top FROM "{t}" WHERE "step" > 1 GROUP BY grade',
+])
+def test_columns_the_query_used_are_not_called_unread(tmp_path, monkeypatch, sql):
+    schema, _ = _pay_schema_and_db(tmp_path, monkeypatch)
+    trace = _lookup(schema, monkeypatch, sql.format(t=schema.table))
+    assert trace.rows and "did not read" not in trace.schema_context
+
+
 def test_generate_run_fit_caps_schema_prompt_budget(tmp_path, monkeypatch):
     """The SQL-generation schema prompt must be rendered with the configured
     hard char budget, so it can never overflow the model context."""

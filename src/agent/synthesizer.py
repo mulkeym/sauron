@@ -23,6 +23,11 @@ For procedures, commands or direction questions, include quoted original support
 In an answer, state evidence gaps or conflicts. Never invent missing facts.
 For feature questions, summarize documented characteristics without inventing an unstated comparison."""
 
+# Added only when a table was read in part (see UNREAD_COLUMNS).
+UNREAD_RULE = ("The table has the columns listed as not read by a query. Don't mention them unless the question asks for one; "
+               "then say only that it was not looked up, never that the source doesn't have it. Say that the source doesn't "
+               "have something only if the question asks for it and neither a column nor another passage holds it.")
+
 FORMAT_REPAIR = "Follow the response format exactly. An answer needs cited Markdown; an abstention has no body."
 QUOTE_REPAIR = ("Correct unsupported quotations and literal commands using their cited original passages. "
                 "Apply the same selected evidence policy and quoted-support requirements above.")
@@ -86,12 +91,14 @@ def _filter_relevant_chunks(chunks, question):
     return synthetic + filtered
 
 
-def get_system_prompt(answer_profile=None, *, technical_intent="", repair="", question=""):
+def get_system_prompt(answer_profile=None, *, technical_intent="", repair="", question="", partly_read_table=False):
     from src.agent.profiles import active_snapshot, AnswerProfile, response_policy
     from src.agent.strategies.technical import GUIDANCE
     snapshot = answer_profile or active_snapshot()
     profile = AnswerProfile.model_validate(snapshot["config"])
     parts = [SYSTEM_PROMPT, "Response policy:\n" + response_policy(profile)]
+    if partly_read_table:
+        parts.append(UNREAD_RULE)
     from src.figures.service import image_policy
     if image_policy(question, snapshot):
         parts.append("When a supplied figure passage directly helps explain the answer, discuss and cite it "
@@ -223,13 +230,16 @@ def synthesize_answer(state: AgentState) -> dict:
     activity = state.get("activity") or (lambda name, detail=None: None)
     if state.get("activity"):
         generation_kwargs = {**generation_kwargs, "on_text": lambda text: activity("draft", {"text": text})}
+    from src.agent.strategies.structured import UNREAD_COLUMNS
+    table = (state.get("structured_trace") or {}).get("schema_context") or ""
+    partly_read = bool(state.get("sql_results")) and UNREAD_COLUMNS in table
     if not pack.context:
         result = _insufficient_evidence(pack)
     else:
         activity("found", {"passages": len(pack.citations), "documents": list(dict.fromkeys(
             c.filename for c in pack.citations if c.doc_id not in COMBINED))})
         answer = generate(
-            system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, question=state["question"]),
+            system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, question=state["question"], partly_read_table=partly_read),
             user_prompt=USER_PROMPT_TEMPLATE.format(context=pack.model_context or pack.context, question=synthesis_question(state)),
             max_tokens=settings.llm_max_output_tokens, **generation_kwargs,
         )
@@ -267,7 +277,7 @@ def synthesize_answer(state: AgentState) -> dict:
             logger.warning("Retrying synthesis after %s", reason)
             activity("rewriting", {"reason": reason})
             answer = generate(
-                system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, repair=repair, question=state["question"]),
+                system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, repair=repair, question=state["question"], partly_read_table=partly_read),
                 user_prompt=USER_PROMPT_TEMPLATE.format(
                     context=pack.model_context or pack.context, question=synthesis_question(state)),
                 max_tokens=settings.llm_max_output_tokens, **generation_kwargs,
