@@ -463,7 +463,7 @@ ENV SAURON_PREFETCH_INSECURE_SSL=${SAURON_PREFETCH_INSECURE_SSL} \
     HF_HOME=/opt/models/huggingface \
     TRANSFORMERS_CACHE=/opt/models/huggingface/hub \
     HUGGINGFACE_HUB_CACHE=/opt/models/huggingface/hub \
-    SENTENCE_TRANSFORMERS_HOME=/opt/models/sentence_transformers \
+    SENTENCE_TRANSFORMERS_HOME=/opt/models/huggingface/hub \
     TIKTOKEN_CACHE_DIR=/app/.cache/tiktoken
 
 # Optional pre-seeded HF hub cache from build context (for true air-gap builds).
@@ -475,6 +475,8 @@ COPY hf-cache/ /opt/models/huggingface/
 COPY tiktoken-cache/ /app/.cache/tiktoken/
 
 COPY tests/fixtures/pdf/tiny_smoke.pdf tests/fixtures/pdf/tiny_smoke.pdf
+# The models' versions and the files to fetch.
+COPY docker/models.json docker/models.json
 # HF_ENDPOINT and the hf_token secret apply only to this RUN (bake). Prefer an
 # Artifactory remote URL when public huggingface.co is blocked or slow.
 # Do not export empty HF_ENDPOINT= — hub treats that as a blank base URL and fails.
@@ -597,7 +599,7 @@ ENV LANCEDB_PATH=/app/data/lancedb \
     HF_HOME=/opt/models/huggingface \
     TRANSFORMERS_CACHE=/opt/models/huggingface/hub \
     HUGGINGFACE_HUB_CACHE=/opt/models/huggingface/hub \
-    SENTENCE_TRANSFORMERS_HOME=/opt/models/sentence_transformers \
+    SENTENCE_TRANSFORMERS_HOME=/opt/models/huggingface/hub \
     TIKTOKEN_CACHE_DIR=/app/.cache/tiktoken \
     HOME=/home/nonroot
 

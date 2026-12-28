@@ -45,6 +45,13 @@ site = pathlib.Path(importlib.util.find_spec("cv2").origin).parents[1]
 bundled = [f.name for d in site.glob("*.libs") for f in d.iterdir()]
 outdated = [n for n in bundled if re.search(r"^lib(ssl|crypto)\b.*\.so\.1\.|^libav(codec|format|filter|util|device)\b|^libQt5|^libjpeg\b.*\.so\.62\.[0-2]\.", n)]
 assert not outdated, f"outdated bundled native libraries: {outdated}"
+# One copy of each model, without the formats that are never loaded.
+models = [f for f in pathlib.Path("/opt/models").rglob("*") if f.is_file() and not f.is_symlink()]
+unused = [str(f) for f in pathlib.Path("/opt/models").rglob("*") if re.search(r"/openvino/|/flax_model|\.msgpack$|/pytorch_model\.bin$|/onnx/", str(f))]
+assert not unused, f"model files that are never loaded: {unused}"
+size = sum(f.stat().st_size for f in models)
+print(f"models: {size / 1e9:.2f} GB")
+assert size < 1.5e9, "the models are larger than expected: is one stored twice?"
 '
 # The offline embedding model (remote code via transformers' module cache)
 # must load as the unprivileged user. Batched with a longer text, a short one
