@@ -98,14 +98,19 @@ direct final-filesystem scan before they are treated as genuine or suppressed.
 
 ### 4. The build is not dependency-reproducible
 
-`requirements.lock.txt` is not consumed by the Dockerfile. The build installs
+> Solved in December 2026: the image installs exactly `requirements.lock.txt`,
+> checked by checksum, and the pipeline compares the finished image with it. A
+> weekly and a daily workflow keep the versions current. See "Library versions
+> and updates" in the [README](../README.md).
+
+`requirements.lock.txt` was not consumed by the Dockerfile. The build installed
 from `requirements.txt` plus minimum-version constraints, so the resulting
-image can change without a repository change. For example, the checked-in lock
+image could change without a repository change. For example, the checked-in lock
 listed an older cryptography package while the reviewed image resolved a newer,
 non-vulnerable release.
 
-This behavior can pick up security fixes automatically, but it prevents exact
-reproduction and makes scan-to-source reconciliation difficult.
+This behavior could pick up security fixes automatically, but it prevented exact
+reproduction and made scan-to-source reconciliation difficult.
 
 ### 5. Dockerfile misconfiguration findings
 
@@ -140,7 +145,7 @@ preserved:
 - [ ] Rescan the immutable image digest, never only `latest`.
 - [ ] Record Trivy version, vulnerability DB update time, image digest, target
       platform, and scan flags with every report.
-- [ ] Generate a Trivy-native CycloneDX/SPDX SBOM from the final image.
+- [x] Generate a Trivy-native CycloneDX/SPDX SBOM from the final image.
 - [ ] Compare the native SBOM with the BuildKit SBOM and resolve pathless
       `msgpack` and `setuptools` entries.
 - [ ] Produce two summaries: the complete report and the subset with vendor
@@ -160,8 +165,8 @@ Acceptance criteria:
 - [ ] Add an explicit `msgpack>=1.2.1` security floor.
 - [ ] Set the cryptography floor to the reviewed secure major version and run
       authentication/CA compatibility tests.
-- [ ] Generate a Linux/amd64 runtime lock file and make Docker consume it.
-- [ ] Ensure CPU Torch wheels remain sourced from the approved CPU repository.
+- [x] Generate a Linux/amd64 runtime lock file and make Docker consume it.
+- [x] Ensure CPU Torch wheels remain sourced from the approved CPU repository.
 - [ ] Run `pip check`, `pip-audit`, Trivy, unit tests, and the air-gapped smoke
       test against the resulting image.
 
@@ -241,9 +246,10 @@ Modify `.github/workflows/docker-publish.yml` to implement:
 - [ ] SARIF upload to GitHub code scanning when repository settings permit.
 - [ ] Push only after the pre-publish gate succeeds.
 - [ ] A post-publish scan by immutable digest.
-- [ ] A scheduled scan so newly disclosed CVEs are detected without a source
+- [x] A scheduled scan so newly disclosed CVEs are detected without a source
       commit.
-- [ ] A scheduled base-digest and dependency-lock update process.
+- [x] A scheduled dependency-lock update process.
+- [ ] A scheduled base-digest update process.
 
 For the air-gapped enterprise pipeline:
 

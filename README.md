@@ -438,7 +438,8 @@ git clone https://github.com/mulkeym/sauron.git
 cd sauron
 python3.13 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt -c constraints-security.txt
+# For the tests: pip install -r requirements-test.txt && python -m pytest
 
 # Configure
 cp .env.example .env
@@ -493,10 +494,16 @@ runtime never calls Hugging Face:
 | Model | Purpose |
 |-------|---------|
 | `nomic-ai/nomic-embed-text-v1` | Local embeddings |
+| `nomic-ai/nomic-bert-2048` | Program code that the embedding model runs |
 | `cross-encoder/ms-marco-MiniLM-L-6-v2` | App reranker |
 | `cross-encoder/ms-marco-TinyBERT-L-6` | LanceDB CrossEncoder default |
 | `unstructuredio/yolo_x_layout` | PDF hi_res layout (YOLOX) |
 | `microsoft/table-transformer-structure-recognition` | PDF tables |
+
+`docker/models.json` fixes the version of each model and names the files to
+download. A model of your own (`EMBEDDING_MODEL_NAME` or `RERANK_MODEL` as a
+build argument) should be added there. Otherwise the build takes its newest
+version with all its files, and says so in the log.
 
 **Artifactory / corporate HF proxy** (recommended on work networks): set in `.env`
 before `docker compose build`:
@@ -514,12 +521,18 @@ BuildKit secret, so it is never stored in image layers, history or provenance.
 Without Compose: `docker buildx build --secret id=hf_token,env=HF_TOKEN .`
 In CI, set the optional `HF_TOKEN` repository secret.
 
-If the hub is fully unreachable, pre-seed `hf-cache/` on a connected machine:
+If the hub is fully unreachable, fill `hf-cache/` on a connected machine and
+copy it over before the build. It needs the versions in `docker/models.json`:
 
 ```bash
-huggingface-cli download nomic-ai/nomic-embed-text-v1
-cp -a ~/.cache/huggingface/. /path/to/sauron/hf-cache/
-docker compose build
+pip install huggingface_hub
+python - <<'PY'
+import json
+from huggingface_hub import snapshot_download
+for model in json.load(open("docker/models.json")):
+    snapshot_download(model["repo"], revision=model["revision"],
+                      allow_patterns=model["files"], cache_dir="hf-cache/hub")
+PY
 ```
 
 **Or pull the CI image** (published by GitHub Actions on every push to `master` and on `v*` tags):
@@ -551,8 +564,8 @@ and extraction behavior; it does not reduce the image's total size.
   (`vsd2xhtml`), so the Dockerfile's `native-tools` stage builds them, the
   gtkmm-3 stack and DejaVu fonts from SHA-256-pinned sources
   (`docker/native-sources.sha256`). A cold build compiles for roughly an hour;
-  later builds reuse the cached stage. Scanners cannot see these source-built
-  components, so track their upstream releases manually.
+  later builds reuse the cached stage. Scanners do not find these components.
+  The inventory lists them, but their upstream releases have to be watched by hand.
 - **Non-root:** the container runs as uid/gid `65532` (`nonroot`). Models live
   read-only under `/opt/models`; only `/app/data`, `/tmp` and `$HOME` are
   writable. With Compose, the one-shot `data-permissions` service re-owns a
@@ -649,36 +662,80 @@ OpenWebUI v0.11 and newer can use
 connection. The setup guide documents the required environment file and script
 options.
 
-## Security: dependency installs
+## Library versions and updates
 
-For secure environments, install with security floors and a frozen lock:
+The image contains exactly what these lists name. The build checks every file
+against its checksum, so two builds of the same code get the same libraries.
+
+| File | Content |
+|------|---------|
+| `requirements.txt` | The libraries Sauron wants, and which versions it accepts. Edit this one. |
+| `requirements.lock.txt` | The exact versions in the image, with checksums. Written by `scripts/lock_libraries.sh`. |
+| `requirements-test.txt`, `requirements-test.lock.txt` | The test tools. They are not in the image. |
+| `docker/install-tools.txt` | pip and setuptools for the build. Also written by the script. |
+| `docker/source-built-wheels.txt`, `docker/native-sources.sha256` | What the build compiles from source. |
+| `docker/models.json` | The AI models: their versions and the files to download. |
+
+**Add or change a library:** edit `requirements.txt`, run
+`scripts/lock_libraries.sh` and commit the changed lists. The other versions
+stay as they are. `scripts/lock_libraries.sh --upgrade` takes the newest
+versions that `requirements.txt` accepts, and
+`scripts/lock_libraries.sh --upgrade-package NAME` does that for one library.
+
+System packages are not on a list: every build takes the newest ones from Wolfi.
+
+### Staying up to date
+
+Fixed versions grow old, so two scheduled workflows look after them:
+
+- **Update libraries** (Mondays) opens a pull request with the newest accepted
+  versions and starts a test build for it. It also names the libraries that
+  `requirements.txt` keeps on an older version. Merging is up to you.
+- **Check published image** (daily) scans the published `latest` image. If a
+  Critical or High finding has a fix, the run fails and says what to do, and
+  GitHub notifies you. For a library it also renews the pull request at once.
+
+What you need to know:
+
+- An update reaches a server only when its image is replaced.
+- The pull request needs the repository setting **Settings → Actions → General →
+  Allow GitHub Actions to create and approve pull requests**.
+- GitHub switches off scheduled workflows in a public repository after 60 days
+  without activity. Switch them on again under **Actions**.
+- The models are only changed by hand. After a change of the embedding model,
+  all documents have to be processed again.
+
+Every build also uploads an inventory of the image (CycloneDX,
+`sauron-inventory.cdx.json`, with the scan reports of the workflow run). It
+lists system packages, libraries, the tools built from source and the models.
+
+### Checking the libraries
 
 ```bash
-python3.13 -m venv .venv && source .venv/bin/activate
-pip install -U 'pip>=26.2.0' 'setuptools>=83.0.0' 'wheel>=0.46.2'
-# Prefer lock for reproducible builds:
-pip install -r requirements.lock.txt
-# Or resolve latest within security floors:
-# pip install -r requirements.txt -c constraints-security.txt
-pip-audit -r requirements.lock.txt   # expect: no known vulnerabilities
+pip install pip-audit
+pip-audit --disable-pip --require-hashes -r requirements.lock.txt
 ```
 
-See `constraints-security.txt` for High/Critical CVE minimum versions.
+`constraints-security.txt` holds the lowest versions that past security
+findings allow. The script never goes below them.
 
-### CPU-only PyTorch (Docker / air-gapped)
+### CPU-only PyTorch and package mirrors
 
-SAURON uses **torch** only for local CPU embeddings and CrossEncoder reranking. It does **not** need NVIDIA GPUs or CUDA in the app container.
+Sauron uses PyTorch only for embeddings, reranking and scanned pages, all on the
+CPU. `requirements.lock.txt` names the CPU build, which comes from
+`TORCH_CPU_INDEX` (default `https://download.pytorch.org/whl/cpu`). The builds
+on PyPI would bring several GB of `nvidia-*` packages.
 
-The Dockerfile therefore installs **CPU-only** `torch` / `torchvision` from the official CPU wheel index before the rest of `requirements.txt`. That avoids multi-GB `nvidia-*` CUDA packages that default PyPI Linux torch wheels pull in.
+For a build without internet, mirror both indexes:
 
 ```bash
-# Local Linux installs (same idea as the Dockerfile):
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-pip install -r requirements.txt -c constraints-security.txt
-
-# Air-gapped Docker build: mirror the CPU index, then:
-docker build --build-arg TORCH_CPU_INDEX=https://your-mirror/.../whl/cpu -t sauron .
+docker build -t sauron \
+  --build-arg PIP_INDEX_URL=https://your-mirror/simple \
+  --build-arg TORCH_CPU_INDEX=https://your-mirror/.../whl/cpu .
 ```
+
+A mirror has to serve the same files as the original, or their checksums won't
+match and the build stops.
 
 ### Custom root CAs (MITM / private PKI)
 

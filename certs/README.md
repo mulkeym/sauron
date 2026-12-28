@@ -68,6 +68,9 @@ docker build -t sauron \
   .
 ```
 
+The index has to serve the same files as PyPI and the PyTorch CPU index. The
+build compares each file with its checksum in `requirements.lock.txt`.
+
 ### pip `--trusted-host` (MITM escape hatch)
 
 The Dockerfile **defaults** `PIP_TRUSTED_HOST` to the public indexes used at
