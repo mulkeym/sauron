@@ -205,8 +205,9 @@ SAURON can crawl websites and automatically ingest their content:
 
 Documents and connectors can be organized into **datasets** (projects/workspaces):
 
-- Each dataset has a name, description, owner, and default ACL groups
-- Documents inherit ACL from their dataset's defaults
+- Each dataset has a page for its name, description, groups, documents, uploads and on/off switch. See [the dataset guide](docs/datasets.md)
+- A dataset's groups decide who can use its documents and the tables in them. A document can have its own groups instead
+- A dataset that is off is left out of every answer and search
 - The **Knowledge Graph** can be filtered by dataset (server-side entity filtering via document tracing)
 - The **Playground** can be scoped to a dataset (restricts vector search to the dataset's documents via `doc_id IN` filtering)
 - Filtering composes with persona/ACL filtering using intersection (AND) semantics
@@ -413,7 +414,7 @@ See [the answer-profile guide](docs/answer-profiles.md) for the workflow and lim
 |------|---------|
 | Dashboard | Document/index counters and the 10 most recent queries with identity, strategy, timing, and status |
 | Documents | Upload, edit category/ACL, bulk select/delete, sortable columns |
-| Datasets | Create and manage project workspaces with default ACL groups |
+| Datasets | Choose who can use each dataset, turn it on or off, and upload, move or delete its documents |
 | Connectors | Web crawler configuration with inline editing, additional URLs, crawl-now button |
 | Queue | Live ingestion progress with entity/relationship counts and active crawl status |
 | Categories | Create, edit, manage document categories with NARA GRS mapping |
