@@ -137,7 +137,7 @@ The same rules apply to the existing REST API, which today lets uploaders assign
 
 Open WebUI connects to Sauron's existing `/v1` address as a model connection. It sends the user's email, groups and the kind of request as headers.
 
-- **Answer:** Sauron searches, writes and checks the answer as it does now, then sends it. Text appears once it is checked, not word by word.
+- **Answer:** Sauron searches, writes and checks the answer as it does now, then sends it. Text appears once it is checked, not word by word. Added 2026-12-28: the draft is shown while it is written, marked as a draft, in Open WebUI's "Thinking" section. It never becomes part of the answer.
 - **Progress:** the first real questions took 40 to 133 seconds, so Sauron shows what it is doing meanwhile: "Reading your question", "Searching your documents", "Writing and checking the answer".
 - **Sources:** sent in the form Open WebUI shows natively, numbered to match the text. They carry the document name, page and passage, and **never a web address**. With an address, or a name that starts with `http`, the browser asks Google for the site's icon and includes the full address.
 - **Diagrams:** sent inside the answer, each whole and in one piece, directly after the paragraph that cites it. Open WebUI saves them as files in the chat. The choice of diagrams doesn't change (2 by default, 5 at most, 3 MB each).

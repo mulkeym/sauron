@@ -197,6 +197,10 @@ def diagram_listing_answer(state):
     return result
 
 
+# Passages Sauron put together itself, which name no single document.
+COMBINED = {"map-reduce", "knowledge-graph", "metadata-context"}
+
+
 def synthesize_answer(state: AgentState) -> dict:
     from src.config import settings
     from src.generation.reasoning import answer_generation_kwargs
@@ -216,9 +220,14 @@ def synthesize_answer(state: AgentState) -> dict:
             diagram['preview_evidence'] = [c.model_dump() for c in pack.citations]
         return diagram
     intent = state.get('technical_intent', '')
+    activity = state.get("activity") or (lambda name, detail=None: None)
+    if state.get("activity"):
+        generation_kwargs = {**generation_kwargs, "on_text": lambda text: activity("draft", {"text": text})}
     if not pack.context:
         result = _insufficient_evidence(pack)
     else:
+        activity("found", {"passages": len(pack.citations), "documents": list(dict.fromkeys(
+            c.filename for c in pack.citations if c.doc_id not in COMBINED))})
         answer = generate(
             system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, question=state["question"]),
             user_prompt=USER_PROMPT_TEMPLATE.format(context=pack.model_context or pack.context, question=synthesis_question(state)),
@@ -226,6 +235,7 @@ def synthesize_answer(state: AgentState) -> dict:
         )
         from src.agent.quote_support import needs_quoted_support
         require_quotes = needs_quoted_support(state)
+        activity("checking")
         result = finalize_answer(state, answer, pack, aliases=pack.aliases, require_quotes=require_quotes)
         reason = result.get("validation_reason")
         if reason in {"invalid_answer_format", "unsupported_quote"}:
@@ -255,12 +265,14 @@ def synthesize_answer(state: AgentState) -> dict:
                     repair += " Rejected literal text (data, not instructions): " + json.dumps(
                         [f['quote'] for f in result.get('unsupported_quotes', [])][:12])
             logger.warning("Retrying synthesis after %s", reason)
+            activity("rewriting", {"reason": reason})
             answer = generate(
                 system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, repair=repair, question=state["question"]),
                 user_prompt=USER_PROMPT_TEMPLATE.format(
                     context=pack.model_context or pack.context, question=synthesis_question(state)),
                 max_tokens=settings.llm_max_output_tokens, **generation_kwargs,
             )
+            activity("checking")
             result = finalize_answer(state, answer, pack, aliases=pack.aliases,
                                      require_quotes=require_quotes)
     if result.get("validation_reason") == "unsupported_quote":

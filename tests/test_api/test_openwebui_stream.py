@@ -30,6 +30,7 @@ class Query:
         self.result = RAGResponse(answer="Up [E7].", citations=[cite("E7")], query_type="retrieval")
         self.calls, self.cancelled, self.wait, self.error = [], threading.Event(), 0, None
         self.started = threading.Event()
+        self.reports = [("found", {"passages": 3, "documents": ["a.pdf", "b.vsdx"]}), ("checking", None)]
 
     async def __call__(self, **kwargs):
         self.calls.append(kwargs)
@@ -39,6 +40,9 @@ class Query:
             for name in STEPS:
                 # Real steps report from worker threads as well as from the event loop.
                 await asyncio.to_thread(step, name, {"any": "detail"})
+                if name == "merge" and kwargs.get("activity"):
+                    for what in self.reports:
+                        await asyncio.to_thread(kwargs["activity"], *what)
             await asyncio.sleep(self.wait)
         except asyncio.CancelledError:
             self.cancelled.set()
@@ -95,11 +99,17 @@ def kind(event):
         return choice["finish_reason"]
     if "role" in choice["delta"]:
         return "role"
+    if "reasoning_content" in choice["delta"]:
+        return "draft"
     return "diagram" if "data:image" in choice["delta"]["content"] else "text"
 
 
 def statuses(items):
     return [(e["event"]["data"]["description"], e["event"]["data"]["done"]) for e in items if kind(e) == "status"]
+
+
+def draft(items):
+    return "".join(e["choices"][0]["delta"]["reasoning_content"] for e in items if kind(e) == "draft")
 
 
 def content(items):
@@ -120,7 +130,8 @@ async def test_stream_order(query, tmp_path, figures_root, monkeypatch):  # noqa
     assert response.headers["content-type"].startswith("text/event-stream")
     assert response.headers["x-accel-buffering"] == "no" and response.headers["cache-control"] == "no-cache"
     assert [kind(e) for e in events(response.text)] == [
-        "role", "status", "status", "status", "source", "source", "text", "diagram", "text", "status", "stop", "[DONE]"]
+        "role", "status", "status", "status", "draft", "status", "source", "source", "text", "diagram", "text",
+        "status", "stop", "[DONE]"]
     await store.engine.dispose()
 
 
@@ -129,7 +140,8 @@ async def test_status_wording_and_answer(query):
     query.result.warnings = ["One page could not be read."]
     items = events((await post(stream=True)).text)
     assert statuses(items) == [("Reading your question", False), ("Searching your documents", False),
-                               ("Writing and checking the answer", False), ("Done", True)]
+                               ("Found 3 passages in 2 documents. Working out the answer", False),
+                               ("Checking quotes and sources", False), ("Done", True)]
     assert content(items) == "Up [1].\n\nEvidence limitations:\n- One page could not be read."
     assert len({e["id"] for e in items if "choices" in e}) == 1
 
@@ -175,7 +187,7 @@ async def test_stop_cancels_the_answer(query):
     query.wait = 10
     answer = direct()
     async for line in answer:
-        if "Writing" in line:
+        if "Checking" in line:
             break
     else:
         pytest.fail("The answer finished without showing progress")
@@ -240,7 +252,7 @@ def test_closing_the_connection_cancels_the_answer(query):
             time.sleep(0.02)
         with httpx.stream("POST", f"http://127.0.0.1:{port}/v1/chat/completions", headers=OPEN_WEBUI, timeout=5, json={
                 "stream": True, "messages": [{"role": "user", "content": "Is it up?"}]}) as response:
-            next(line for line in response.iter_lines() if "Writing" in line)
+            next(line for line in response.iter_lines() if "Checking" in line)
         assert query.cancelled.wait(3)
         server.should_exit = True
         thread.join(5)
@@ -304,3 +316,57 @@ async def test_line_characters_in_a_document_do_not_split_the_answer():
 
     chunks = [json.loads(line[6:]) for line in events.splitlines() if line.startswith("data: {")]
     assert "".join(c["choices"][0]["delta"].get("content", "") for c in chunks) == text
+
+
+@pytest.mark.asyncio
+async def test_the_draft_is_marked_and_kept_apart_from_the_answer(query):
+    query.reports = [("found", {"passages": 1, "documents": ["a.pdf"]}), ("draft", {"text": None}),
+                      ("draft", {"text": "SAURON_STATUS: answer\nIt is "}), ("draft", {"text": "down [E1]."}),
+                      ("checking", None), ("rewriting", {"reason": "unsupported_quote"}), ("draft", {"text": None}),
+                      ("draft", {"text": "SAURON_STATUS: answer\nUp [E1]."}), ("checking", None)]
+    items = events((await post(stream=True)).text)
+    text = draft(items)
+    assert text.startswith("Using 1 passage from a.pdf.\n\n")
+    assert text.index("not checked it yet") < text.index("It is down.") < text.index("again") < text.index("Up.")
+    assert text.count("not checked it yet") == 1 and "SAURON" not in text and "[E1]" not in text
+    assert content(items) == "Up [1]."
+    kinds = [kind(e) for e in items]
+    assert max(i for i, k in enumerate(kinds) if k == "draft") < kinds.index("text")
+    assert [s for s, _ in statuses(items)] == [
+        "Reading your question", "Searching your documents", "Found 1 passage in 1 document. Working out the answer",
+        "Writing a draft", "Checking quotes and sources", "Some quotes didn't match the documents. Writing it again",
+        "Writing a draft", "Checking quotes and sources", "Done"]
+
+
+@pytest.mark.asyncio
+async def test_drafts_can_be_turned_off(query, monkeypatch):
+    monkeypatch.setattr(settings, "openwebui_show_draft", False)
+    query.reports = [("found", {"passages": 1, "documents": ["a.pdf"]}), ("draft", {"text": "SAURON_STATUS: answer\nNo"}),
+                      ("checking", None)]
+    items = events((await post(stream=True)).text)
+    assert "SAURON" not in draft(items) and "not checked" not in draft(items) and "No" not in draft(items)
+    assert ("Writing a draft", False) in statuses(items)
+
+
+@pytest.mark.asyncio
+async def test_reading_long_documents_shows_progress_without_a_flood(query, monkeypatch):
+    query.reports = [("reading", {"document": "a.pdf" if done else "", "done": done, "total": 40}) for done in range(41)]
+    seen = [s for s, _ in statuses(events((await post(stream=True)).text))]
+    assert [s for s in seen if "in full" in s] == ["Reading your documents in full"]
+    monkeypatch.setattr(stream, "READING_SECONDS", 0)
+    seen = [s for s, _ in statuses(events((await post(stream=True)).text))]
+    assert "Reading your documents in full, 17 of 40 parts done" in seen
+
+
+@pytest.mark.asyncio
+async def test_file_names_cannot_add_pictures_to_the_draft(query):
+    query.reports = [("found", {"passages": 2, "documents": ["![x](https://evil.example).pdf", "<img src=x>.pdf"]})]
+    text = draft(events((await post(stream=True)).text))
+    assert "![" not in text and "<img" not in text
+
+
+@pytest.mark.asyncio
+async def test_other_apps_are_not_sent_drafts(query):
+    query.reports = [("draft", {"text": "SAURON_STATUS: answer\nNo"})]
+    items = events((await post(headers=OTHER_APP, stream=True)).text)
+    assert draft(items) == "" and query.calls[0].get("activity") is None

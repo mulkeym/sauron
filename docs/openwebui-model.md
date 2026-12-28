@@ -70,14 +70,16 @@ Open WebUI saves the diagrams with the chat, so they are still there when it is 
 
 Sign in as someone who is **not** an administrator, start a new chat with **sauron**, and ask something your documents answer. You should see:
 
-1. Progress: "Reading your question", "Searching your documents", "Writing and checking the answer".
-2. The whole answer at once, with numbered sources. Selecting one shows the passage.
-3. Any relevant diagram, right after the paragraph it belongs to.
+1. Progress, one step after another: "Reading your question", "Searching your documents", "Found 16 passages in 2 documents. Working out the answer", "Writing a draft", "Checking quotes and sources". A broad question also shows how much of your documents it has read. Select the progress line to see every step.
+2. A **Thinking** section. Open it to see which documents Sauron is using and the draft as it is written.
+3. The checked answer below it, all at once, with numbered sources. Selecting one shows the passage.
+4. Any relevant diagram, right after the paragraph it belongs to.
 
 Then ask a follow-up such as "explain step 2". Finally, ask the same question as someone in a different group. They should get nothing from documents they can't read.
 
 ## Good to know
 
+- **The draft is not the answer.** It is what the model is writing, before Sauron has checked its quotes and sources, so parts of it can be wrong. It is marked as a draft and stays in the **Thinking** section, which is closed unless someone opens it. If a quote doesn't match the documents, Sauron writes the answer again and says so. A person can keep the section open with **Settings → Interface → Always Expand Details** in Open WebUI. To send no drafts, turn off **Show drafts in Open WebUI** (**Settings → All Settings**, or `OPENWEBUI_SHOW_DRAFT=false`).
 - **The answer appears all at once** because Sauron checks it against the sources first. This can take a minute or two with a model that thinks at length. **Settings → Models → Thinking level** can shorten it; see [thinking](thinking.md).
 - **Changing the model Sauron uses:** choose it in **Settings → Models** and select **Test Connection** before you save. That asks the chosen model a short question the way Sauron does. If the model refuses an optional setting, such as a fixed seed, Sauron leaves it out and carries on. Passages from your documents are sent to whichever model you choose, so check where it runs first.
 - **Broad questions**, such as "compare every site", make Sauron read each matching document to the end, in sections. It then answers from the passages where it found something. This takes longer than a question about one fact.
@@ -85,7 +87,7 @@ Then ask a follow-up such as "explain step 2". Finally, ask the same question as
 - **Evidence limitations** at the end of an answer lists anything that could not be read or included. If the model runs out of room for the answer, you get an error, never half an answer. The room is **Settings → Retrieval & Processing → Max Output Tokens**.
 - **If the model server is briefly busy or restarting**, Sauron waits a few seconds and asks again, up to three times.
 - **Follow-up questions** are rewritten as complete questions before searching. Earlier answers only help Sauron understand what is being asked. They are never used as evidence.
-- **Stop** ends the search and all later steps. If the model is writing at that moment, that one request finishes on the model server and its result is thrown away.
+- **Stop** ends the search, the answer being written, and all later steps. A shorter request that is running at that moment, such as reading one section of a document, finishes on the model server and its result is thrown away.
 - **Nothing loads from other sites.** Sauron sends sources without web addresses, and turns any outside picture in an answer or passage into a plain link.
 - **Other apps** can use the same address without `X-Sauron-Task`. They get the answer and sources as plain Markdown, and can set `"stream": true`.
 

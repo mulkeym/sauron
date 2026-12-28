@@ -415,6 +415,10 @@ async def retrieve_map_reduce(
              for i, text in enumerate(sections(passages[did], _settings.map_doc_char_budget))}
     totals = {did: sum(1 for d, _ in texts if d == did) for did in relevant_doc_ids}
     out_of_time = False
+    activity = state.get("activity") or (lambda name, detail=None: None)
+    sections_done = set()
+    if texts:
+        activity("reading", {"document": "", "done": 0, "total": len(texts)})
 
     async def map_section(key) -> dict:
         nonlocal out_of_time
@@ -436,6 +440,8 @@ async def retrieve_map_reduce(
             )
         try:
             extraction, complete = await read_section(texts[key], extract)
+            sections_done.add(key)
+            activity("reading", {"document": filename, "done": len(sections_done), "total": len(texts)})
         except Exception as e:
             # A timeout/error is NOT "no data" — flag its kind so transient
             # failures are retried and permanent ones (timeouts) are reported

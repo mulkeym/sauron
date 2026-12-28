@@ -416,9 +416,11 @@ async def run_agent_streamed(
     schema_registry: SchemaRegistry,
     metadata_store: MetadataStore | None = None,
     step_callback=None,
-    answer_profile=None, conversation=None, typed_question: str | None = None,
+    answer_profile=None, conversation=None, typed_question: str | None = None, activity=None,
 ) -> RAGResponse:
     """Run the agent graph once, emitting step_callback(node_name) per node.
+
+    ``activity`` is told what is happening within a step, including the draft text.
 
     Single-pass: the final state is accumulated from the stream itself, so the
     graph executes exactly once (unlike run_agent_with_trace).
@@ -438,6 +440,8 @@ async def run_agent_streamed(
     # structured detail. Omitted entirely when no step_callback (sync path/tests).
     if step_callback is not None:
         initial_state["progress"] = lambda name, detail=None: step_callback(name, detail)
+    if activity is not None:
+        initial_state["activity"] = activity
     final_state = dict(initial_state)
     async for event in graph.astream(initial_state, stream_mode="updates"):
         for node_name, node_output in event.items():

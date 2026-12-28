@@ -79,7 +79,7 @@ async def agent_query_streamed(
     question: str, user_groups: list[str], vector_store, schema_registry,
     metadata_store=None, step_callback=None, skip_cache: bool = False,
     session_headers=None, agent_id: str | None = None, session_id: str | None = None, conversation=None,
-    typed_question: str | None = None,
+    typed_question: str | None = None, activity=None,
 ) -> RAGResponse:
     """Answer a question, reporting each step.
 
@@ -94,7 +94,7 @@ async def agent_query_streamed(
             question=question, user_groups=user_groups, vector_store=vector_store,
             schema_registry=schema_registry, metadata_store=metadata_store,
             step_callback=step_callback, skip_cache=skip_cache, answer_profile=answer_profile, conversation=conversation,
-            typed_question=typed_question,
+            typed_question=typed_question, activity=activity,
         )
 
         from src.figures.service import answer_images
@@ -111,7 +111,7 @@ async def agent_query_streamed(
 async def _agent_query_streamed_bound(
     question: str, user_groups: list[str], vector_store, schema_registry,
     metadata_store=None, step_callback=None, skip_cache: bool = False, answer_profile=None, conversation=None,
-    typed_question: str | None = None,
+    typed_question: str | None = None, activity=None,
 ) -> RAGResponse:
     from src.agent.profiles import active_snapshot
     answer_profile = answer_profile or active_snapshot()
@@ -137,6 +137,7 @@ async def _agent_query_streamed_bound(
         schema_registry=schema_registry, metadata_store=metadata_store,
         step_callback=step_callback,
         answer_profile=answer_profile, conversation=conversation, typed_question=typed_question,
+        **({"activity": activity} if activity is not None else {}),
     )
 
     if decision.query_vector is not None and not result.warnings:

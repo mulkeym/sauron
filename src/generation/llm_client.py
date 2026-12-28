@@ -312,16 +312,18 @@ def check_model(base_url: str, api_key: str, model: str) -> list[str]:
 
 
 def _call_llm(messages: list, model: str, temperature: float, max_tokens: int,
-              *, thinking: bool = False, reasoning_mode: str | None = None, effort: str | None = None) -> str:
+              *, thinking: bool = False, reasoning_mode: str | None = None, effort: str | None = None,
+              on_text=None) -> str:
     """Call the configured endpoint. ``thinking`` is the legacy SQL hint;
     explicit answer ``reasoning_mode`` uses the caller's unchanged token budget.
-    ``effort`` replaces the configured thinking level for this call."""
+    ``effort`` replaces the configured thinking level for this call. ``on_text``
+    is given the text while it is written, and None whenever the model starts over."""
     if thinking:
         max_tokens = max(max_tokens, settings.sql_thinking_max_tokens)
     logger.info(f"LLM call: model={model}, temperature={temperature}, max_tokens={max_tokens}, thinking={thinking}, answer_reasoning={reasoning_mode or 'default'}")
 
     payload = _build_payload(messages, model, temperature, max_tokens, thinking=thinking, reasoning_mode=reasoning_mode,
-                             effort=effort)
+                             effort=effort, stream=on_text is not None)
 
     headers = _request_headers()
 
@@ -330,11 +332,31 @@ def _call_llm(messages: list, model: str, temperature: float, max_tokens: int,
     call_id = uuid.uuid4().hex[:10]
     logger.info("Model request %s started; total deadline=%ss", call_id, settings.vllm_request_timeout)
 
+    cancelled = _cancelled.get()
+
+    def stop_if_cancelled():
+        if cancelled is not None and cancelled.is_set():
+            raise LLMError("The request was cancelled")
+
+    def watch() -> dict:
+        """How to follow one attempt while it is written."""
+        if on_text is None:
+            return {}
+        from src.generation.reasoning import FinalTextFilter
+        final_channel = FinalTextFilter()
+        on_text(None)
+
+        def on_delta(delta):
+            stop_if_cancelled()
+            content = delta.get("content")
+            visible = final_channel.feed(content) if isinstance(content, str) else ""
+            if visible:
+                on_text(visible)
+        return {"on_delta": on_delta}
+
     def send(accepted):
         for attempt in range(2):
-            cancelled = _cancelled.get()
-            if cancelled is not None and cancelled.is_set():
-                raise LLMError("The request was cancelled")
+            stop_if_cancelled()
             try:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -345,6 +367,7 @@ def _call_llm(messages: list, model: str, temperature: float, max_tokens: int,
                     headers=headers,
                     timeout=remaining,
                     verify=settings.ssl_verify,
+                    **watch(),
                 )
             except requests.exceptions.ChunkedEncodingError as e:
                 # The provider closed an incomplete HTTP response. Discard it;
@@ -470,8 +493,9 @@ def generate_stream(system_prompt, user_prompt, temperature=0.1, max_tokens=2048
 
 
 def generate(system_prompt, user_prompt, temperature=0.1, max_tokens=2048, *, thinking=False, reasoning_mode=None,
-             extend=True):
+             extend=True, on_text=None):
     """Generate text using the LLM. ``thinking`` enables model reasoning for this call.
+    ``on_text`` follows the text while it is written; see ``_call_llm``.
 
     A model that thinks before it replies can pass a short step's ``max_tokens``. It is
     then asked once more with the full output limit, unless ``extend`` is off. If it fills
@@ -490,6 +514,7 @@ def generate(system_prompt, user_prompt, temperature=0.1, max_tokens=2048, *, th
             max_tokens=limit,
             thinking=thinking,
             **({"reasoning_mode": reasoning_mode} if reasoning_mode is not None else {}),
+            **({"on_text": on_text} if on_text is not None else {}),
             **changes,
         )
 
