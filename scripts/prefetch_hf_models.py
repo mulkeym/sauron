@@ -181,7 +181,8 @@ def wanted_models() -> list[dict]:
     """The listed models, and any other that was chosen for the build."""
     models = read_models(_MODEL_LIST)
     listed = {model["repo"] for model in models}
-    return models + [{"repo": name, "revision": None, "files": None} for name in _loaded_models() if name not in listed]
+    return models + [{"repo": name, "revision": None, "files": None} for name in _loaded_models()
+                     if name not in listed and not Path(name).exists()]
 
 
 def download_model(repo: str, revision: str | None, files: list[str] | None) -> Path:
@@ -206,20 +207,22 @@ def _download_models(attempts: int) -> None:
     for model in wanted_models():
         path = _retry(f"download {model['repo']}",
                       lambda m=model: download_model(m["repo"], m["revision"], m["files"]), attempts=attempts)
+        if model["revision"] is None:
+            # Its program code can be in another repository. Loading the model fetches that too.
+            _retry(f"load {model['repo']}", lambda m=model: _load_model(m["repo"]), attempts=attempts)
         print(f"prefetch_hf_models: downloaded {model['repo']} -> {path}", flush=True)
 
 
-def _load_sentence_transformers() -> None:
+def _load_model(name: str, **options) -> None:
     from sentence_transformers import CrossEncoder
 
     from src.ingestion.embedding_model import load_embedding_model
 
-    for name in _loaded_models():
-        if "cross-encoder" in name.lower():
-            CrossEncoder(name, local_files_only=True).predict([("query", "document")])
-        else:
-            load_embedding_model(name, local_files_only=True).encode(["warmup"], show_progress_bar=False)
-        print(f"prefetch_hf_models: loaded {name}", flush=True)
+    if "cross-encoder" in name.lower():
+        CrossEncoder(name, **options).predict([("query", "document")])
+    else:
+        load_embedding_model(name, **options).encode(["warmup"], show_progress_bar=False)
+    print(f"prefetch_hf_models: loaded {name}", flush=True)
 
 
 def _check_offline() -> None:
@@ -234,7 +237,8 @@ def _check_offline() -> None:
 
 def _load_all_models() -> None:
     _load_table_transformers()
-    _load_sentence_transformers()
+    for name in _loaded_models():
+        _load_model(name, local_files_only=True)
     _warmup_lancedb_reranker()
     _warmup_partition_pdf()
     print("prefetch_hf_models: every model loads without network", flush=True)

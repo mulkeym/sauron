@@ -78,3 +78,20 @@ def test_the_models_are_loaded_in_a_process_without_network(monkeypatch):
     (command, options), = calls
     assert command[-1] == "--check-offline" and options["check"] is True
     assert options["env"]["HF_HUB_OFFLINE"] == options["env"]["TRANSFORMERS_OFFLINE"] == "1"
+
+
+def test_a_model_that_is_not_on_the_list_is_loaded_once_with_network(hub, monkeypatch):
+    """Its program code can live in another repository, which only loading it finds."""
+    loaded = []
+    monkeypatch.setattr(prefetch, "wanted_models", lambda: [
+        {"repo": "org/model", "revision": REVISION, "files": ["*.json"]},
+        {"repo": "org/other", "revision": None, "files": None}])
+    monkeypatch.setattr(prefetch, "_load_model", lambda name, **options: loaded.append((name, options)))
+    prefetch._download_models(attempts=1)
+    assert loaded == [("org/other", {})]
+
+
+def test_a_model_in_a_local_folder_is_not_downloaded(monkeypatch, tmp_path):
+    monkeypatch.setenv("EMBEDDING_MODEL_NAME", str(tmp_path))
+    assert str(tmp_path) not in [m["repo"] for m in prefetch.wanted_models()]
+    assert str(tmp_path) in prefetch._loaded_models()
