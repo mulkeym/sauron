@@ -414,6 +414,8 @@ ENV HTTP_PROXY=${HTTP_PROXY} \
 # Copy application code
 COPY src/ src/
 COPY scripts/ scripts/
+# The models in this image: their versions and the files to fetch.
+COPY docker/models.json docker/models.json
 RUN chmod +x scripts/entrypoint.sh scripts/inject_system_cas_into_certifi.py \
     scripts/split_layer_tree.py scripts/check_oci_layer_sizes.py
 
@@ -475,8 +477,6 @@ COPY hf-cache/ /opt/models/huggingface/
 COPY tiktoken-cache/ /app/.cache/tiktoken/
 
 COPY tests/fixtures/pdf/tiny_smoke.pdf tests/fixtures/pdf/tiny_smoke.pdf
-# The models' versions and the files to fetch.
-COPY docker/models.json docker/models.json
 # HF_ENDPOINT and the hf_token secret apply only to this RUN (bake). Prefer an
 # Artifactory remote URL when public huggingface.co is blocked or slow.
 # Do not export empty HF_ENDPOINT= — hub treats that as a blank base URL and fails.
