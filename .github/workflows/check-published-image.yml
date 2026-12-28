@@ -1,0 +1,67 @@
+# An image that was clean when it was published doesn't stay clean. Scan the
+# published one every day. If a Critical or High finding has a fix, this run
+# fails, so that GitHub notifies the owner, and names what has to be done.
+
+name: Check published image
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+  actions: write
+
+jobs:
+  scan:
+    name: Look for new vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Scan the published image
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ github.token }}
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD -v "$RUNNER_TEMP:/out" \
+            aquasec/trivy:0.74.0 image --image-src remote --platform linux/amd64 --timeout 30m \
+            --scanners vuln --format json --output /out/report.json "ghcr.io/${GITHUB_REPOSITORY,,}:latest"
+
+      - name: Say what has to be done
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet packaging
+          python3 scripts/library_lists.py fixes "$RUNNER_TEMP/report.json" > "$RUNNER_TEMP/found.txt"
+          if [ ! -s "$RUNNER_TEMP/found.txt" ]; then
+            echo "No Critical or High finding with a fix." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "### The published image has vulnerabilities with a fix"
+            echo '```'
+            cat "$RUNNER_TEMP/found.txt"
+            echo '```'
+            if grep -q '^library ' "$RUNNER_TEMP/found.txt"; then
+              echo "- **library:** the pull request \"Update libraries\" is being renewed. Merge it once its test build has passed. A library that it doesn't change is held back by \`requirements.txt\`."
+            fi
+            if grep -q '^system ' "$RUNNER_TEMP/found.txt"; then
+              echo "- **system:** run the \"Docker\" workflow on the default branch. A new build takes the fixed system packages."
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if grep -q '^library ' "$RUNNER_TEMP/found.txt"; then
+            gh workflow run update-libraries.yml
+          fi
+          exit 1

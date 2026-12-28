@@ -3,12 +3,17 @@
 
     library_lists.py check LIST...    does this Python hold exactly these libraries?
     library_lists.py changes OLD NEW  what changed between two lists?
+    library_lists.py held-back WANTED which libraries does requirements.txt keep on an older version?
+    library_lists.py fixes REPORT     which serious findings of a Trivy report have a fix?
 """
 from __future__ import annotations
 
 import importlib.metadata
+import json
 import re
 import sys
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from packaging.requirements import Requirement
@@ -48,6 +53,33 @@ def installed() -> dict[str, str]:
     return {canonicalize_name(d.metadata["Name"]): d.version for d in importlib.metadata.distributions()}
 
 
+def held_back(wanted: list[Requirement], newest: dict[str, str]) -> list[str]:
+    """The libraries whose newest version requirements.txt doesn't allow."""
+    return [f"{r.name}: newest is {version}, requirements.txt allows {r.specifier}"
+            for r in wanted if (version := newest.get(canonicalize_name(r.name))) and version not in r.specifier]
+
+
+def newest_versions(wanted: list[Requirement]) -> dict[str, str]:
+    def newest(library):
+        with urllib.request.urlopen(f"https://pypi.org/pypi/{library.name}/json", timeout=60) as answer:
+            return canonicalize_name(library.name), json.load(answer)["info"]["version"]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return dict(pool.map(newest, wanted))
+
+
+def fixes(report: dict) -> tuple[list[str], list[str]]:
+    """Critical and High findings that have a fix, for libraries and for system packages."""
+    found = {True: [], False: []}
+    for result in report.get("Results") or []:
+        for f in result.get("Vulnerabilities") or []:
+            if f.get("FixedVersion") and f["Severity"] in ("CRITICAL", "HIGH"):
+                found[result.get("Class") == "os-pkgs"].append(
+                    f"{f['PkgName']} {f['InstalledVersion']} -> {f['FixedVersion']} "
+                    f"({f['VulnerabilityID']}, {f['Severity'].lower()})")
+    return list(dict.fromkeys(found[False])), list(dict.fromkeys(found[True]))
+
+
 def main(args: list[str]) -> int:
     command, *paths = args or [""]
     if command == "check" and paths:
@@ -57,10 +89,19 @@ def main(args: list[str]) -> int:
                         else [f"All {len(expected)} libraries are the ones on the lists."]))
         return 1 if lines else 0
     if command == "changes" and len(paths) == 2:
-        print("\n".join(differences(*map(read_list, paths))))
-        return 0
-    print(__doc__)
-    return 2
+        lines = differences(*map(read_list, paths))
+    elif command == "held-back" and len(paths) == 1:
+        wanted = wanted_libraries(paths[0])
+        lines = held_back(wanted, newest_versions(wanted))
+    elif command == "fixes" and len(paths) == 1:
+        libraries, system = fixes(json.loads(Path(paths[0]).read_text(encoding="utf-8")))
+        lines = [f"library {line}" for line in libraries] + [f"system {line}" for line in system]
+    else:
+        print(__doc__)
+        return 2
+    for line in lines:
+        print(line)
+    return 0
 
 
 if __name__ == "__main__":

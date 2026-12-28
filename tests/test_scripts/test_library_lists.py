@@ -1,8 +1,11 @@
 """The image is built from lists of exact versions. These tests keep the lists honest."""
+import json
+
 import pytest
+from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
-from scripts.library_lists import differences, main, read_list, wanted_libraries
+from scripts.library_lists import differences, fixes, held_back, main, read_list, wanted_libraries
 
 # Built from source, or replaced by a library that is.
 REPLACED = {"opencv-python", "opencv-contrib-python", "pikepdf", "hf-xet"}
@@ -55,3 +58,38 @@ def test_an_image_that_differs_from_its_lists_is_refused(tmp_path, monkeypatch, 
     assert main(check) == 0
     monkeypatch.setattr("scripts.library_lists.installed", lambda: {"a": "1", "b-b": "2", "extra": "3"})
     assert main(check) == 1 and "extra: none -> 3" in capsys.readouterr().out
+
+
+def test_unchanged_lists_have_no_changes(tmp_path, capsys):
+    (tmp_path / "list.txt").write_text("a==1 --hash=sha256:aa\n")
+    assert main(["changes", str(tmp_path / "list.txt"), str(tmp_path / "list.txt")]) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_a_library_that_is_held_back_is_named():
+    wanted = [Requirement("a==1.0"), Requirement("b>=1,<2"), Requirement("c>=1")]
+    assert held_back(wanted, {"a": "1.1", "b": "2.0", "c": "3.0"}) == [
+        "a: newest is 1.1, requirements.txt allows ==1.0", "b: newest is 2.0, requirements.txt allows <2,>=1"]
+
+
+def _finding(name, severity, fixed):
+    return {"PkgName": name, "InstalledVersion": "1", "FixedVersion": fixed, "Severity": severity, "VulnerabilityID": "CVE-1"}
+
+
+REPORT = {"Results": [
+    {"Class": "lang-pkgs", "Vulnerabilities": [_finding("lxml", "HIGH", "2"), _finding("rich", "LOW", "2")]},
+    {"Class": "os-pkgs", "Vulnerabilities": [_finding("openssl", "CRITICAL", "3"), _finding("zlib", "HIGH", "")]},
+    {"Class": "os-pkgs"}]}
+
+
+def test_fixes_are_split_into_libraries_and_system_packages():
+    assert fixes(REPORT) == (["lxml 1 -> 2 (CVE-1, high)"], ["openssl 1 -> 3 (CVE-1, critical)"])
+
+
+def test_the_daily_check_prints_what_can_be_fixed(tmp_path, capsys):
+    (tmp_path / "report.json").write_text(json.dumps(REPORT))
+    assert main(["fixes", str(tmp_path / "report.json")]) == 0
+    assert capsys.readouterr().out == "library lxml 1 -> 2 (CVE-1, high)\nsystem openssl 1 -> 3 (CVE-1, critical)\n"
+    (tmp_path / "report.json").write_text(json.dumps({"Results": []}))
+    assert main(["fixes", str(tmp_path / "report.json")]) == 0
+    assert capsys.readouterr().out == ""
