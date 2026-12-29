@@ -648,24 +648,13 @@ async def update_document(request: Request, doc_id: str, category: str = Form(""
 
 @router.delete("/api/documents/{doc_id}")
 async def delete_document(doc_id: str):
-    store = get_metadata_store()
-    await store.delete_document(doc_id)
-    await store.delete_entities_for_doc(doc_id)
-    get_vector_store().delete_by_doc_id(doc_id)
-    from src.ingestion.tabular_ingest import cleanup_spreadsheet_tables
-    await cleanup_spreadsheet_tables(doc_id, store, get_schema_registry())
+    from src.datasets import removal
     # Do not return success while a background cleanup may still fail silently.
     # The next insertion also reconciles stale IDs if this request is interrupted.
     try:
-        from src.knowledge.graph_rag import reconcile_lightrag_with_metadata
-        remaining = await store.list_documents()
-        await reconcile_lightrag_with_metadata({d.doc_id for d in remaining})
-    except Exception as error:
-        logging.getLogger(__name__).exception("Graph cleanup after deleting %s failed", doc_id)
-        raise HTTPException(status_code=503, detail=(
-            "The document was removed from search, but knowledge graph cleanup failed. "
-            "Retry deletion or use Rebuild from uploaded documents after correcting the model connection."
-        )) from error
+        await removal.delete_document(get_metadata_store(), get_vector_store(), get_schema_registry(), doc_id)
+    except removal.GraphNotCleaned as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
     return HTMLResponse("")
 
 
