@@ -7,6 +7,8 @@ from pathlib import Path
 from docx import Document as DocxDocument
 from openpyxl import load_workbook
 
+from src.ingestion.office_xml import SMART_ART, TABLE, OfficePart, chart_text, image_nodes, word_images
+
 
 @dataclass
 class Utterance:
@@ -203,59 +205,6 @@ def _parse_pdf(path: Path) -> ParsedDocument:
         return ParsedDocument(filename=path.name, doc_type="pdf", text=text)
 
 
-def _docx_para_text(para) -> str | None:
-    """Format one paragraph; None if empty."""
-    text = (para.text or "").strip()
-    if not text:
-        return None
-    style = getattr(getattr(para, "style", None), "name", "") or ""
-    if style.startswith("Heading"):
-        return f"\n## {text}\n"
-    return text
-
-
-def _docx_table_text(table) -> str | None:
-    """Flatten a Word table to readable prose (story-book layouts use tables heavily)."""
-    rows_out: list[str] = []
-    for row in table.rows:
-        cells: list[str] = []
-        seen: set[str] = set()
-        for cell in row.cells:
-            # python-docx repeats merged cells — de-dupe consecutive identical text
-            ct = "\n".join(
-                p.text.strip() for p in cell.paragraphs if p.text and p.text.strip()
-            ).strip()
-            if not ct or ct in seen:
-                continue
-            seen.add(ct)
-            cells.append(ct)
-        if cells:
-            rows_out.append(" | ".join(cells) if len(cells) > 1 else cells[0])
-    if not rows_out:
-        return None
-    return "\n".join(rows_out)
-
-
-def _iter_docx_blocks(doc):
-    """Yield paragraphs and tables in document-body order.
-
-    ``Document.paragraphs`` skips table cell text entirely — children's books
-    and many designed layouts put the story in tables, so ordered body walk
-    is required for correct capture.
-    """
-    from docx.oxml.table import CT_Tbl
-    from docx.oxml.text.paragraph import CT_P
-    from docx.table import Table
-    from docx.text.paragraph import Paragraph
-
-    body = doc.element.body
-    for child in body.iterchildren():
-        if isinstance(child, CT_P):
-            yield Paragraph(child, doc)
-        elif isinstance(child, CT_Tbl):
-            yield Table(child, doc)
-
-
 def _docx_heading_level(style_name: str) -> int | None:
     if not style_name.startswith("Heading"):
         return None
@@ -265,102 +214,25 @@ def _docx_heading_level(style_name: str) -> int | None:
         return 1
 
 
-_DRAWING = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
-_OLDER_DRAWING = "{urn:schemas-microsoft-com:vml}imagedata"  # also the preview of an embedded object
-_COMPATIBILITY = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
-_RELATIONSHIP = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+def _docx_paragraph_units(word: OfficePart, paragraph):
+    """Yield ``(kind, value)`` for the text of a paragraph, its pictures and what belongs to it.
 
-
-def _image_nodes(element):
-    """Yield ``(XML node, relationship id)`` of the pictures in an Office element."""
-    for node in element.iter(_DRAWING, _OLDER_DRAWING):
-        rel_id = node.get(_RELATIONSHIP + ("embed" if node.tag == _DRAWING else "id"))
-        if rel_id and not _is_second_copy(node):
-            yield node, rel_id
-
-
-def _is_second_copy(node) -> bool:
-    """Whether an older format repeats a picture that is there in the newer one too."""
-    for parent in node.iterancestors(_COMPATIBILITY + "Fallback"):
-        for choice in parent.itersiblings(_COMPATIBILITY + "Choice", preceding=True):
-            if next(_image_nodes(choice), None):
-                return True
-    return False
-
-
-def _docx_image_refs(element) -> list[tuple[str, str]]:
-    """Return ``(relationship id, alt text)`` pairs in XML order."""
-    from docx.oxml.ns import qn
-
-    refs: list[tuple[str, str]] = []
-    for blip, rel_id in _image_nodes(element):
-        alt_text = ""
-        node = blip
-        while node is not None:
-            if node.tag in (qn("w:drawing"), qn("w:pict"), qn("w:object")):
-                props = list(node.iter(qn("wp:docPr")))
-                if props:
-                    prop = props[0]
-                    alt_text = (
-                        prop.get("descr") or prop.get("title") or ""
-                    ).strip()
-                break
-            alt_text = alt_text or (node.get("alt") or "").strip()  # of an older shape
-            node = node.getparent()
-        refs.append((rel_id, alt_text))
-    return refs
-
-
-def _docx_paragraph_units(para) -> list[tuple[str, str, str]]:
-    """Split a paragraph into text/figure units without losing image anchors.
-
-    Pictures normally occupy their own run.  Walking runs keeps their placement
-    relative to surrounding text while retaining the paragraph style.
+    Pictures normally occupy their own run. The text is parted there, so that each
+    keeps its place in it.
     """
-    style = getattr(getattr(para, "style", None), "name", "") or ""
-    if not _docx_image_refs(para._p):
-        text = para.text or ""
-        # Retain indentation and repeated configuration lines; order is source order.
-        return [("text", text, style)] if text.strip() else []
-
-    units: list[tuple[str, str, str]] = []
-    buffered: list[str] = []
-    emitted_refs: list[tuple[str, str]] = []
-
-    def flush_text() -> None:
-        text = "".join(buffered).strip()
-        buffered.clear()
-        if text:
-            units.append(("text", text, style))
-
-    for run in para.runs:
-        if run.text:
-            buffered.append(run.text)
-        refs = _docx_image_refs(run._r)
-        if refs:
-            flush_text()
-            for rel_id, alt_text in refs:
-                units.append(("figure", rel_id, alt_text))
-                emitted_refs.append((rel_id, alt_text))
-    flush_text()
-
-    # Older python-docx versions omit runs nested in hyperlinks and some other
-    # smart tags. Preserve any drawing the paragraph XML saw but ``para.runs``
-    # did not expose, anchored at the end of that paragraph as a safe fallback.
-    remaining = list(emitted_refs)
-    for ref in _docx_image_refs(para._p):
-        if ref in remaining:
-            remaining.remove(ref)
-        else:
-            units.append(("figure", ref[0], ref[1]))
-
-    # Hyperlink text is not exposed consistently by older python-docx builds.
-    # Preserve it as paragraph context when the run walk found only figures.
-    if not any(kind == "text" for kind, _, _ in units):
-        text = (para.text or "").strip()
-        if text:
-            units.insert(0, ("text", text, style))
-    return units
+    pieces = list(word.pieces(paragraph))
+    has_pictures = any(kind == "picture" for kind, _ in pieces)
+    text: list[str] = []
+    for kind, value in [*pieces, ("end", None)]:
+        if kind == "text":
+            text.append(value)
+            continue
+        if kind in ("picture", "end") and "".join(text).strip():
+            # Without pictures, indentation and repeated configuration lines are retained.
+            yield "text", "".join(text).strip() if has_pictures else "".join(text)
+            text.clear()
+        if kind != "end":
+            yield kind, value
 
 
 def _nearest_text(blocks: list[DocumentBlock], start: int, direction: int) -> str:
@@ -404,7 +276,6 @@ def render_document_blocks(
 def _parse_docx(path: Path) -> ParsedDocument:
     doc = DocxDocument(str(path))
     blocks: list[DocumentBlock] = []
-    seen_norm: set[str] = set()
     section_path: list[str] = []
     next_figure = 1
 
@@ -412,9 +283,6 @@ def _parse_docx(path: Path) -> ParsedDocument:
         nonlocal section_path
         if not text:
             return
-        # Collapse whitespace for de-dupe (cover page often repeats title)
-        key = " ".join(text.split())
-        seen_norm.add(key)
         clean = text if re.search(r'code|command|configuration', style, re.I) else text.strip()
         level = _docx_heading_level(style)
         if level is not None:
@@ -446,23 +314,40 @@ def _parse_docx(path: Path) -> ParsedDocument:
         ))
         next_figure += 1
 
-    for block in _iter_docx_blocks(doc):
-        from docx.table import Table
+    word = OfficePart(doc.part)
+
+    def _add_blocks(element, boxed: bool = False) -> None:
         from docx.text.paragraph import Paragraph
 
-        if isinstance(block, Paragraph):
-            for kind, value, extra in _docx_paragraph_units(block):
-                if kind == "figure":
-                    _add_figure(value, extra)
+        for block in word.blocks(element):
+            belonging = []
+            if block.tag == TABLE:
+                _add_text(word.table(block), "table")
+                # Images in cells are anchored to the table block.  They retain the
+                # table text as local context even though Word has no useful page map.
+                for rel_id, alt_text in word_images(block):
+                    _add_figure(rel_id, alt_text)
+            else:
+                style = getattr(getattr(Paragraph(block, doc), "style", None), "name", "") or ""
+                if boxed and _docx_heading_level(style):
+                    style = ""  # the text beside the box doesn't belong to its heading
+                for kind, value in _docx_paragraph_units(word, block):
+                    if kind == "text":
+                        _add_text(value, "paragraph", style)
+                    elif kind == "picture":
+                        _add_figure(*value)
+                    else:
+                        belonging.append((kind, value))
+            notes = word.take_notes()
+            for kind, value in belonging:
+                if kind == "box":
+                    _add_blocks(value, boxed=True)
                 else:
-                    _add_text(value, "paragraph", extra)
-        elif isinstance(block, Table):
-            table_text = _docx_table_text(block)
-            _add_text(table_text, "table")
-            # Images in cells are anchored to the table block.  They retain the
-            # table text as local context even though Word has no useful page map.
-            for rel_id, alt_text in _docx_image_refs(block._tbl):
-                _add_figure(rel_id, alt_text)
+                    _add_text(value, "paragraph")
+            for note in notes:
+                _add_text(note, "paragraph")
+
+    _add_blocks(doc.element.body)
 
     # Fill context after the full body is known so following captions are visible.
     for i, block in enumerate(blocks):
@@ -482,15 +367,22 @@ def _parse_docx(path: Path) -> ParsedDocument:
                 block.figure.caption = candidate.text.strip()
                 break
 
-    # Headers / footers (page numbers etc. — usually small, but keep searchable)
+    # Headers / footers (page numbers etc. — usually small, but keep searchable), each
+    # once and only as far as Word shows them.
+    kinds = ["header", "footer"]
+    if any(section.different_first_page_header_footer for section in doc.sections):
+        kinds += ["first_page_header", "first_page_footer"]
+    if doc.settings.odd_and_even_pages_header_footer:
+        kinds += ["even_page_header", "even_page_footer"]
+    known: set[str] = set()
     for section in doc.sections:
-        for hf in (section.header, section.footer):
-            if hf is None:
+        for place in (getattr(section, kind) for kind in kinds):
+            if place.is_linked_to_previous:
                 continue
-            for para in hf.paragraphs:
-                _add_text(_docx_para_text(para), "paragraph")
-            for table in hf.tables:
-                _add_text(_docx_table_text(table), "table")
+            for text in OfficePart(place.part).texts(place._element):
+                if text not in known:
+                    known.add(text)
+                    _add_text(text, "paragraph")
 
     text = render_document_blocks(blocks)
     return ParsedDocument(filename=path.name, doc_type="docx", text=text, blocks=blocks)
@@ -510,7 +402,7 @@ def _pptx_image_refs(shape) -> list[tuple[str, str]]:
 
     props = next(shape._element.iter(qn("p:cNvPr")), None)
     alt_text = "" if props is None else (props.get("descr") or props.get("title") or "").strip()
-    return [(rel_id, alt_text) for _, rel_id in _image_nodes(shape._element)]
+    return [(rel_id, alt_text) for _, rel_id in image_nodes(shape._element)]
 
 
 def _pptx_table_text(shape) -> str:
@@ -531,31 +423,7 @@ def _pptx_chart_text(shape) -> str:
         chart = shape.chart
     except Exception:
         return ""
-    parts = ["[Chart]"]
-    try:
-        if chart.has_title and chart.chart_title.has_text_frame:
-            title = chart.chart_title.text_frame.text.strip()
-            if title:
-                parts.append(f"Title: {title}")
-    except Exception:
-        pass
-    try:
-        categories = []
-        if len(chart.plots) > 0:
-            categories = [str(c.label) for c in chart.plots[0].categories]
-        if categories:
-            parts.append("Categories: " + " | ".join(categories))
-    except Exception:
-        pass
-    try:
-        for series in chart.series:
-            name = str(getattr(series, "name", "") or "Series")
-            values = ["" if v is None else str(v) for v in series.values]
-            parts.append(f"Series {name}: " + " | ".join(values))
-    except Exception:
-        pass
-    parts.append("[/Chart]")
-    return "\n".join(parts) if len(parts) > 2 else ""
+    return chart_text(chart)
 
 
 def _iter_pptx_shapes(shapes):
@@ -632,6 +500,8 @@ def _parse_pptx(path: Path) -> ParsedDocument:
             if getattr(shape, "has_chart", False):
                 add_text(_pptx_chart_text(shape), "chart", slide_index, section_path, bbox)
                 continue
+            for node in shape._element.iter(SMART_ART):
+                add_text(OfficePart(slide.part).diagram(node), "paragraph", slide_index, section_path, bbox)
             if getattr(shape, "has_text_frame", False):
                 add_text(shape.text, "paragraph", slide_index, section_path, bbox)
 

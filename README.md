@@ -224,6 +224,10 @@ Every document has an `acl_groups` field (e.g., `["finance", "executives"]`). Wh
 
 ACL groups can be set during upload or inherited from the document's category.
 
+### Text of Word files
+
+Everything a Word file shows is read once and in its order: paragraphs, tables, content controls, text boxes, fields, foot and endnotes (after the text they belong to), formulas, SmartArt, charts, and headers and footers. Tracked insertions count as accepted; deleted text, comments and the prompts of empty controls are left out. In a table, an empty cell keeps its column, and a merged cell counts for each column and row it covers. Not read: the automatic numbers of lists and headings, and the lines between shapes drawn in Word. A note of the document names inserted files, notes, charts and diagrams that can't be read.
+
 ### Embedded figures (images in PDFs, Word, PowerPoint, Excel)
 
 When `FIGURE_EXTRACTION_ENABLED=true` (default), ingest also extracts embedded images from:
