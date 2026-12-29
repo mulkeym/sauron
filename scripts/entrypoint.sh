@@ -6,7 +6,7 @@ set -e
 export HF_HOME="${HF_HOME:-/opt/models/huggingface}"
 export TRANSFORMERS_CACHE="${TRANSFORMERS_CACHE:-/opt/models/huggingface/hub}"
 export HUGGINGFACE_HUB_CACHE="${HUGGINGFACE_HUB_CACHE:-/opt/models/huggingface/hub}"
-export SENTENCE_TRANSFORMERS_HOME="${SENTENCE_TRANSFORMERS_HOME:-/opt/models/sentence_transformers}"
+export SENTENCE_TRANSFORMERS_HOME="${SENTENCE_TRANSFORMERS_HOME:-/opt/models/huggingface/hub}"
 export TIKTOKEN_CACHE_DIR="${TIKTOKEN_CACHE_DIR:-/app/.cache/tiktoken}"
 
 if [ -f /app/.pdf_models_ready ]; then

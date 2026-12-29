@@ -1,5 +1,4 @@
 # Optional: copy a pre-populated Hugging Face cache here for air-gapped builds.
-# On a machine with HF access:
-#   huggingface-cli download nomic-ai/nomic-embed-text-v1
-#   cp -a ~/.cache/huggingface/. hf-cache/
+# It needs the versions in docker/models.json. The main README has a script that
+# fills this folder ("Hugging Face models baked at build time").
 # Then: docker compose build

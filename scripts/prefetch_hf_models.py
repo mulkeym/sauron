@@ -7,6 +7,10 @@ Runtime must not need network access to HF for:
   - unstructured hi_res PDF layout + table structure models
   - LightRAG token counting (all tiktoken encoding vocabularies)
 
+docker/models.json fixes each model's version and names the files to fetch. A
+second process without network then loads every model, so a file that is missing
+from that list stops the build.
+
 Run BEFORE HF_HUB_OFFLINE / TRANSFORMERS_OFFLINE are forced on for production
 images. On success writes /app/.pdf_models_ready (name kept for entrypoint).
 
@@ -30,34 +34,22 @@ from pathlib import Path
 # Run as a file during the image build, so the project folder isn't on the path.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.model_list import read_models  # noqa: E402
+
 # Markers consumed by scripts/entrypoint.sh
 _READY_MARKER = Path("/app/.pdf_models_ready")
 _FAILED_MARKER = Path("/app/.pdf_models_prefetch_failed")
 _TIKTOKEN_CACHE_DEFAULT = "/app/.cache/tiktoken"
 
-# Full HF repos to snapshot into the hub cache (must include nomic remote-code deps).
-_SNAPSHOT_REPOS: list[str] = [
-    # Local embeddings — nomic pulls trust_remote_code from nomic-bert-2048
-    "nomic-ai/nomic-embed-text-v1",
-    "nomic-ai/nomic-bert-2048",
-    # Rerankers
-    "cross-encoder/ms-marco-MiniLM-L-6-v2",
-    "cross-encoder/ms-marco-TinyBERT-L-6",
-    # PDF hi_res layout + tables
-    "unstructuredio/yolo_x_layout",
-    # unstructured-inference's DEFAULT_MODEL. The v1.1-all variant is not used
-    # at runtime and no longer loads with current transformers.
-    "microsoft/table-transformer-structure-recognition",
-]
+_MODEL_LIST = Path(__file__).resolve().parents[1] / "docker" / "models.json"
 
-# sentence-transformers style ids loaded via library (populates ST + hub caches)
-_ST_MODELS: list[str] = [
-    # config defaults — also overridable via env at build
-    os.environ.get("EMBEDDING_MODEL_NAME", "nomic-ai/nomic-embed-text-v1"),
-    os.environ.get("RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"),
-    # LanceDB CrossEncoderReranker default (used if model_name not passed)
-    "cross-encoder/ms-marco-TinyBERT-L-6",
-]
+
+def _loaded_models() -> list[str]:
+    """The models that sentence-transformers loads. Two can be chosen for the build."""
+    chosen = (os.environ.get("EMBEDDING_MODEL_NAME") or "nomic-ai/nomic-embed-text-v1",
+              os.environ.get("RERANK_MODEL") or "cross-encoder/ms-marco-MiniLM-L-6-v2",
+              "cross-encoder/ms-marco-TinyBERT-L-6")  # LanceDB's own default
+    return list(dict.fromkeys(name.strip() for name in chosen))
 
 
 def _truthy(val: str | None) -> bool:
@@ -185,66 +177,71 @@ def _retry(label: str, fn, attempts: int = 8, base_delay: float = 2.0):
     raise last
 
 
-def _download_snapshots(attempts: int) -> None:
+def wanted_models() -> list[dict]:
+    """The listed models, and any other that was chosen for the build."""
+    models = read_models(_MODEL_LIST)
+    listed = {model["repo"] for model in models}
+    return models + [{"repo": name, "revision": None, "files": None} for name in _loaded_models()
+                     if name not in listed and not Path(name).exists()]
+
+
+def download_model(repo: str, revision: str | None, files: list[str] | None) -> Path:
     from huggingface_hub import snapshot_download
 
-    for repo in _SNAPSHOT_REPOS:
-        def _one(r=repo) -> str:
-            path = snapshot_download(repo_id=r)
-            print(f"prefetch_hf_models: snapshot ok {r} -> {path}", flush=True)
-            return path
+    if revision is None:
+        print(f"prefetch_hf_models: WARNING: {repo} has no fixed version, taking the newest with all its files. "
+              "Add it to docker/models.json.", flush=True)
+        return Path(snapshot_download(repo_id=repo))
+    try:
+        path = Path(snapshot_download(repo_id=repo, revision=revision, allow_patterns=files))
+    except Exception as error:
+        raise RuntimeError(f"could not get {repo} at revision {revision}: {error}") from error
+    # Without network, the libraries look for the version that is called "main".
+    main_version = path.parents[1] / "refs" / "main"
+    main_version.parent.mkdir(exist_ok=True)
+    main_version.write_text(revision, encoding="utf-8")
+    return path
 
-        _retry(f"snapshot_download {repo}", _one, attempts=attempts)
+
+def _download_models(attempts: int) -> None:
+    for model in wanted_models():
+        path = _retry(f"download {model['repo']}",
+                      lambda m=model: download_model(m["repo"], m["revision"], m["files"]), attempts=attempts)
+        if model["revision"] is None:
+            # Its program code can be in another repository. Loading the model fetches that too.
+            _retry(f"load {model['repo']}", lambda m=model: _load_model(m["repo"]), attempts=attempts)
+        print(f"prefetch_hf_models: downloaded {model['repo']} -> {path}", flush=True)
 
 
-def _load_sentence_transformers(attempts: int, *, local_only: bool = False) -> None:
+def _load_model(name: str, **options) -> None:
     from sentence_transformers import CrossEncoder
 
     from src.ingestion.embedding_model import load_embedding_model
 
-    seen: set[str] = set()
-    for mid in _ST_MODELS:
-        mid = (mid or "").strip()
-        if not mid or mid in seen:
-            continue
-        seen.add(mid)
-
-        def _load(model_id=mid) -> None:
-            # Cross-encoders vs bi-encoders
-            if "cross-encoder" in model_id.lower():
-                m = CrossEncoder(model_id, local_files_only=local_only)
-                _ = m.predict([("query", "document")])
-                print(
-                    f"prefetch_hf_models: CrossEncoder loaded {model_id} "
-                    f"(local_only={local_only})",
-                    flush=True,
-                )
-            else:
-                m = load_embedding_model(model_id, local_files_only=local_only)
-                _ = m.encode(["warmup"], show_progress_bar=False)
-                dim = (
-                    m.get_embedding_dimension()
-                    if hasattr(m, "get_embedding_dimension")
-                    else m.get_sentence_embedding_dimension()
-                )
-                print(
-                    f"prefetch_hf_models: SentenceTransformer loaded {model_id} "
-                    f"dim={dim} (local_only={local_only})",
-                    flush=True,
-                )
-
-        _retry(f"load {mid}", _load, attempts=attempts)
+    if "cross-encoder" in name.lower():
+        CrossEncoder(name, **options).predict([("query", "document")])
+    else:
+        load_embedding_model(name, **options).encode(["warmup"], show_progress_bar=False)
+    print(f"prefetch_hf_models: loaded {name}", flush=True)
 
 
-def _verify_offline_reload() -> None:
-    """Prove the hub/ST caches work with no network (catches missing nomic-bert-2048)."""
-    print("prefetch_hf_models: verifying offline reload...", flush=True)
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    os.environ["TRANSFORMERS_OFFLINE"] = "1"
-    os.environ["HF_DATASETS_OFFLINE"] = "1"
-    # Fresh import path not required; libraries honor env on next from_pretrained.
-    _load_sentence_transformers(attempts=2, local_only=True)
-    print("prefetch_hf_models: offline reload OK", flush=True)
+def _check_offline() -> None:
+    """Load every model in a new process without network.
+
+    The libraries read these settings when they are imported. In the process that
+    downloads, they could still fetch a newer version than the listed one.
+    """
+    env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1"}
+    subprocess.run([sys.executable, __file__, "--check-offline"], env=env, check=True)
+
+
+def _load_all_models() -> None:
+    _load_table_transformers()
+    for name in _loaded_models():
+        _load_model(name, local_files_only=True)
+    _warmup_lancedb_reranker()
+    _warmup_partition_pdf()
+    print("prefetch_hf_models: every model loads without network", flush=True)
 
 
 def _warmup_tiktoken(attempts: int) -> list[str]:
@@ -303,54 +300,34 @@ print(f"tiktoken offline reload OK: {', '.join(names)}")
     subprocess.run([sys.executable, "-c", verify_code], env=env, check=True)
 
 
-def _load_table_transformers(attempts: int) -> None:
-    """Warm transformers weights used by unstructured table structure."""
-    try:
-        from transformers import DetrImageProcessor, TableTransformerForObjectDetection
-    except Exception as e:
-        print(f"prefetch_hf_models: transformers table models skipped: {e}", flush=True)
-        return
+def _load_table_transformers() -> None:
+    """The weights that unstructured uses to read the structure of tables."""
+    from transformers import DetrImageProcessor, TableTransformerForObjectDetection
 
-    for repo in ("microsoft/table-transformer-structure-recognition",):
-        def _one(r=repo) -> None:
-            _ = DetrImageProcessor.from_pretrained(r)
-            _ = TableTransformerForObjectDetection.from_pretrained(r)
-            print(f"prefetch_hf_models: table-transformer loaded {r}", flush=True)
-
-        try:
-            _retry(f"table-transformer {repo}", _one, attempts=max(3, attempts // 2))
-        except Exception as e:
-            print(f"prefetch_hf_models: table model {repo} warning: {e}", flush=True)
+    repo = "microsoft/table-transformer-structure-recognition"
+    DetrImageProcessor.from_pretrained(repo)
+    TableTransformerForObjectDetection.from_pretrained(repo)
+    print(f"prefetch_hf_models: loaded {repo}", flush=True)
 
 
-def _warmup_partition_pdf(attempts: int) -> None:
+def _warmup_partition_pdf() -> None:
     smoke = "tests/fixtures/pdf/tiny_smoke.pdf"
     if not os.path.isfile(smoke):
         raise FileNotFoundError(f"missing smoke PDF {smoke}")
 
     from unstructured.partition.pdf import partition_pdf
 
-    def _run():
-        return partition_pdf(
-            filename=smoke,
-            strategy="hi_res",
-            infer_table_structure=True,
-        )
-
-    _retry("partition_pdf hi_res", _run, attempts=attempts, base_delay=3.0)
+    partition_pdf(filename=smoke, strategy="hi_res", infer_table_structure=True)
     print("prefetch_hf_models: partition_pdf hi_res OK", flush=True)
 
 
-def _warmup_lancedb_reranker(attempts: int) -> None:
+def _warmup_lancedb_reranker() -> None:
     """LanceDB CrossEncoderReranker default model (TinyBERT)."""
-    def _run():
-        from lancedb.rerankers import CrossEncoderReranker
+    from lancedb.rerankers import CrossEncoderReranker
 
-        # Instantiate so weights download; do not need a table.
-        r = CrossEncoderReranker(column="text")
-        print(f"prefetch_hf_models: CrossEncoderReranker model={r.model_name}", flush=True)
-
-    _retry("CrossEncoderReranker", _run, attempts=max(3, attempts // 2))
+    # Instantiate so weights load; do not need a table.
+    reranker = CrossEncoderReranker(column="text")
+    print(f"prefetch_hf_models: CrossEncoderReranker model={reranker.model_name}", flush=True)
 
 
 def main() -> int:
@@ -409,7 +386,7 @@ def main() -> int:
     os.environ.setdefault("HF_HOME", "/opt/models/huggingface")
     os.environ.setdefault("TRANSFORMERS_CACHE", "/opt/models/huggingface/hub")
     os.environ.setdefault("HUGGINGFACE_HUB_CACHE", "/opt/models/huggingface/hub")
-    os.environ.setdefault("SENTENCE_TRANSFORMERS_HOME", "/opt/models/sentence_transformers")
+    os.environ.setdefault("SENTENCE_TRANSFORMERS_HOME", "/opt/models/huggingface/hub")
     os.environ["TIKTOKEN_CACHE_DIR"] = (
         os.environ.get("TIKTOKEN_CACHE_DIR") or _TIKTOKEN_CACHE_DEFAULT
     ).strip()
@@ -417,14 +394,9 @@ def main() -> int:
     attempts = 3 if allow_fail else 8
 
     try:
-        _download_snapshots(attempts=attempts)
-        _load_table_transformers(attempts=attempts)
-        _load_sentence_transformers(attempts=attempts, local_only=False)
-        _warmup_lancedb_reranker(attempts=attempts)
-        _warmup_partition_pdf(attempts=attempts)
+        _download_models(attempts=attempts)
         _warmup_tiktoken(attempts=attempts)
-        # Must pass with HF offline — ensures nomic remote code + weights are local.
-        _verify_offline_reload()
+        _check_offline()
         # Must pass with requests.get blocked — ensures LightRAG cannot lazily
         # fetch an OpenAI tokenizer vocabulary after deployment.
         _verify_tiktoken_offline()
@@ -453,4 +425,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    if sys.argv[1:] == ["--check-offline"]:
+        _load_all_models()
+    else:
+        raise SystemExit(main())

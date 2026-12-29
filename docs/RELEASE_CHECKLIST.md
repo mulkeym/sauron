@@ -9,7 +9,9 @@
 - [ ] README and `docs/API_APPLICATIONS.md` match current Security UI  
 - [ ] Native MCP documentation matches `/mcp` on API port 8080; no production `mcpo`, SSE runner, or 8090/8091 service remains
 - [ ] `.env.example` has placeholders only  
-- [ ] `pip install -r requirements.lock.txt` then `pip-audit -r requirements.lock.txt` → **no known vulnerabilities**  
+- [ ] After a change to `requirements.txt`: `scripts/lock_libraries.sh` was run and its lists are committed  
+- [ ] `pip-audit --disable-pip --require-hashes -r requirements.lock.txt` names nothing that has a fix  
+- [ ] The open "Update libraries" pull request is merged, or there is a reason to wait  
 - [ ] `constraints-security.txt` floors still match current High+ advisories  
 - [ ] Review the [container CVE remediation plan](CONTAINER_CVE_REMEDIATION_PLAN.md), retain a full Trivy report for the immutable image digest, and confirm there are no new fixable Critical/High findings
 - [ ] `pytest -q tests/test_mcp` passes, including native HTTP auth and ACL propagation tests
@@ -33,7 +35,8 @@ rm -f ~$*.docx data/test_metadata.db
 ## After push
 
 - [ ] Confirm **Docker** GitHub Action succeeded (builds & pushes to GHCR)  
-- [ ] Record the published image digest and associate it with its SBOM and Trivy report
+- [ ] Record the published image digest and keep the inventory (`sauron-inventory.cdx.json`) and scan reports of that workflow run with it
+- [ ] The scheduled workflows "Update libraries" and "Check published image" are switched on (GitHub stops them after 60 days without activity)
 - [ ] Image available: `ghcr.io/mulkeym/sauron:latest` (and `sha-…` tag)  
 - [ ] Tag release if desired (`v0.x.y`) → also publishes `ghcr.io/mulkeym/sauron:0.x.y`  
 - [ ] If the package is private, set visibility or document pull credentials for deploy  
