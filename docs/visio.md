@@ -125,7 +125,10 @@ native Visio evidence is available.
 
 A basic Mermaid request under the partial-evidence answer policy can return a
 source-derived component view of one named page, with up to 40 short native
-labels and citations outside the code block. The selected page uses up to 32,000
+labels and citations outside the code block. The page is the one whose title and
+first labels fit the request best, as the reranker sees it. If a picture of another
+kind of file fits better, or nothing clearly fits, the model answers from all sources.
+Without the reranker, the best search score decides. The selected page uses up to 32,000
 characters of saved native evidence rather than only the retrieved search snippets.
 Where available, the largest saved drawing group supplies the labels; duplicate
 labels are collapsed. It is explicitly a partial view:

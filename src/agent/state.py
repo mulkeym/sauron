@@ -54,6 +54,7 @@ class AgentState(TypedDict, total=False):
     diagram_discovery: bool  # direct search/list/show of stored figures
     every_figure: bool  # the question asks for all of them, so none are searched for
     figure_total: int  # how many figures the files in scope have
+    picture_to_draw: tuple | None  # (doc_id, figure_id) for a Mermaid request, () if none clearly fits
     original_question: str  # preserved across retries
     user_groups: list[str]
     query_type: QueryType | None

@@ -164,7 +164,7 @@ def _own_words(ref):
     return "\n".join(filter(None, (ref["caption"], ref["source_text"] or ref["description"])))[:_FIT_CHARS]
 
 
-async def _fits(question, refs, vector_store=None):
+async def compare(question, refs, vector_store=None):
     """How well each picture fits the question, from 0 to 1, or None without the reranker."""
     if not settings.rerank_final_enabled:
         return None
@@ -180,7 +180,7 @@ async def _fits(question, refs, vector_store=None):
 
 async def best_first(question, found, vector_store):
     """The passages of found pictures, given with their references, in the order the pictures fit the question."""
-    fits = await _fits(question, [ref for _, ref in found], vector_store) if len(found) > 1 else None
+    fits = await compare(question, [ref for _, ref in found], vector_store) if len(found) > 1 else None
     if fits:
         found = [pair for _, pair in sorted(zip(fits, found), key=lambda ranked: -ranked[0])]
     return [chunk for chunk, _ in found]
@@ -302,11 +302,11 @@ async def answer_images(question, citations, groups, metadata_store, profile=Non
     # The text may have been cited for something else, so a picture it describes has to fit the question.
     found = await _references({key: by for key, by in described.items() if key not in cited}, groups, metadata_store)
     if found:
-        fits = await _fits(question, found) or []
+        fits = await compare(question, found) or []
         images += [image for fit, image in zip(fits, found) if fit >= _FIT_DESCRIBED]
     if len(images) > 1 and diagram_discovery_question(question):
         # All that the search found is listed, so the pictures shown are only those that fit about as well as the best.
-        fits = await _fits(question, images)
+        fits = await compare(question, images)
         if fits:
             ranked = sorted(zip(fits, images), key=lambda pair: -pair[0])
             return [image for fit, image in ranked if fit >= ranked[0][0] / 2][:limit]

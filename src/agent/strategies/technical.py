@@ -31,7 +31,8 @@ def retrieval_subject(question):
     if not re.search(r'\bmermaid\b', question, re.I):
         return question
     subject = re.sub(r'\b(?:in|as|using)\s+(?:a\s+)?mermaid(?:\s+(?:format|syntax|code|diagram))?\b', '', question, flags=re.I)
-    subject = re.sub(r'^(?:please\s+)?(?:draw|render|create|generate|show)(?:\s+me)?\s+', '', subject, flags=re.I)
+    subject = re.sub(r'^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:draw|render|create|generate|show|give|make)(?:\s+me)?\s+', '', subject, flags=re.I)
+    subject = re.sub(r'^(?:an?\s+|the\s+)?mermaid\s+(?:diagram|drawing|flowchart|chart|view|version)\s+(?:of|for|showing)\s+', '', subject, flags=re.I)
     return ' '.join(subject.split()).strip(' ?.') or question
 
 

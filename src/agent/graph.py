@@ -395,15 +395,22 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
         pictures = image_policy(state.get("question", ""), state.get("answer_profile"), state.get("query_type"))
         if state.get("file_listing") or (state.get("query_type") == QueryType.METADATA and not pictures):
             return recovered  # The catalog's rows are the answer; nothing competes for a place in it.
-        if pictures:
+        from src.agent.diagram_answers import MERMAID, picture_to_draw
+        drawing = {}
+        if pictures or MERMAID.search(state.get("question", "")):
             try:
-                figures = await search_chunks(
-                    state["question"], state.get("user_groups", []), vector_store, metadata_store,
-                    allowed_doc_ids=state.get("allowed_doc_ids"), dataset_id=state.get("dataset_id", 0),
-                )
+                if MERMAID.search(state["question"]):
+                    figures, chosen = await picture_to_draw(state, vector_store, metadata_store)
+                    leading = [repr(chunk_key(c)) for c in figures if chosen == (c.metadata.doc_id, c.metadata.figure_id)]
+                    drawing = {"picture_to_draw": chosen, "technical_context_keys": leading + state.get("technical_context_keys", [])}
+                else:
+                    figures = await search_chunks(
+                        state["question"], state.get("user_groups", []), vector_store, metadata_store,
+                        allowed_doc_ids=state.get("allowed_doc_ids"), dataset_id=state.get("dataset_id", 0),
+                    )
                 combined = {**state, "retrieved_chunks": state.get("retrieved_chunks", []) + figures}
                 _rerank_merge(combined, vector_store)
-                return {**recovered, "retrieved_chunks": recovered.get("retrieved_chunks", []) + figures
+                return {**recovered, **drawing, "retrieved_chunks": recovered.get("retrieved_chunks", []) + figures
                         + await _neighbours(combined, vector_store)}
             except Exception:
                 import logging
