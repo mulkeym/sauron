@@ -265,26 +265,47 @@ def _docx_heading_level(style_name: str) -> int | None:
         return 1
 
 
+_DRAWING = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
+_OLDER_DRAWING = "{urn:schemas-microsoft-com:vml}imagedata"  # also the preview of an embedded object
+_COMPATIBILITY = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+_RELATIONSHIP = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+
+
+def _image_nodes(element):
+    """Yield ``(XML node, relationship id)`` of the pictures in an Office element."""
+    for node in element.iter(_DRAWING, _OLDER_DRAWING):
+        rel_id = node.get(_RELATIONSHIP + ("embed" if node.tag == _DRAWING else "id"))
+        if rel_id and not _is_second_copy(node):
+            yield node, rel_id
+
+
+def _is_second_copy(node) -> bool:
+    """Whether an older format repeats a picture that is there in the newer one too."""
+    for parent in node.iterancestors(_COMPATIBILITY + "Fallback"):
+        for choice in parent.itersiblings(_COMPATIBILITY + "Choice", preceding=True):
+            if next(_image_nodes(choice), None):
+                return True
+    return False
+
+
 def _docx_image_refs(element) -> list[tuple[str, str]]:
     """Return ``(relationship id, alt text)`` pairs in XML order."""
     from docx.oxml.ns import qn
 
     refs: list[tuple[str, str]] = []
-    for blip in element.xpath(".//a:blip"):
-        rel_id = blip.get(qn("r:embed"))
-        if not rel_id:
-            continue
+    for blip, rel_id in _image_nodes(element):
         alt_text = ""
         node = blip
         while node is not None:
-            if node.tag in (qn("w:drawing"), qn("w:pict")):
-                props = node.xpath(".//wp:docPr")
+            if node.tag in (qn("w:drawing"), qn("w:pict"), qn("w:object")):
+                props = list(node.iter(qn("wp:docPr")))
                 if props:
                     prop = props[0]
                     alt_text = (
                         prop.get("descr") or prop.get("title") or ""
                     ).strip()
                 break
+            alt_text = alt_text or (node.get("alt") or "").strip()  # of an older shape
             node = node.getparent()
         refs.append((rel_id, alt_text))
     return refs
@@ -483,20 +504,13 @@ def _pptx_shape_bbox(shape) -> tuple[float, float, float, float]:
     return left, top, left + width, top + height
 
 
-def _pptx_image_ref(shape) -> tuple[str, str]:
-    """Slide-local image relationship and authored alternative text."""
-    try:
-        from pptx.oxml.ns import qn
+def _pptx_image_refs(shape) -> list[tuple[str, str]]:
+    """Slide-local image relationships of a shape, with its authored alternative text."""
+    from pptx.oxml.ns import qn
 
-        blips = shape._element.xpath(".//a:blip")
-        rel_id = blips[0].get(qn("r:embed")) if blips else ""
-        props = shape._element.xpath(".//p:cNvPr")
-        alt_text = ""
-        if props:
-            alt_text = (props[0].get("descr") or props[0].get("title") or "").strip()
-        return rel_id or "", alt_text
-    except Exception:
-        return "", ""
+    props = next(shape._element.iter(qn("p:cNvPr")), None)
+    alt_text = "" if props is None else (props.get("descr") or props.get("title") or "").strip()
+    return [(rel_id, alt_text) for _, rel_id in _image_nodes(shape._element)]
 
 
 def _pptx_table_text(shape) -> str:
@@ -596,10 +610,8 @@ def _parse_pptx(path: Path) -> ParsedDocument:
             if title_shape is not None and shape._element is title_shape._element:
                 continue
             bbox = _pptx_shape_bbox(shape)
-            if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
-                rel_id, alt_text = _pptx_image_ref(shape)
-                if not rel_id:
-                    continue
+            # Not only pictures have one: also placeholders, filled shapes and embedded objects.
+            for rel_id, alt_text in _pptx_image_refs(shape):
                 slide_figure_no += 1
                 placement = FigurePlacement(
                     figure_id=f"s{slide_index + 1}-fig-{slide_figure_no:03d}",
@@ -612,6 +624,7 @@ def _parse_pptx(path: Path) -> ParsedDocument:
                     section_path=list(section_path), figure=placement,
                     page=slide_index, bbox=bbox,
                 ))
+            if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
                 continue
             if getattr(shape, "has_table", False):
                 add_text(_pptx_table_text(shape), "table", slide_index, section_path, bbox)

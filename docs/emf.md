@@ -1,9 +1,9 @@
 # EMF diagram ingestion
 
-Sauron accepts standalone `.emf` files and EMF images embedded in modern `.vsdx`
-documents. Inkscape converts their drawing records to PNG inside the disposable
+Sauron accepts standalone `.emf` files and EMF images embedded in modern `.vsdx`,
+`.docx`, `.pptx` and `.xlsx` documents. Inkscape converts their drawing records to PNG inside the disposable
 extraction worker in the existing container. No Visio installation, separate
-service, extra model weights, or manual export is required for VSDX uploads.
+service, extra model weights, or manual export is required.
 WMF, arbitrary OLE objects, and universal EMF/EMF+ fidelity are not promised.
 
 Standalone diagrams produce a persistent full PNG and preview. Visio-embedded
@@ -24,6 +24,8 @@ Model or OCR failure retains the image and available evidence with warnings.
 A standalone conversion or image-storage failure fails that ingestion clearly.
 An embedded conversion failure withholds the affected page PNG and retains its
 native source text, rather than returning a diagram with a silently missing icon.
+In a Word, PowerPoint or Excel file, each EMF is a figure of its own; one that fails
+to convert is named in the notes of the document.
 Existing figure ACLs, citations, retrieval and MCP image attachments apply.
 Original `.emf` bytes are retained when private original storage is configured and
 can be downloaded as an attachment through the existing OpenWebUI proxy using

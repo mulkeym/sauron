@@ -16,6 +16,8 @@ import hashlib
 import io
 import logging
 import re
+import tempfile
+from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -166,24 +168,49 @@ def _should_skip_size(width: int, height: int) -> bool:
     return False
 
 
-def _region_from_image_bytes(
-    raw: bytes,
-    *,
-    page: int,
-    index: int,
-    source: str,
-    seen_hashes: set[str],
-) -> ImageRegion | None:
-    """Decode arbitrary image bytes to a PNG ImageRegion, or None if skip/fail."""
-    try:
-        from PIL import Image
+class _PictureReader:
+    """Reads the pictures of one Office file and keeps count of those it can't read."""
 
+    def __init__(self, source: str, work):
+        from src.ingestion.emf import EmfConverter
+
+        self.source = source
+        self.drawings = EmfConverter(work)
+        self.unread: dict[str, str] = {}  # one entry for each different picture
+        self.linked = 0
+
+    def read(self, raw: bytes, name: str, *, page: int, index: int,
+             seen_hashes: set[str] | None = None) -> ImageRegion | None:
+        """The picture as a PNG region, or None if it is too small, known already or unreadable."""
+        try:
+            return self._region(bytes(raw), page, index, seen_hashes if seen_hashes is not None else set())
+        except Exception as e:
+            kind = Path(name).suffix[1:].upper()
+            if isinstance(e, _TooLarge):
+                reason = f"with more than {settings.figure_max_pixels / 1e6:g} megapixels"
+            elif kind in ("EMF", "EMZ", "WMF", "WMZ"):
+                reason = f"in {kind} format"
+            else:
+                reason = "damaged or in an unknown format"
+            self.unread[hashlib.sha256(raw).hexdigest()] = reason
+            logger.warning("figure extract: %s picture %s could not be read: %s", self.source, name, e)
+            return None
+
+    def _region(self, raw, page, index, seen_hashes):
+        from PIL import Image
+        from src.ingestion.emf import validate_emf
+
+        if raw[40:44] == b" EMF":  # drawing records, as Visio and Excel leave them when pasting
+            frame = validate_emf(raw)  # in hundredths of a millimeter
+            if _should_skip_size(*(round(frame[side] * 96 / 2540) for side in ("width", "height"))):
+                return None
+            raw = self.drawings.convert(raw, embedded=False)
         img = Image.open(io.BytesIO(raw))
-        if img.width * img.height > settings.figure_max_pixels:
-            raise ValueError("Figure exceeds decoded pixel limit")
-        img.load()
         if _should_skip_size(img.width, img.height):
             return None
+        if img.width * img.height > settings.figure_max_pixels:
+            raise _TooLarge(f"{img.width} x {img.height} pixels")
+        img.load()
         png = _pil_to_png_bytes(img)
         digest = hashlib.sha256(png).hexdigest()[:16]
         if digest in seen_hashes:
@@ -195,19 +222,36 @@ def _region_from_image_bytes(
             image_bytes=png,
             width=img.width,
             height=img.height,
-            source=source,
+            source=self.source,
             content_hash=digest,
         )
-    except Exception as e:
-        logger.debug(f"figure extract: decode image failed ({source}): {e}")
-        return None
+
+    def tell_missing(self) -> None:
+        """Say in the notes of the document which pictures are missing, and why."""
+        from src.figures.storage import asset_warning
+
+        def pictures(count, one, more):
+            return f"1 picture {one}" if count == 1 else f"{count} pictures {more}"
+
+        if self.unread:
+            reasons = Counter(self.unread.values()).most_common()
+            asset_warning(
+                pictures(len(self.unread), "could not be read and is missing: ", "could not be read and are missing: ")
+                + ", ".join(f"{count} {reason}" for reason, count in reasons) + ".")
+        if self.linked:
+            asset_warning(pictures(self.linked, "is only linked, not stored in the file, and is missing.",
+                                   "are only linked, not stored in the file, and are missing."))
+
+
+class _TooLarge(ValueError):
+    pass
 
 
 def extract_image_regions_from_zip_media(
     path: Path,
     *,
     media_prefixes: tuple[str, ...],
-    source: str,
+    reader: _PictureReader,
 ) -> list[ImageRegion]:
     """Pull images from OOXML packages (docx/xlsx/pptx) via zip media paths."""
     import zipfile
@@ -222,7 +266,7 @@ def extract_image_regions_from_zip_media(
             names = [
                 n for n in zf.namelist()
                 if any(n.startswith(p) for p in media_prefixes)
-                and not n.endswith("/")
+                and not n.endswith(("/", ".svg"))  # Office keeps a PNG of each SVG too
             ]
             names.sort()
             for i, name in enumerate(names):
@@ -231,9 +275,7 @@ def extract_image_regions_from_zip_media(
                 except Exception:
                     continue
                 # sheet/page index unknown from zip alone — use sequential order
-                reg = _region_from_image_bytes(
-                    raw, page=0, index=i, source=source, seen_hashes=seen,
-                )
+                reg = reader.read(raw, name, page=0, index=i, seen_hashes=seen)
                 if reg:
                     regions.append(reg)
     except Exception as e:
@@ -241,77 +283,117 @@ def extract_image_regions_from_zip_media(
     return regions
 
 
-def extract_image_regions_docx(path: Path) -> list[ImageRegion]:
-    """Embedded Word images with their actual body placements and context."""
-    path = Path(path)
-    # Resolve relationship IDs captured by the ordered Word parser.  A fresh
-    # decode set per placement deliberately retains repeated occurrences.
-    try:
-        from docx import Document
-        from src.ingestion.parser import parse_document
+# The parts of a Word file or a slide that can hold pictures of their own, and the name of
+# that place. Slide layouts and themes are not among them: they belong to the template.
+_PICTURE_HOLDERS = {
+    "header": "Page header", "footer": "Page footer", "footnotes": "Footnotes", "endnotes": "Endnotes",
+    "diagramData": "", "diagramDrawing": "", "chart": "", "chartUserShapes": "", "vmlDrawing": "",
+}
 
-        doc = Document(str(path))
-        ordered: list[ImageRegion] = BoundedRegions()
-        parsed = parse_document(path)
-        placements = [
-            b.figure for b in parsed.blocks
-            if b.block_type == "figure" and b.figure is not None
-        ]
-        for idx, placement in enumerate(placements):
-            rel = doc.part.rels.get(placement.relationship_id)
-            if rel is None or "image" not in (rel.reltype or ""):
+
+def _linked_pictures(part, place: str = "", known: set | None = None):
+    """Each picture that a part of an Office file shows, and where; None for one stored elsewhere."""
+    known = set() if known is None else known
+    known.add(str(part.partname))
+    xml = part.blob
+    for rel_id, rel in part.rels.items():
+        kind = rel.reltype.rsplit("/", 1)[-1]
+        if kind == "image":
+            # A deleted picture can stay in the file; it is not shown anywhere.
+            if re.search(rb"[\"']" + re.escape(rel_id.encode()) + rb"[\"']", xml):
+                yield (None if rel.is_external else rel.target_part), place
+        elif kind in _PICTURE_HOLDERS and not rel.is_external and str(rel.target_part.partname) not in known:
+            yield from _linked_pictures(rel.target_part, _PICTURE_HOLDERS[kind] or place, known)
+
+
+def _office_regions(path: Path, parts: list, reader: _PictureReader) -> list[ImageRegion]:
+    """The pictures of a Word file or of slides: those the parser found a place for, then the others.
+
+    ``parts`` holds the main part of a Word file, or one part for each slide.
+    """
+    from src.ingestion.parser import parse_document
+
+    blocks = parse_document(path).blocks
+    placements = [b.figure for b in blocks if b.block_type == "figure" and b.figure is not None]
+    regions: list[ImageRegion] = BoundedRegions()
+    known: set[str] = set()
+    for placement in placements:
+        page = placement.page or 0
+        rel = parts[page].rels.get(placement.relationship_id)
+        if rel is None or rel.is_external or "image" not in (rel.reltype or ""):
+            continue
+        name = str(rel.target_part.partname)
+        known.add(name)
+        # Repeated occurrences are kept, each with its own context.
+        reg = reader.read(rel.target_part.blob, name, page=page, index=len(regions))
+        if reg:
+            reg.figure_id = placement.figure_id
+            reg.relationship_id = placement.relationship_id
+            reg.body_index = placement.body_index
+            reg.section_path = list(placement.section_path)
+            reg.caption = placement.caption
+            reg.alt_text = placement.alt_text
+            reg.previous_text = placement.previous_text
+            reg.following_text = placement.following_text
+            reg.bbox = placement.bbox
+            regions.append(reg)
+
+    numbers = Counter(placement.page or 0 for placement in placements)
+    slides = {b.page: b.section_path for b in blocks if b.page is not None}
+    for page, part in enumerate(parts):
+        for image, place in _linked_pictures(part):
+            if image is None:
+                reader.linked += 1
                 continue
-            try:
-                raw = rel.target_part.blob
-            except Exception:
+            name = str(image.partname)
+            if name in known or name.endswith(".svg"):  # Office keeps a PNG of each SVG too
                 continue
-            reg = _region_from_image_bytes(
-                raw, page=0, index=idx, source="docx", seen_hashes=set(),
-            )
+            known.add(name)
+            reg = reader.read(image.blob, name, page=page, index=len(regions))
             if reg:
-                reg.figure_id = placement.figure_id
-                reg.relationship_id = placement.relationship_id
-                reg.body_index = placement.body_index
-                reg.section_path = list(placement.section_path)
-                reg.caption = placement.caption
-                reg.alt_text = placement.alt_text
-                reg.previous_text = placement.previous_text
-                reg.following_text = placement.following_text
-                ordered.append(reg)
-        if ordered:
-            return ordered
-    except Exception as e:
-        logger.debug(f"figure extract: ordered DOCX walk failed: {e}")
+                numbers[page] += 1
+                reg.figure_id = (f"s{page + 1}-" if reader.source == "pptx" else "") + f"fig-{numbers[page]:03d}"
+                reg.section_path = [place] if place else list(slides.get(page, []))
+                regions.append(reg)
+    return regions
 
-    regions = extract_image_regions_from_zip_media(
-        path, media_prefixes=("word/media/",), source="docx",
-    )
-    # Compatibility fallback for malformed documents without body anchors.
-    retained = []
-    analyzed_hashes = set()
-    for i, region in enumerate(regions):
-        from src.figures.storage import save_region
+
+def _office_pictures(path: Path, source: str, media: str, parts_of) -> list[ImageRegion]:
+    path = Path(path)
+    with tempfile.TemporaryDirectory(prefix="sauron-pictures-") as work:
+        reader = _PictureReader(source, work)
         try:
-            assets = save_region(region)
+            regions = _office_regions(path, parts_of(path), reader)
         except MemoryError:
             raise
-        except Exception as exc:
-            from src.figures.storage import asset_warning
-            asset_warning("A figure could not be retained: " + str(exc)[:160])
-            logger.warning("Figure storage omitted: %s", exc)
-            assets = {}
-        retained.append((region, assets))
-        analysis_key = region.content_hash or f"placement:{region.page}:{region.index}"
-        if analysis_budget and analysis_key not in analyzed_hashes and len(analyzed_hashes) >= analysis_budget:
-            result.figures_skipped += 1
-            continue
-        region.figure_id = f"fig-{i + 1:03d}"
+        except Exception as e:
+            logger.warning(f"figure extract: pictures of {path.name} are read without their places: {e}")
+            reader = _PictureReader(source, work)
+            regions = extract_image_regions_from_zip_media(path, media_prefixes=(media,), reader=reader)
+            for i, region in enumerate(regions):
+                region.figure_id = f"media-{i + 1:03d}"  # not the number of a place in the text
+        reader.tell_missing()
     return regions
+
+
+def extract_image_regions_docx(path: Path) -> list[ImageRegion]:
+    """Word pictures with their place in the text, then those of headers, footers and notes."""
+    from docx import Document
+
+    return _office_pictures(path, "docx", "word/media/", lambda path: [Document(str(path)).part])
 
 
 def extract_image_regions_xlsx(path: Path) -> list[ImageRegion]:
     """Embedded images from Excel .xlsx/.xlsm (sheet drawings + xl/media)."""
     path = Path(path)
+    with tempfile.TemporaryDirectory(prefix="sauron-pictures-") as work:
+        reader = _PictureReader("xlsx", work)
+        regions = _workbook_regions(path, reader)
+        reader.tell_missing()
+    return regions
+
+
+def _workbook_regions(path: Path, reader: _PictureReader) -> list[ImageRegion]:
     regions: list[ImageRegion] = BoundedRegions()
     seen: set[str] = set()
     # 1) openpyxl worksheet drawings (preserves sheet index as "page")
@@ -331,12 +413,8 @@ def extract_image_regions_xlsx(path: Path) -> list[ImageRegion]:
                         raw = _pil_to_png_bytes(pil)
                     if not raw:
                         continue
-                    reg = _region_from_image_bytes(
-                        raw if isinstance(raw, (bytes, bytearray)) else bytes(raw),
-                        page=sheet_i,
-                        index=img_i,
-                        source="xlsx",
-                        seen_hashes=seen,
+                    reg = reader.read(
+                        raw, str(getattr(img, "path", "")), page=sheet_i, index=img_i, seen_hashes=seen,
                     )
                     if reg:
                         regions.append(reg)
@@ -347,7 +425,7 @@ def extract_image_regions_xlsx(path: Path) -> list[ImageRegion]:
 
     # 2) zip media fallback (catches images not linked via _images)
     zip_regions = extract_image_regions_from_zip_media(
-        path, media_prefixes=("xl/media/",), source="xlsx",
+        path, media_prefixes=("xl/media/",), reader=reader,
     )
     for reg in zip_regions:
         if reg.content_hash not in seen:
@@ -359,73 +437,10 @@ def extract_image_regions_xlsx(path: Path) -> list[ImageRegion]:
 
 
 def extract_image_regions_pptx(path: Path) -> list[ImageRegion]:
-    """PowerPoint pictures resolved from slide-local relationship IDs."""
-    path = Path(path)
-    try:
-        from pptx import Presentation
-        from src.ingestion.parser import parse_document
+    """PowerPoint pictures with their place on the slide, then those of backgrounds and diagrams."""
+    from pptx import Presentation
 
-        presentation = Presentation(str(path))
-        parsed = parse_document(path)
-        ordered: list[ImageRegion] = BoundedRegions()
-        placements = [
-            block.figure for block in parsed.blocks
-            if block.block_type == "figure" and block.figure is not None
-        ]
-        for placement in placements:
-            if placement.page is None or placement.page >= len(presentation.slides):
-                continue
-            slide = presentation.slides[placement.page]
-            rel = slide.part.rels.get(placement.relationship_id)
-            if rel is None or "image" not in (rel.reltype or ""):
-                continue
-            try:
-                raw = rel.target_part.blob
-            except Exception:
-                continue
-            reg = _region_from_image_bytes(
-                raw, page=placement.page, index=len(ordered), source="pptx",
-                seen_hashes=set(),
-            )
-            if reg:
-                reg.figure_id = placement.figure_id
-                reg.relationship_id = placement.relationship_id
-                reg.body_index = placement.body_index
-                reg.section_path = list(placement.section_path)
-                reg.caption = placement.caption
-                reg.alt_text = placement.alt_text
-                reg.previous_text = placement.previous_text
-                reg.following_text = placement.following_text
-                reg.bbox = placement.bbox
-                ordered.append(reg)
-        if ordered:
-            return ordered
-    except Exception as e:
-        logger.debug(f"figure extract: ordered PPTX walk failed: {e}")
-
-    regions = extract_image_regions_from_zip_media(
-        path, media_prefixes=("ppt/media/",), source="pptx",
-    )
-    retained = []
-    analyzed_hashes = set()
-    for i, region in enumerate(regions):
-        from src.figures.storage import save_region
-        try:
-            assets = save_region(region)
-        except MemoryError:
-            raise
-        except Exception as exc:
-            from src.figures.storage import asset_warning
-            asset_warning("A figure could not be retained: " + str(exc)[:160])
-            logger.warning("Figure storage omitted: %s", exc)
-            assets = {}
-        retained.append((region, assets))
-        analysis_key = region.content_hash or f"placement:{region.page}:{region.index}"
-        if analysis_budget and analysis_key not in analyzed_hashes and len(analyzed_hashes) >= analysis_budget:
-            result.figures_skipped += 1
-            continue
-        region.figure_id = f"s1-fig-{i + 1:03d}"
-    return regions
+    return _office_pictures(path, "pptx", "ppt/media/", lambda path: [s.part for s in Presentation(str(path)).slides])
 
 
 def extract_image_regions(path: Path) -> list[ImageRegion]:
@@ -1979,6 +1994,11 @@ def enrich_office_document_with_figures(
                 blocks = parse_document(path).blocks
             by_id = {record.figure_id: record.description for record in enrich.figure_records}
             enriched_text = render_document_blocks(blocks, by_id)
+            for block in blocks:
+                if block.figure:
+                    by_id.pop(block.figure.figure_id, None)
+            if by_id:  # of page headers, backgrounds and the like
+                enriched_text = "\n\n".join([enriched_text, "## Embedded figures", *by_id.values()]).strip()
         except Exception as e:
             logger.warning(f"figure extract: ordered Office render failed: {e}")
             enriched_text = body + ("\n\n## Embedded figures\n\n" + figure_text if body else figure_text)

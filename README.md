@@ -231,9 +231,9 @@ When `FIGURE_EXTRACTION_ENABLED=true` (default), ingest also extracts embedded i
 | Format | Image sources |
 |--------|----------------|
 | **PDF** | Embedded images with page bounds + full-page render for text-sparse pages |
-| **Word (.docx)** | Drawing relationships walked at their paragraph/table anchors |
+| **Word (.docx)** | Pictures at their paragraph/table anchors, in the current and the older format, and previews of embedded objects; then those of page headers, footers, notes and diagrams |
 | **Excel (.xlsx/.xlsm)** | Sheet drawings + `xl/media/*` |
-| **PowerPoint (.pptx)** | Slide-positioned pictures with captions, neighboring text, speaker notes, tables, and chart data |
+| **PowerPoint (.pptx)** | Slide-positioned pictures, also in placeholders, filled shapes and embedded objects, with captions, neighboring text, speaker notes, tables, and chart data; then slide backgrounds and diagrams. Pictures of the slide template are left out |
 
 For each region the pipeline:
 
@@ -246,6 +246,8 @@ For each region the pipeline:
 4. Merges figure prose into the text stream **before** multi-tier chunking
 5. Stores a dedicated figure chunk with its locator and local context
 6. Feeds the **same enriched text** to LightRAG (PDF/DOCX/PPTX; Excel figures only when present)
+
+Drawings pasted into Office files as EMF are turned into PNG first (see [EMF](docs/emf.md)). A picture that can't be read, for example in the WMF format, or that is only linked is named in the notes of the document. Pictures without a place in the text, such as those of a page header, are added at the end.
 
 Word figure descriptions are inserted at the original drawing anchor in the derived indexing text; the uploaded `.docx` itself is not modified. PowerPoint descriptions are inserted at the picture's visual position on its slide; slide text, speaker notes, native tables, and chart categories/series remain searchable, while the uploaded `.pptx` is unchanged. Digital PDF figures are ordered against positioned text lines using their page bounding boxes. Scanned/full-page PDF renders retain page-level placement because no smaller reliable source anchor exists. Repeated image bytes are analyzed once but retain every occurrence and section/slide context. Figure-derived citations include page or slide, figure ID, section, and caption when available. Excel cell tables stay on the DuckDB path; chart/screenshot images get figure strategies and optional KG on that figure text only.
 
