@@ -69,10 +69,69 @@ def edition_note(edition: dict) -> str:
             f"applicability {edition.get('applicability') or 'not stated'}")
 
 
-def unsupported_quotes(answer, citations, question="", documents=None, filenames=()):
+_LIST_ITEM = re.compile(r"[•●▪◦‣*–-]\s|\(?(?:\d{1,2}|[A-Za-z])[.)]\s")
+
+
+def _without_running_titles(text, repeated):
+    """The text as it reads on over a page break, without the page number and the titles
+    at the edge of the pages. Only lines that the document repeats elsewhere are left out."""
+    pages = text.split("\n\n")
+    for i in range(len(pages) - 1):
+        before, after = pages[i].split("\n"), pages[i + 1].split("\n")
+        titles = []
+        for lines, edge in ((before, -1), (after, 0)):
+            while lines and len(titles) < 6 and (lines[edge].strip().isdigit() or lines[edge].strip() in repeated):
+                titles.append(lines.pop(edge).strip())
+        if any(title.isdigit() for title in titles):
+            pages[i], pages[i + 1] = "\n".join(before), "\n".join(after)
+    return "\n".join(pages)
+
+
+def passage_runs(citations):
+    """The original text that up to three passages in a row have together: a list of their
+    evidence IDs, document ID, text and that text as ``normalize_quote`` returns it.
+
+    Documents are cut into passages by length, so a sentence can start in one and end in
+    the next. Each repeats the end of the one before it. Pictures have no such text.
+    """
+    placed = {(c.doc_id, c.chunk_size_tier, c.chunk_index): (c.evidence_id, primary_text(c.snippet))
+              for c in citations if c.source_kind == "document" and not c.figure_id
+              and c.chunk_size_tier not in ("", "summary", "table_row")}
+    joined = []
+    for (doc_id, tier, index), (eid, text) in placed.items():
+        ids = [eid]
+        joined.append((ids, doc_id, text))
+        for step in (1, 2):
+            if (doc_id, tier, index + step) not in placed:
+                break
+            eid, more = placed[doc_id, tier, index + step]
+            shared = next((n for n in range(min(len(text), len(more), 1000), 9, -1) if text.endswith(more[:n])), 0)
+            text += more[shared:] if shared else "\n\n" + more  # cut between two paragraphs or pages
+            ids = [*ids, eid]
+            joined.append((ids, doc_id, text))
+    # A line that follows two different ones stands in two places, whatever passages it is in.
+    # The first line of a passage can be the end of one, so it tells nothing. Sentences and
+    # list items are no titles.
+    before = {}
+    for _, doc_id, text in joined:
+        lines = [line.strip() for line in text.split("\n") if line.strip()]
+        for previous, line in zip(lines[1:], lines[2:]):
+            if line[-1] not in ".,:;!?" and not _LIST_ITEM.match(line):
+                before.setdefault(doc_id, {}).setdefault(line, set()).add(previous)
+    repeated = {doc_id: {line for line, previous in lines.items() if len(previous) > 1} for doc_id, lines in before.items()}
+    runs = []
+    for ids, doc_id, text in joined:
+        for reading in dict.fromkeys((text, _without_running_titles(text, repeated.get(doc_id, ())))):
+            runs.append((ids, doc_id, reading, normalize_quote(reading)))
+    return sorted(runs, key=lambda run: len(run[0]))
+
+
+def unsupported_quotes(answer, citations, question="", documents=None, filenames=(), runs=None):
     """Quotations not found in the original they cite. ``documents`` holds, by
     evidence ID, the original passages that a cited set of notes was taken from.
-    ``filenames`` are the files the model was given passages from."""
+    ``filenames`` are the files the model was given passages from. A quotation can run
+    over several passages in a row if all of them are cited. ``runs`` are the
+    ``passage_runs`` of all passages the model was given, else of the cited ones."""
     # Mermaid strings are generated drawing syntax, not asserted verbatim quotes.
     # Other code (especially commands) remains subject to literal validation.
     answer = re.sub(r"(?m)^\s*(`{3,}|~{3,})mermaid[^\n]*\n[\s\S]*?^\s*\1\s*$", "", answer)
@@ -93,7 +152,11 @@ def unsupported_quotes(answer, citations, question="", documents=None, filenames
             # Names of files and pictures are cited metadata, often formatted as inline code.
             if quote in pictures or quote in filenames or any(quote == by_id[eid].filename for eid in ids if eid in by_id):
                 continue
-            if not any(needle in normalized.get(eid, "") for eid in ids):
+            if any(needle in normalized.get(eid, "") for eid in ids):
+                continue
+            if runs is None:
+                runs = passage_runs(citations)
+            if not any(ids.issuperset(run) and needle in text for run, _, _, text in runs):
                 failures.append({"quote": quote, "evidence_ids": sorted(ids)})
     return failures
 
@@ -118,7 +181,7 @@ def _is_label(quote: str) -> bool:
     return len(quote.split()) <= 3 and len(quote) < 40
 
 
-def drop_quotation_marks(answer, citations, supplied, question="", documents=None):
+def drop_quotation_marks(answer, citations, supplied, question="", documents=None, runs=None):
     """Turn wording that isn't an exact quotation, but is the sources' own, into prose.
 
     Models put quotation marks around headings, labels and lightly edited phrases.
@@ -145,7 +208,7 @@ def drop_quotation_marks(answer, citations, supplied, question="", documents=Non
 
         def replace(match):
             quote = match[1]
-            if quote is None or not unsupported_quotes(match[0] + refs, citations, question, documents):
+            if quote is None or not unsupported_quotes(match[0] + refs, citations, question, documents, runs=runs):
                 return match[0]
             words = _wording(quote)
             allowed = names + [whole[eid] for eid in ids if eid in whole] + [
@@ -176,16 +239,18 @@ def unquote_edition_notes(answer, supplied):
     return _change_paragraphs(answer, paragraph)
 
 
-def credit_quotations(answer, supplied, question="", documents=None):
+def credit_quotations(answer, supplied, question="", documents=None, runs=None):
     """Add the right citation to a quotation credited to another passage of its document.
 
     Models read many neighbouring passages and sometimes name the wrong one, or none. The
     words must be whole and exact, and a short value such as "60 seconds" is left out, so
     it can't borrow a passage about something else. Only passages the model was given count,
     from a document its paragraph cites, or the answer when the paragraph cites nothing.
-    Its own citations stay, and so do code and quotations that no passage contains.
+    Its own citations stay, and so do code and quotations that no passage contains. One
+    that runs over several passages in a row gets all of them.
     """
     by_id = {c.evidence_id: c for c in supplied}
+    runs = passage_runs(supplied) if runs is None else runs
     everywhere = _cited_ids(answer)
 
     def paragraph(text, ids):
@@ -200,7 +265,7 @@ def credit_quotations(answer, supplied, question="", documents=None):
         def replace(match):
             quote = match[1]
             if (quote is None or (_is_label(quote) and re.search(r"\d", quote))
-                    or not unsupported_quotes(match[0] + refs, supplied, question, documents)):
+                    or not unsupported_quotes(match[0] + refs, supplied, question, documents, runs=runs)):
                 return match[0]
             # The comma or full stop before the closing mark is often the answer's own.
             for exact in dict.fromkeys((quote, quote.rstrip(".,"))):
@@ -211,6 +276,13 @@ def credit_quotations(answer, supplied, question="", documents=None):
                 if sources:
                     source = min(sources, key=distance).evidence_id
                     return f"{match[0][0]}{exact}{match[0][-1]} [{source}]{quote[len(exact):]}"
+                needle = normalize_quote(exact)
+                found = [run for run, doc_id, text, plain in runs if doc_id in {x.doc_id for x in cited}
+                         and needle in plain and re.search(words, text)]
+                if found:
+                    best = min(found, key=lambda run: (len(run), len(set(run) - ids), min(distance(by_id[eid]) for eid in run)))
+                    added = " ".join(f"[{eid}]" for eid in best if eid not in ids)
+                    return f"{match[0][0]}{exact}{match[0][-1]} {added}{quote[len(exact):]}"
             return match[0]
         return re.sub(r'`[^`\n]+`|["“]([^"”]+)["”]', replace, text)
     return _change_paragraphs(answer, paragraph)

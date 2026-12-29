@@ -104,6 +104,12 @@ left out, so it can't borrow a passage about something else. A quotation in a
 paragraph without citations is looked up in the documents the answer cites. A list takes
 its source from the line that introduces it, such as "The diagram shows [1]:".
 
+Documents are cut into passages by length, so an exact sentence can start in one passage
+and end in the next. A quotation may run over up to three passages in a row, as long as
+the model was given all of them, and the answer then cites each. It may also leave out
+what stands between two pages: the page number, together with titles that the document
+repeats elsewhere. Sentences and list items count as text, even if they are repeated.
+
 Changed words, numbers, signs or direction, quotations found only in generated notes,
 and inline code are still rejected. Procedures, commands and direction questions need
 an exact quotation as before. "How do I add a site?" asks for a procedure. "How do the

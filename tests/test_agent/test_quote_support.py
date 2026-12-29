@@ -360,3 +360,85 @@ def test_the_name_of_a_file_is_not_the_quotation_a_procedure_needs(name):
     source, other = citation(), citation('Eother', 'Something else.')
     source.filename, other.filename = 'guide.pdf', 'other-guide.pdf'
     assert plain(f'Restore it as "{name}" says [Etext].', source, other, require_quotes=True)['validation_reason'] == 'unsupported_quote'
+
+
+# --- a sentence that runs over two passages, or over a page ----------------------
+
+def cut(*texts, first=4, tier='small', **kw):
+    """Passages that follow each other in the document, as they were cut from it."""
+    return [citation(f'E{n}', text, chunk_size_tier=tier, page=1, **kw).model_copy(update={'chunk_index': n})
+            for n, text in enumerate(texts, first)]
+
+
+PARTS = ('Read this first. When a pump is replaced, both valves must be closed before',
+         'must be closed before the housing is opened, and they stay closed\nuntil the test. Then', 'Then call the desk.')
+WHOLE = 'both valves must be closed before the housing is opened, and they stay closed until the test'
+
+
+@pytest.mark.parametrize('required', [False, True])
+@pytest.mark.parametrize('cited, shown', [('[E4]', '[E5] [E4]'), ('[E5]', '[E4] [E5]'), ('[E5][E4]', '[E5][E4]'), ('[E6]', '[E4] [E5] [E6]')])
+def test_a_sentence_that_was_cut_in_two_can_be_quoted(cited, shown, required):
+    result = plain(f'It says "{WHOLE}" {cited}.', *cut(*PARTS), require_quotes=required)
+    assert result['answer'] == f'It says "{WHOLE}" {shown}.', 'the reader finds both halves'
+    assert {c.evidence_id for c in result['citations']} >= {'E4', 'E5'}
+
+
+def test_a_sentence_that_was_cut_in_two_is_never_credited_to_another_document():
+    halves = [c.model_copy(update={'doc_id': 'another'}) for c in cut(*PARTS)]
+    result = plain(f'It says "{WHOLE}" [Etext].', citation(text='Pumps need care.'), *halves)
+    assert result['validation_reason'] == 'unsupported_quote'
+
+
+def test_a_sentence_can_run_over_three_short_passages():
+    parts = cut('The pump is started by the desk,', 'and only by the desk,', 'after both valves were opened.')
+    quote = '"The pump is started by the desk, and only by the desk, after both valves were opened"'
+    assert plain(f'{quote} [E5].', *parts)['answer'] == f'{quote} [E4] [E6] [E5].'
+
+
+@pytest.mark.parametrize('change', [
+    {'chunk_index': 6}, {'chunk_index': 7}, {'chunk_size_tier': 'medium'}, {'doc_id': 'another'}, {'source_kind': 'derived'}, {'figure_id': 'f1'}])
+def test_passages_that_do_not_follow_each_other_are_not_joined(change):
+    first, second, _ = cut(*PARTS)
+    result = plain(f'It says "{WHOLE}" [E4].', first, second.model_copy(update=change))
+    assert result['validation_reason'] == 'unsupported_quote'
+
+
+@pytest.mark.parametrize('wrong', [WHOLE.replace('closed before', 'closed after'), WHOLE.replace(' and they stay closed', ''), 'alves must be closed before the housing is op'])
+def test_a_quotation_over_two_passages_must_be_exact_too(wrong):
+    assert plain(f'It says "{wrong}" [E4].', *cut(*PARTS))['validation_reason'] == 'unsupported_quote'
+
+
+PAGES = ('Pumps are replaced by\nthe night shift, because the\nPlant handbook\n12\n\nRunning the plant\nday shift is needed at the desk.\n'
+         'It also tests them.\nPlant handbook\n13\n\nRunning the plant\nThe desk is staffed.')
+
+
+@pytest.mark.parametrize('texts', [(PAGES,), (PAGES[:80], PAGES[70:]), (PAGES[:68], PAGES[70:])])
+def test_a_sentence_that_runs_over_a_page_can_be_quoted_without_the_running_titles(texts):
+    quote = '"replaced by the night shift, because the day shift is needed at the desk"'
+    result = plain(f'They are {quote} {"".join(f"[E{n}]" for n in range(4, 4 + len(texts)))}.', *cut(*texts))
+    assert result['response_kind'] == 'answer'
+
+
+@pytest.mark.parametrize('text', [
+    PAGES.replace('\nRunning the plant\nday', '\nUnless a valve leaks, the\nday'),   # a line of the text itself
+    PAGES.replace('\n12\n\n', '\n\n').replace('\n13\n\n', '\n\n'),                  # no page number, so no page break
+    PAGES.replace('\n12\n\n', '\n12\n'),                                            # nor here
+    PAGES.replace('Plant handbook\n12', 'Never alone\n12'),
+    'Read this.\nOverview\nRunning the plant\n' + PAGES.replace('\n12\n\n', '\n\n').replace('\n13\n\n', '\n\n'),
+    # A sentence or a step that the document has twice is no title either.
+    PAGES.replace('because the\n', 'because the\nDo not hurry.\n').replace('It also', 'Do not hurry.\nIt also'),
+    PAGES.replace('because the\n', 'because the\n2. Do not hurry\n').replace('It also', '2. Do not hurry\nIt also'),
+])
+def test_other_lines_cannot_be_left_out_of_a_quotation(text):
+    quote = '"replaced by the night shift, because the day shift is needed at the desk"'
+    assert plain(f'They are {quote} [E4].', *cut(text))['validation_reason'] == 'unsupported_quote'
+
+
+def test_a_line_is_not_a_title_because_a_passage_starts_within_the_one_before_it():
+    """The passage of another size has the same line after the end of a cut one."""
+    text = PAGES.replace('because the\n', 'because the\npeople who usually do this on the\n')
+    other = cut(text[text.index('shift, because'):], first=1, tier='medium')[0].model_copy(update={'evidence_id': 'Eother'})
+    quote = '"replaced by the night shift, because the day shift is needed at the desk"'
+    assert plain(f'They are {quote} [E4].', *cut(text), other)['validation_reason'] == 'unsupported_quote'
+    whole = quote.replace('because the', 'because the people who usually do this on the')
+    assert plain(f'They are {whole} [E4].', *cut(text), other)['response_kind'] == 'answer'

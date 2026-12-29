@@ -499,7 +499,7 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
                 "warnings": pack.warnings + ["The generated response had no validated evidence references."],
                 "response_kind": "insufficient_evidence"}
     from src.agent.quote_support import (unsupported_quotes, has_source_quote, repair_quotation_punctuation,
-                                         drop_quotation_marks, credit_quotations, unquote_edition_notes)
+                                         drop_quotation_marks, credit_quotations, unquote_edition_notes, passage_runs)
     answer = unquote_edition_notes(repair_quotation_punctuation(answer, citations), pack.citations)
     asked = state.get("typed_question") or state.get("question", "")
     # Notes name no passage where the original didn't fit, so a quote cited to them
@@ -510,15 +510,16 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
         c.evidence_id: [x.text for x in state.get("retrieved_chunks", []) if x.metadata.doc_id in readable
                         and (x.metadata.filename == c.filename or c.filename == SEVERAL)]
         for c in citations if c.doc_id == "map-reduce"}
+    runs = passage_runs(pack.citations)
     if not require_quotes:
-        answer = drop_quotation_marks(answer, citations, pack.citations, asked, documents)
-    credited = credit_quotations(answer, pack.citations, asked, documents)
+        answer = drop_quotation_marks(answer, citations, pack.citations, asked, documents, runs)
+    credited = credit_quotations(answer, pack.citations, asked, documents, runs)
     if credited != answer:
         answer = credited
         ids = set(re.findall(r"\[(E[A-Za-z0-9_-]+)\]", map_prose(answer, lambda text: text, code_replacement="")))
         citations = [c for c in pack.citations if c.evidence_id in ids]
     filenames = {c.filename for c in pack.citations}
-    failures = unsupported_quotes(answer, citations, asked, documents, filenames)
+    failures = unsupported_quotes(answer, citations, asked, documents, filenames, runs)
     if require_quotes and not has_source_quote(answer, asked, citations, filenames):
         failures.append({"quote": "", "evidence_ids": sorted(ids)})
     if failures:
