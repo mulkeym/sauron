@@ -184,9 +184,9 @@ SITES = [["Site type", "Uplink used first"], ["Small branch", "Broadband line"],
          ["Sales office", "Mobile network"], ["Test lab", "Leased line"]]
 
 
-def read_pages(path, *pages):
+def read_pages(path, *pages, **options):
     from tests.pdf_maker import make_pdf
-    path.write_bytes(make_pdf(pages))
+    path.write_bytes(make_pdf(pages, **options))
     return extract_pdf(path)
 
 
@@ -217,13 +217,74 @@ def test_parts_of_a_table_on_two_pages_count_as_one_table(tmp_path):
         "Each site type has one preferred uplink.", "All other sites have to ask for an uplink."]
 
 
+def tables_of(path, *pages, **options):
+    return [grid.rows for grid in read_pages(path, *pages, **options).table_grids]
+
+
+def test_running_titles_and_a_page_number_in_a_box_do_not_cut_a_table_in_two(tmp_path):
+    """The box, with an empty cell beside the number, looks like a table of its own, and the title at the top names another section on each page."""
+    result = read_pages(tmp_path / "running.pdf",
+                        ["Plan the uplinks", 600, "Each site type has one preferred uplink.", SITES[:2], 50, [["4", ""]]],
+                        ["Look up a site type", 740, [SITES[0], SITES[2]], 50, [["5", ""]]],
+                        ["Look up a contact", 740, [SITES[0], *SITES[3:]], "All other sites have to ask.", 50, [["6", ""]]])
+    assert [(grid.rows, grid.row_pages) for grid in result.table_grids] == [(SITES, [1, 1, 2, 3, 3])]
+    assert [block.text.splitlines()[-1] for block in result.prose_blocks] == ["4", "5", "6"], "the page numbers stay in the text"
+
+
+def test_a_company_box_at_the_top_of_every_page_does_not_cut_a_table_in_two(tmp_path):
+    def box(page):
+        return [["Example company", "Network handbook"], ["Internal", f"Page {page} of 2"], ["Owner", "Network team"]]
+    assert tables_of(tmp_path / "box.pdf", [box(1), 500, SITES[:3]], [box(2), 700, [SITES[0], *SITES[3:]]]) == [box(1), SITES, box(2)]
+
+
+@pytest.mark.parametrize("pages", [
+    [["Uplinks in the north.", SITES, "Uplinks in the south.", SITES]],
+    [[SITES, "Uplinks in the south follow."], [SITES]],
+    [[SITES], ["Uplinks in the south.", SITES]],
+    [[SITES], ["Nothing to set here."], [SITES]],
+], ids=["same page", "text after the first", "text before the second", "a page between"])
+def test_tables_that_only_share_their_column_titles_stay_apart(tmp_path, pages):
+    assert tables_of(tmp_path / "two.pdf", *pages) == [SITES, SITES]
+
+
+BOLD = [tuple(SITES[0]), *SITES[1:]]
+
+
+def test_a_table_goes_on_without_its_column_titles(tmp_path):
+    """Word only repeats them if it is told to."""
+    assert tables_of(tmp_path / "untitled.pdf", ["Uplinks", 600, BOLD[:3]], [740, BOLD[3:]]) == [SITES]
+
+
+@pytest.mark.parametrize("second", [
+    [("Port", "Purpose"), ["ge0", "uplink"], ["ge1", "spare"]],
+    [["Port", "Purpose", "Speed"], ["ge0", "uplink", "fast"], ["ge1", "spare", "slow"]],
+], ids=["its own column titles", "other columns"])
+def test_another_table_at_the_top_of_the_next_page_stays_apart(tmp_path, second):
+    assert tables_of(tmp_path / "next.pdf", ["Uplinks", 600, BOLD], [740, second]) == [SITES, [list(row) for row in second]]
+
+
+def test_rows_in_other_columns_are_not_added_to_a_table(tmp_path):
+    parts = ["Uplinks", 600, BOLD[:3]], [740, BOLD[3:]]
+    assert tables_of(tmp_path / "wide.pdf", *parts, first_column={1: 200, 2: 200}) == [SITES]
+    assert tables_of(tmp_path / "moved.pdf", *parts, first_column={1: 200, 2: 230}) == [SITES[:3], SITES[3:]]
+    no_uplinks = [740, [["Sales office", ""], ["Test lab", ""]]]  # an empty column is left out
+    assert tables_of(tmp_path / "empty.pdf", parts[0], no_uplinks) == [SITES[:3], [["Sales office"], ["Test lab"]]]
+
+
+def test_it_is_not_guessed_whether_a_table_goes_on(tmp_path):
+    """Without bold column titles, a first row could be either titles or data."""
+    second = [["Port", "Purpose"], ["ge0", "uplink"], ["ge1", "spare"]]
+    assert tables_of(tmp_path / "unknown.pdf", ["Uplinks", 600, SITES], [740, second]) == [SITES, second]
+
+
 def test_a_page_with_nothing_but_a_small_table_has_text(tmp_path):
     result = read_pages(tmp_path / "only.pdf", ["The options follow on the next page."], [LIMITS])
     assert "Length of the pause | Possible values: 5 through 90" in result.prose_blocks[1].text
     assert result.prose_blocks[1].page == 1
 
 
-def test_small_and_unreadable_tables_of_a_scanned_page_stay_in_the_text(monkeypatch):
+def read_scans(monkeypatch, *pages):
+    """Each page is what OCR found on it: a kind, a text and, for a table, its rows."""
     from types import SimpleNamespace
     from src.ingestion import pdf_extract
 
@@ -231,17 +292,25 @@ def test_small_and_unreadable_tables_of_a_scanned_page_stay_in_the_text(monkeypa
         def __str__(self):
             return self.text
 
-    def element(category, text, html=None):
+    def element(category, text, rows=None):
+        html = rows and "<table>" + "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows) + "</table>"
         return Element(category=category, text=text, metadata=SimpleNamespace(text_as_html=html))
-
-    def html(rows):
-        return "<table>" + "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows) + "</table>"
     monkeypatch.setattr(pdf_extract, "DIGITAL_MIN_CHARS", 10**9)
-    monkeypatch.setattr(pdf_extract, "_partition_scanned", lambda path, page_no: [
-        element("Title", "Console options"), element("Table", "x", html(LIMITS)),
-        element("Table", "Port 8 is reserved"), element("Table", "y", html(SITES)), element("NarrativeText", "Save the page."),
-    ] if page_no == 0 else [])
-    result = extract_pdf(FIX)
+    monkeypatch.setattr(pdf_extract, "_partition_scanned",
+                        lambda path, page_no: [element(*found) for found in pages[page_no]] if page_no < len(pages) else [])
+    return extract_pdf(FIX)
+
+
+def test_a_table_on_two_scanned_pages_is_one_table(monkeypatch):
+    """OCR doesn't tell whether a line is a running title, so the table titles and the order count."""
+    result = read_scans(monkeypatch, [("Title", "Uplinks"), ("Table", "x", SITES[:3]), ("NarrativeText", "Page 1")],
+                        [("Title", "Example company"), ("Table", "y", [SITES[0], *SITES[3:]]), ("Table", "z", SITES)])
+    assert [(grid.rows, grid.row_pages) for grid in result.table_grids] == [(SITES, [1, 1, 1, 2, 2]), (SITES, [2] * 5)]
+
+
+def test_small_and_unreadable_tables_of_a_scanned_page_stay_in_the_text(monkeypatch):
+    result = read_scans(monkeypatch, [("Title", "Console options"), ("Table", "x", LIMITS), ("Table", "Port 8 is reserved"),
+                                      ("Table", "y", SITES), ("NarrativeText", "Save the page.")])
     assert [b.text for b in result.prose_blocks] == [
         "Console options", "Field | Description\nAttempts before a pause | Possible values: 1 through 40\n"
         "Length of the pause | Possible values: 5 through 90", "Port 8 is reserved", "Save the page."]
