@@ -2,6 +2,8 @@
 
 **Status:** approved 2026-12-25. Step 1 is built on `feat/openwebui-documents`, following `docs/superpowers/plans/2026-12-25-sauron-model-in-openwebui.md`. It is not merged yet. Steps 2 to 4 are not started.
 
+Steps 2 and 3, manager groups and the documents panel, are replaced by `2026-12-29-my-documents-design.md`.
+
 ## Why
 
 Users keep asking how they will upload and manage documents. Today the only way is Sauron's admin site, behind one shared admin login, so letting someone upload means giving them everything.
