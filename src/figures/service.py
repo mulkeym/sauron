@@ -155,6 +155,30 @@ async def search_chunks(query, groups, vector_store, metadata_store, top_k=5, do
     return [c for c in chunks if (c.metadata.doc_id, c.metadata.figure_id) in keys]
 
 
+def _own_words(ref):
+    """What tells a picture apart. Its passages in the index also repeat the details of its file."""
+    return "\n".join(filter(None, (ref["caption"], ref["source_text"] or ref["description"])))[:_FIT_CHARS]
+
+
+async def _fits(question, refs, vector_store):
+    """How well each picture fits the question, from 0 to 1, or None without the reranker."""
+    if not settings.rerank_final_enabled:
+        return None
+    try:
+        return await asyncio.to_thread(vector_store.fit, question, [f"{r['filename']}\n{_own_words(r)}" for r in refs])
+    except Exception as e:
+        logger.warning(f"Could not compare the found pictures by their own words: {e}")
+        return None
+
+
+async def best_first(question, found, vector_store):
+    """The passages of found pictures, given with their references, in the order the pictures fit the question."""
+    fits = await _fits(question, [ref for _, ref in found], vector_store) if len(found) > 1 else None
+    if fits:
+        found = [pair for _, pair in sorted(zip(fits, found), key=lambda ranked: -ranked[0])]
+    return [chunk for chunk, _ in found]
+
+
 async def search_diagrams(query, groups, vector_store, metadata_store, top_k=5, doc_id=None, kind=None):
     chunks = await search_chunks(query, groups, vector_store, metadata_store, top_k, doc_id, kind)
     result, seen = [], set()
@@ -198,7 +222,7 @@ async def _best_fitting(question, images):
     if len(images) < 2:
         return images
     from src.ingestion.embedder import embed_query, embed_texts
-    words = ["\n".join(filter(None, (i["caption"], i["source_text"] or i["description"])))[:_FIT_CHARS] for i in images]
+    words = [_own_words(i) for i in images]
     try:
         asked = await asyncio.to_thread(embed_query, question)
         pictured = await asyncio.to_thread(embed_texts, words)
@@ -241,6 +265,13 @@ async def answer_images(question, citations, groups, metadata_store, profile=Non
             ref["evidence_id"] = by[0].get("evidence_id", "")
             ref["evidence_ids"] = list(dict.fromkeys(c.get("evidence_id", "") for c in by))
             images.append(ref)
+    if len(images) > 1 and diagram_discovery_question(question):
+        # All that the search found is listed, so the pictures shown are only those that fit about as well as the best.
+        from src.api.routes_ingest import get_vector_store
+        fits = await _fits(question, images, get_vector_store())
+        if fits:
+            ranked = sorted(zip(fits, images), key=lambda pair: -pair[0])
+            return [image for fit, image in ranked if fit >= ranked[0][0] / 2][:limit]
     return (await _best_fitting(question, images))[:limit]
 
 

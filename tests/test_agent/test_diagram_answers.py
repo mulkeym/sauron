@@ -154,3 +154,58 @@ def test_component_view_prefers_saved_group_labels_over_page_titles():
     assert 'Heading' not in r['answer']
     assert r['answer'].count('["Firewall"]') == 1
     assert '["VPN GW"]' in r['answer']
+
+
+def found(doc, text, score, figure='', file_type='pdf', caption=''):
+    return RetrievedChunk(text=text, score=score, metadata=ChunkMetadata(
+        doc_id=doc, filename=f'{doc}.{file_type}', doc_type=file_type, chunk_index=0, start_char=0, acl_groups=['team'],
+        content_type='figure' if figure else 'text', figure_id=figure, caption=caption))
+
+
+@pytest.fixture
+def mixed(monkeypatch):
+    """A Visio page that hardly fits, and a PDF, a slide and a guide that fit well."""
+    monkeypatch.setattr(synthesizer, 'native_figure_passages', lambda chunks, **kw: {
+        (c.metadata.doc_id, c.metadata.figure_id, c.text): 'Shape 1 (): Font\nShape 2 (): Logo'
+        for c in chunks if c.metadata.doc_type == 'vsdx' and c.metadata.figure_id})
+    monkeypatch.setattr(synthesizer, '_source_urls', lambda ids: {})
+    return [found('drawing', 'Shape 1 (): Font', .1, 'page-10', 'vsdx', 'Resources'),
+            found('manual', 'The start sequence has ten steps.', .9),
+            found('manual', 'Figure: start sequence, drawn as ten boxes', .8, 'p82', caption='Start sequence'),
+            found('slides', 'Figure: sensor to gateway', .7, 's1', 'pptx'),
+            found('guide', 'Figure: two routers and a hub', .6, 'fig-001', 'docx')]
+
+
+@pytest.mark.parametrize('question', [
+    'What does the diagram of the start sequence show?', 'Explain the start sequence with a diagram',
+    'Draw the start sequence diagram in mermaid format', 'Draw the start sequence in mermaid'])
+def test_a_question_about_a_diagram_gets_the_passages_of_every_kind_of_file(mixed, question):
+    pack = synthesizer.build_evidence_pack({'question': question, 'retrieved_chunks': mixed})
+    assert {(c.doc_id, c.figure_id) for c in pack.citations} == {
+        ('drawing', 'page-10'), ('manual', ''), ('manual', 'p82'), ('slides', 's1'), ('guide', 'fig-001')}
+
+
+def test_a_list_of_diagrams_keeps_the_order_of_the_search_and_every_kind_of_file(mixed):
+    order = [mixed[2], mixed[0], mixed[4], mixed[3]]
+    result = synthesizer.diagram_listing_answer({
+        'question': 'Show me the start sequence diagram', 'retrieved_chunks': order, 'diagram_discovery': True, 'figure_total': 46})
+    assert [c.figure_id for c in result['citations']] == ['p82', 'page-10', 'fig-001', 's1']
+    assert result['answer'].startswith('These are the 4 stored figures that fit your request best, of 46 in your files, best match first.')
+    assert [line.split('**')[1] for line in result['answer'].splitlines() if line.startswith('- ')] == [
+        'manual.pdf', 'drawing.vsdx', 'guide.docx', 'slides.pptx']
+
+
+def test_the_component_view_is_only_drawn_when_a_visio_file_fits_best(mixed):
+    from src.agent.diagram_answers import native_mermaid_answer
+    state = {'question': 'Draw the start sequence in mermaid', 'answer_profile': snapshot('test', 1, AnswerProfile(name='Test'))}
+    def view(chunks):
+        return native_mermaid_answer(state, synthesizer.build_evidence_pack({**state, 'retrieved_chunks': chunks}))
+    drawing, text, picture, *_ = mixed
+    assert view([drawing, text]) is None
+    assert view([drawing, picture]) is None
+    # Text of the same Visio file may fit better than its page.
+    assert 'Font' in view([drawing, found('drawing', 'Fonts and logos', .9, file_type='vsdx'), found('manual', 'Start', .05)])['answer']
+    # Table rows, neighbours and notes have scores of their own.
+    table = found('manual', 'a row', 5.).model_copy(update={'original': 'Port | Speed'})
+    beside = found('manual', 'next page', 5.).model_copy(update={'beside': True})
+    assert 'Font' in view([drawing, table, beside, found('map-reduce', 'notes', 5.)])['answer']

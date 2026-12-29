@@ -25,6 +25,8 @@ def native_mermaid_answer(state, pack):
         return None
     # Follow retrieval ranking; name the chosen page rather than silently merge pages.
     first = max(candidates, key=lambda c: c.relevance)
+    if pack.best_doc_id not in ('', first.doc_id):
+        return None  # Another file fits the question better, so this page is not what was asked for.
     sources = [c for c in candidates if (c.doc_id, c.figure_id) == (first.doc_id, first.figure_id)]
     # Prefer the largest explicitly saved drawing group to omit page headings
     # and template instructions. This is graphical grouping, not network containment.

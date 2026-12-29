@@ -72,6 +72,19 @@ def test_rerank_chunks_reorders_by_crossencoder(monkeypatch):
     assert by_id["d2"] > by_id["d1"]
 
 
+def test_fit_gives_each_text_a_score_of_its_own_from_0_to_1():
+    class Model:
+        def predict(self, pairs, activation_fn=None):
+            import torch
+            assert [question for question, _ in pairs] == ["hub"] * len(pairs)
+            return activation_fn(torch.tensor([{"right": 4.0, "wrong": -4.0}[text] for _, text in pairs])).numpy()
+    vs = VectorStore.__new__(VectorStore)
+    with patch.object(VectorStore, "_get_cross_encoder_model", return_value=Model()):
+        right, wrong = vs.fit("hub", ["right", "wrong"])
+        assert 0.95 < right < 1 and 0 < wrong < 0.05
+        assert vs.fit("hub", ["wrong"]) == [wrong]  # the same, whatever else is compared
+
+
 def test_rerank_chunks_applies_feedback_boost(monkeypatch):
     from src.retrieval.vector_store import VectorStore
     vs = VectorStore.__new__(VectorStore)

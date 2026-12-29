@@ -39,8 +39,11 @@ original-file link or an exact revision read.
 Requests such as “list the diagrams for sdwan” and “show me a topology diagram”
 use direct figure discovery in the shared answer pipeline. They bypass model
 classification, catalog SQL, graph enrichment and answer generation. The result
-lists up to ten verified stored figure candidates with filename/page citations;
-preview attachments still respect the configured image limit and answer profile.
+lists up to ten verified stored figure candidates with filename/page citations,
+from files of every type. The reranker puts them in order by each picture's own
+words, best match first; when it is off, they stay in the order of the search.
+Of these, only pictures that fit about as well as the best one are shown with the
+list, within the configured image limit and answer profile.
 These are ranked candidates, not an exhaustive inventory or a claim that every
 image is a topology. Missing image assets are excluded. Access groups and selected
 document/dataset scope still apply. Requests to explain or compare diagram content

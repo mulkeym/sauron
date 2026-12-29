@@ -339,7 +339,7 @@ def test_passages_left_out_of_a_partly_read_document_are_still_reported(monkeypa
     assert any("coverage may be incomplete" in w for w in evidence.warnings)
 
 
-def test_a_broad_question_that_mentions_a_diagram_keeps_every_document(monkeypatch):
+def test_a_question_that_mentions_a_diagram_keeps_every_document(monkeypatch):
     figure = passage("drawing", 0, "drawn uplink")
     figure.metadata.content_type, figure.metadata.figure_id = "figure", "p1"
     monkeypatch.setattr(synthesizer, "native_figure_passages",
@@ -352,7 +352,7 @@ def test_a_broad_question_that_mentions_a_diagram_keeps_every_document(monkeypat
         return synthesizer.build_evidence_pack({"question": question, "retrieved_chunks": chunks}).context
     broad = context([notes_chunk("north", 0), *chunks])
     assert "drawn uplink" in broad and "notes about north" in broad and "FACT-north-001" in broad
-    assert "FACT-north-001" not in context(chunks)  # a request for one drawing still stays with it
+    assert "drawn uplink" in context(chunks) and "FACT-north-001" in context(chunks)
 
 
 # --- Warnings from every step reach the person ----------------------------

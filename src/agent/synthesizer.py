@@ -206,7 +206,8 @@ def diagram_listing_answer(state):
         intro = f"Found {found} stored figure{'' if found == 1 else 's'} for your request, best match first:"
     else:
         best = ("This is the stored figure that fits" if found == 1 else f"These are the {found} stored figures that fit")
-        intro = f"{best} your request best, of {total} in your files. Ask to list all diagrams to see every one."
+        intro = (f"{best} your request best, of {total} in your files{', best match first' if found > 1 else ''}. "
+                 "Ask to list all diagrams to see every one.")
     result = {"answer": intro + "\n\n" + '\n'.join(rows),
               "citations": citations, "warnings": pack.warnings, "response_kind": "answer"}
     if state.get('preview'):
@@ -590,6 +591,7 @@ class EvidencePack:
     aliases: dict[str, str] = field(default_factory=dict)
     citations: list[Citation] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    best_doc_id: str = ""  # the file whose passage fits the question best
 
 
 NOTES_LABEL = ("notes from reading the whole document. Paraphrase them, and cite the original passage "
@@ -700,9 +702,9 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
     broad = any(c.metadata.doc_id == "map-reduce" for c in chunks)
     if (native and not broad and re.search(r'\b(?:diagram|mermaid)\b', state['question'], re.I)
             and not re.search(r'\b(?:compare|versus|difference)\b', state['question'], re.I)):
-        # A native diagram request should not drift into unrelated KG context.
-        native_docs = {key[0] for key in native}
-        chunks = [c for c in chunks if c.metadata.doc_id in native_docs]
+        # A native diagram request should not drift into unrelated KG context. The passages
+        # of other files stay, because the diagram in question can be in any of them.
+        chunks = [c for c in chunks if c.metadata.doc_id not in synthetic]
     def source_kind(c):
         m = c.metadata
         if c.original:
@@ -712,7 +714,12 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
 
     # Original passages lead, including verified native diagram evidence.
     # Neighbours come last, so they never take the place of a passage that was found.
-    chunks.sort(key=lambda c: (c.beside, source_kind(c) == "derived", protected.get(repr(chunk_key(c)), 10**9), -c.score))
+    # A list of diagrams is in order already, and no kind of file goes before another.
+    if not state.get("diagram_discovery"):
+        chunks.sort(key=lambda c: (c.beside, source_kind(c) == "derived", protected.get(repr(chunk_key(c)), 10**9), -c.score))
+    # Stored tables and neighbours have scores of their own, which don't compare to the others.
+    ranked = [c for c in chunks if c.metadata.doc_id not in synthetic and not c.original and not c.beside]
+    pack.best_doc_id = max(ranked, key=lambda c: c.score).metadata.doc_id if ranked else ""
     technical = state.get('technical_intent') in {'procedure', 'troubleshooting', 'command_reference'}
     original_chars = sum(len(c.text) for c in chunks if source_kind(c) == "document")
     # Generated graph summaries cannot substantiate exact technical instructions.
