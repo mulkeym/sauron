@@ -1,7 +1,6 @@
 # "My documents": managing files from Open WebUI
 
-**Status:** proposed 2026-12-29, changed the same day from one `owners` group to managing groups for each
-dataset. Replaces the documents panel in
+**Status:** approved 2026-12-29, together with the mockup. Replaces the documents panel in
 `2026-12-25-openwebui-document-management-design.md`.
 
 ## Why
@@ -72,6 +71,9 @@ searched, sorted and selected, details of one file on the right.
 
 - **Upload** with the button, or by dropping files anywhere on the list. Uploads appear in the list
   itself, not in a separate queue.
+- **Every file shows its status, during and after the upload:** uploading, waiting, being read (with the
+  page), being prepared for search, ready, pages missing, couldn't be read, or interrupted. It says
+  "Ready" as soon as answers can use the file, and a problem stays until someone deals with it.
 - **The page strip is the one thing of its own.** It has a mark for each page, filled once Sauron has
   read it. In the details it stays, and shows which pages have pictures and which couldn't be read.
 - **"Needs attention"** collects files that failed or were read with gaps, each with what to do next.
