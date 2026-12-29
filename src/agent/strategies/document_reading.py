@@ -50,7 +50,8 @@ def sections(chunks, limit: int) -> list[str]:
     for number, chunk in enumerate(chunks, 1):
         marker = f"[Passage {number}]\n"
         # Without the document summary that ingestion repeats on every passage.
-        marked += [marker + piece for piece in split_text(primary_text(chunk.text), limit - len(marker))]
+        text = f"Table: {chunk.metadata.caption}\n{chunk.original}" if chunk.original else primary_text(chunk.text)
+        marked += [marker + piece for piece in split_text(text, limit - len(marker))]
     return group(marked, limit)
 
 

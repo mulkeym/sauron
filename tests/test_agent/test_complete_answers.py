@@ -32,6 +32,24 @@ def test_rows_that_do_not_fit_are_counted_in_plain_words(monkeypatch):
     assert warning.startswith(f"Only the first {shown} of the 700 table rows found fit into this answer")
 
 
+def test_page_text_leaves_room_for_the_rows_of_a_table_query(monkeypatch):
+    """The rows answer the question. Page text that only resembles it may not take their place."""
+    from src.retrieval.models import ChunkMetadata, RetrievedChunk
+    monkeypatch.setattr(settings, "llm_max_context", 20000)
+    monkeypatch.setattr(synthesizer, "_resolve_sql_source_docs", lambda trace: [])
+    monkeypatch.setattr(synthesizer, "_source_urls", lambda ids: {})
+    pages = [RetrievedChunk(text=f"page {i} ".ljust(990, "x"), score=0.9, metadata=ChunkMetadata(
+        doc_id="guide", filename="guide.pdf", doc_type="pdf", chunk_index=i, start_char=0, acl_groups=["ALL"])) for i in range(30)]
+    pack = synthesizer.build_evidence_pack({
+        "question": "list the uplink of every site", "retrieved_chunks": pages,
+        "sql_results": [{"site": f"site-{i:04}", "uplink": "fibre"} for i in range(40)],
+        "structured_trace": {"sql": "SELECT site, uplink FROM sites"}})
+    assert "site-0000" in pack.model_context and "site-0039" in pack.model_context
+    assert len(pack.context) <= 20000 and "page 10 " in pack.context
+    assert not any("table rows" in w for w in pack.warnings)
+    assert any("retrieved passages" in w for w in pack.warnings), "the page text that did not fit is still counted"
+
+
 @pytest.mark.parametrize("sql,rows,question,told", [
     ("SELECT site FROM sites LIMIT 50", 50, "list all sites", True),
     ("SELECT site FROM sites ORDER BY site\nlimit 50;", 50, "list all sites", True),

@@ -32,6 +32,7 @@ class RetrievedChunk(BaseModel):
     text: str
     score: float
     metadata: ChunkMetadata
+    original: str | None = None  # a stored table to show instead of ``text``, the indexed passage about one of its rows
 
 
 class Citation(BaseModel):

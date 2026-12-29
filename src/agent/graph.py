@@ -47,7 +47,8 @@ def _rerank_merge(state, vector_store) -> dict:
     from src.config import settings
     if not settings.rerank_final_enabled:
         return {}
-    chunks = state.get("retrieved_chunks", [])
+    # Scores end up relative to the best one, so a stored table would lower those of the page text.
+    chunks = [c for c in state.get("retrieved_chunks", []) if not getattr(c, "original", None)]
     if not chunks:
         return {}
     boosts = state.get("feedback_boosts", {}) or {}
@@ -168,7 +169,7 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             import asyncio as _asyncio
             sweep_result, mr_result, struct_result = await _asyncio.gather(
                 retrieve_sweep(retry_state, vector_store=vector_store),
-                retrieve_map_reduce(retry_state, vector_store=vector_store),
+                retrieve_map_reduce(retry_state, vector_store=vector_store, schema_registry=schema_registry),
                 retrieve_structured(retry_state, vector_store=vector_store, schema_registry=schema_registry)
                 if structured_enabled(retry_state) else _asyncio.sleep(0, result={}),
             )
@@ -290,6 +291,12 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
                         added += 1
             if added:
                 retrieve_logger.info(f"Sub-task decomposition added {added} chunks from {len(unique_tasks)} sub-tasks (parallel)")
+
+        # Tables are stored apart from the page text, which is all that was searched so far.
+        if query_type != QueryType.METADATA:
+            from src.agent.strategies.technical import retrieval_question
+            from src.retrieval.stored_tables import add_stored_tables
+            await add_stored_tables(result, [retrieval_question(retry_state), *unique_tasks], state, vector_store, schema_registry)
 
         # On retry, merge new chunks with existing (don't lose previous results)
         if attempts > 0:

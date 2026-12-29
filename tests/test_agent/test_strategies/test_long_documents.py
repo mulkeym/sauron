@@ -447,3 +447,36 @@ def test_following_the_stream_keeps_earlier_warnings():
     accumulate(state, {"warnings": ["second", "first"], "reason": "x"})
     accumulate(state, {"reason": "y"})
     assert state["warnings"] == ["first", "second"] and state["reason"] == "y"
+
+
+# --- Tables stored apart from the passages -------------------------------
+
+@pytest.mark.asyncio
+async def test_the_stored_tables_of_a_document_are_read_too(library, tmp_path, monkeypatch):
+    from src.agent.state import chunk_key
+    from src.db.schema_registry import SchemaRegistry
+    from src.ingestion import tabular_ingest
+    from src.ingestion.tabular import SheetGrid
+    monkeypatch.setattr(settings, "tabular_duckdb_path", str(tmp_path / "tables.duckdb"))
+    monkeypatch.setattr(tabular_ingest, "embed_texts", lambda texts: [[0.1] for _ in texts])
+    rows = []
+    ingest = MagicMock()
+    ingest.upsert.side_effect = lambda texts, vectors, metadatas: rows.extend(
+        RetrievedChunk(text=t, score=0.0, metadata=m) for t, m in zip(texts, metadatas))
+    registry = SchemaRegistry()
+    grid = SheetGrid("page3_table1", [["port", "speed"], *[[f"FACT-guide-{900 + i}", "10G"] for i in range(4)]], [3] * 5)
+    await tabular_ingest.ingest_grids([grid], "guide", "guide.pdf", "pdf", ["ALL"], "", ingest, AsyncMock(),
+                                      schema_registry=registry, generate_fn=lambda **k: '{"table_description": "Ports"}')
+    library.docs["guide"] = document("guide", 3)
+    passages = library.store.get_chunks_by_doc.side_effect
+    library.store.get_chunks_by_doc.side_effect = lambda doc_id, limit=200, tier=None: (
+        rows if tier == "table_row" else passages(doc_id, limit, tier))
+    monkeypatch.setattr(map_reduce, "generate", lambda **k: "\n".join(
+        f"- {fact} [Passage {n}]" for n, fact in re.findall(r"\[Passage (\d+)\][^\[]*?(FACT-guide-90\d)", k["user_prompt"])) or "NO_RELEVANT_DATA")
+    result = await map_reduce.retrieve_map_reduce(
+        {"question": QUESTION, "user_groups": ["ALL"]}, vector_store=library.store, schema_registry=registry)
+    assert "FACT-guide-900" in notes_text(result)
+    [table] = [c for c in result["retrieved_chunks"] if c.metadata.chunk_size_tier == "table_row"]
+    assert facts(table.original) == {f"FACT-guide-{900 + i}" for i in range(4)}
+    assert repr(chunk_key(table)) in result["technical_context_keys"], "the note's source has to be in the evidence"
+    assert result["read_in_full"] == ["guide"]

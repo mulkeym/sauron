@@ -411,7 +411,8 @@ class VectorStore:
             where = "doc_id = '" + doc_id.replace("'", "''") + "'"
             if tier:
                 where += f" AND chunk_size_tier = '{tier}'"
-            results = self.table.search().where(where).limit(limit).to_list()
+            columns = [name for name in self.table.schema.names if name != "vector"]
+            results = self.table.search().where(where).select(columns).limit(limit).to_list()
             chunks = self._results_to_chunks(results)
             chunks.sort(key=lambda c: c.metadata.chunk_index)
             return chunks

@@ -12,6 +12,7 @@ An answer is complete, or it says what was left out. Notes about this are shown 
 | Rows of a table query | as many as fit in the source text | a note gives the numbers |
 | A table query that stops early by itself | chosen by the model | a note says that there may be more rows |
 | Tables in PDFs | stored as tables from three rows of data on | smaller ones stay in the text of their page. Documents loaded before this was so lack them until they are [read again](original-downloads.md#reading-a-document-again) |
+| Stored tables that fit a question | all of them together a fifth of the source text, 40,000 characters | of a longer table, only the rows that match best are used, and a note gives the numbers |
 | Passages for a normal question | 30, or 15 / 60 with the profile's search depth on Focused / Thorough | the best matching ones are used, without a note |
 | Documents for a question about many documents | those that match best | a note gives the number that was not looked at |
 | Reading long documents | half of `async_query_timeout_seconds` | a note names the documents that were not read to the end |

@@ -66,7 +66,9 @@ def _filter_relevant_chunks(chunks, question):
     # Always keep synthetic chunks (map-reduce, knowledge-graph, metadata-context)
     SYNTHETIC_IDS = {"map-reduce", "knowledge-graph", "metadata-context"}
     synthetic = [c for c in chunks if c.metadata.doc_id in SYNTHETIC_IDS]
-    regular = [c for c in chunks if c.metadata.doc_id not in SYNTHETIC_IDS]
+    # Stored tables were picked by their own scores, which don't compare to those of the page text.
+    synthetic += [c for c in chunks if c.original]
+    regular = [c for c in chunks if c.metadata.doc_id not in SYNTHETIC_IDS and not c.original]
 
     if len(regular) <= 10:
         return synthetic + regular
@@ -701,6 +703,8 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
         chunks = [c for c in chunks if c.metadata.doc_id in native_docs]
     def source_kind(c):
         m = c.metadata
+        if c.original:
+            return "document"
         return "derived" if (m.doc_id in synthetic or m.chunk_size_tier in {"summary", "table_row"}
             or (m.content_type == "figure" and (m.doc_id, m.figure_id, c.text) not in native)) else "document"
 
@@ -712,9 +716,27 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
     # Figures remain available as visual evidence, even without nearby prose.
     derived_budget = budget
     derived_used = 0
+    # The rows of a table query answer the question itself, so page text leaves room for them.
+    rows = state.get("sql_results", [])
+    if rows:
+        trace = state.get("structured_trace") or {}
+        docs = [d for d in _resolve_sql_source_docs(trace) if allowed is None or d.doc_id in allowed]
+        names = ", ".join(d.filename for d in docs) or "Database query results"
+
+    def query_part(shown):
+        body = f"[Database query results]\nSource: {names}"
+        if trace.get("schema_context"):
+            body += "\nTable & column reference:\n" + trace["schema_context"]
+        if trace.get("sql"):
+            body += "\nExecuted SQL:\n" + trace["sql"]
+        body += f"\nResult rows (showing {len(shown)} of {len(rows)}):\n" + json.dumps(shown, default=str)
+        for doc in docs:
+            body = _name_tables(body, doc)
+        return _evidence_id(trace.get("sql", "database-results"), body), body
+    kept_free = min(budget // 2, len(query_part(rows)[1]) + 20) if rows else 0
     # Notes from reading whole documents cover more than the passages that fit, so
     # keep room for them. The allowance is for each one's label.
-    reserved = 0 if technical and original_chars else min(budget, sum(
+    reserved = 0 if technical and original_chars else min(budget - kept_free, sum(
         len(c.text) + len(c.metadata.filename) + len(NOTES_LABEL) + 60 for c in chunks if c.metadata.doc_id == "map-reduce"))
     urls = _source_urls({c.metadata.doc_id for c in chunks if c.metadata.doc_id not in synthetic})
     seen_native = set()
@@ -734,10 +756,12 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
         label = f"[{eid}] Source: {m.filename} ({kind}); " + "; ".join(x for x in locations if x)
         if m.figure_id:
             label += "; source diagram"
+        if c.original:
+            label += f"; a table, described as: {m.caption}"
         edition = state.get('edition_decisions', {}).get(m.doc_id, {})
         if edition.get("family"):
             label += "; " + edition_note(edition)
-        evidence_text = native_text if native_text is not None else c.text
+        evidence_text = native_text if native_text is not None else c.original or c.text
         if m.doc_id == "map-reduce":
             label += "; " + NOTES_LABEL
             # Originals are packed first, so a reference to one that didn't fit goes.
@@ -749,7 +773,7 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
                 or (technical and original_chars and m.content_type != "figure")):
             derived_omitted += 1
             continue
-        if used + required > (budget if m.doc_id == "map-reduce" else budget - reserved):
+        if used + required > budget - kept_free - (0 if m.doc_id == "map-reduce" else reserved):
             if m.doc_id == "map-reduce":
                 read_in_full = set()
             if m.doc_id in read_in_full:
@@ -774,23 +798,10 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             source_locator=m.source_locator, start_char=m.start_char,
             end_char=m.start_char + len(c.text), chunk_size_tier=m.chunk_size_tier, edition=edition, source_revision=edition.get("source_revision", ""),
         ))
-    rows = state.get("sql_results", [])
     if rows:
-        trace = state.get("structured_trace") or {}
-        docs = _resolve_sql_source_docs(trace)
-        docs = [d for d in docs if allowed is None or d.doc_id in allowed]
-        names = ", ".join(d.filename for d in docs) or "Database query results"
         shown = rows
         while shown:
-            body = f"[Database query results]\nSource: {names}"
-            if trace.get("schema_context"):
-                body += "\nTable & column reference:\n" + trace["schema_context"]
-            if trace.get("sql"):
-                body += "\nExecuted SQL:\n" + trace["sql"]
-            body += f"\nResult rows (showing {len(shown)} of {len(rows)}):\n" + json.dumps(shown, default=str)
-            for doc in docs:
-                body = _name_tables(body, doc)
-            eid = _evidence_id(trace.get("sql", "database-results"), body)
+            eid, body = query_part(shown)
             part = f"[{eid}] " + body
             over = used + len(part) + (2 if parts else 0) - budget
             if over <= 0:

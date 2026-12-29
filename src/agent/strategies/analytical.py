@@ -29,7 +29,7 @@ async def retrieve_analytical(state: AgentState, vector_store, schema_registry: 
     schemas = scoped_schemas(schema_registry, state)
     if not schemas:
         from src.agent.strategies.map_reduce import retrieve_map_reduce
-        result = await retrieve_map_reduce(state, vector_store=vector_store)
+        result = await retrieve_map_reduce(state, vector_store=vector_store, schema_registry=schema_registry)
         result["structured_trace"] = StructuredLookupTrace(
             query_type="analytical", gate=None, status="skipped",
             skip_reason="no registered tables").to_dict()
@@ -52,7 +52,7 @@ async def retrieve_analytical(state: AgentState, vector_store, schema_registry: 
         # "error" = SQL failed; "skipped" = no table can answer this question.
         # Either way the structured path has no answer -> fall back to map-reduce.
         from src.agent.strategies.map_reduce import retrieve_map_reduce
-        result = await retrieve_map_reduce(state, vector_store=vector_store)
+        result = await retrieve_map_reduce(state, vector_store=vector_store, schema_registry=schema_registry)
         # Tables aren't part of the documents' passages, so add the rows that match.
         result["retrieved_chunks"] = result.get("retrieved_chunks", []) + await _matching_rows(state, vector_store)
         result["structured_trace"] = trace.to_dict()
@@ -73,7 +73,7 @@ async def retrieve_analytical(state: AgentState, vector_store, schema_registry: 
             structured["retrieval_attempts"] = state.get("retrieval_attempts", 0) + 1
             return structured
         from src.agent.strategies.map_reduce import retrieve_map_reduce
-        result = await retrieve_map_reduce(state, vector_store=vector_store)
+        result = await retrieve_map_reduce(state, vector_store=vector_store, schema_registry=schema_registry)
         result["structured_trace"] = trace.to_dict()
         result["warnings"] = result.get("warnings", []) + structured.get("warnings", [])
         return result

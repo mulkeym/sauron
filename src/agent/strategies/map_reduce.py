@@ -200,6 +200,7 @@ async def retrieve_map_reduce(
     state: AgentState,
     vector_store: VectorStore,
     top_k: int = 500,
+    schema_registry=None,
 ) -> dict:
     """Map-reduce: extract from each doc individually, then combine."""
     from src.config import settings as _settings
@@ -410,11 +411,19 @@ async def retrieve_map_reduce(
         logger.info(f"Map-reduce: pre-MAP relevance gate kept {len(relevant_doc_ids)}/{before} docs")
 
     # Step 2: MAP — extract relevant data from every section of each document in parallel
+    from src.retrieval.stored_tables import UNREADABLE, document_tables
     fetch_gate = asyncio.Semaphore(8)
 
     async def fetch(doc_id):
         async with fetch_gate:
-            return await asyncio.to_thread(vector_store.get_chunks_by_doc, doc_id, None, "large")
+            chunks = await asyncio.to_thread(vector_store.get_chunks_by_doc, doc_id, None, "large")
+            try:
+                return chunks + await document_tables(doc_id, state, vector_store, schema_registry)
+            except Exception:
+                logger.exception(f"The stored tables of {doc_filenames.get(doc_id, doc_id)} could not be read")
+                if UNREADABLE not in warnings:
+                    warnings.append(UNREADABLE)
+                return chunks
 
     passages = dict(zip(relevant_doc_ids, await asyncio.gather(*[fetch(d) for d in relevant_doc_ids])))
     texts = {(did, i): text for did in relevant_doc_ids
