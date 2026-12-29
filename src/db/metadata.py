@@ -80,6 +80,7 @@ class MetadataStore:
                 ("summary", "documents", 'TEXT DEFAULT ""'),
                 ("metadata_tags", "documents", "TEXT DEFAULT '{}'"),
                 ("managing_groups", "datasets", "TEXT DEFAULT '[]'"),
+                ("reading", "documents", "TEXT"),
                 ("own_groups", "documents", "BOOLEAN"),  # empty until it is worked out below
             ]
             for col, table, col_type in migrations:
@@ -137,6 +138,7 @@ class MetadataStore:
         summary="",
         metadata_tags=None,
         own_groups=None,
+        reading=None,
     ):
         """``own_groups`` says whether the document keeps its groups when its dataset's
         change. Left out, it does if they differ from the dataset's now."""
@@ -145,6 +147,7 @@ class MetadataStore:
             own_groups = dataset is not None and set(acl_groups or []) != set(dataset.default_acl_groups or [])
         record = DocumentRecord(
             own_groups=own_groups,
+            reading=reading,
             doc_id=doc_id,
             dataset_id=dataset_id,
             source_url=source_url,

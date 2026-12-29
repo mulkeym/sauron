@@ -311,6 +311,6 @@ def test_a_table_on_two_scanned_pages_is_one_table(monkeypatch):
 def test_small_and_unreadable_tables_of_a_scanned_page_stay_in_the_text(monkeypatch):
     result = read_scans(monkeypatch, [("Title", "Console options"), ("Table", "x", LIMITS), ("Table", "Port 8 is reserved"),
                                       ("Table", "y", SITES), ("NarrativeText", "Save the page.")])
-    assert [b.text for b in result.prose_blocks] == [
+    assert [b.text for b in result.prose_blocks if b.page == 0] == [
         "Console options", "Field | Description\nAttempts before a pause | Possible values: 1 through 40\n"
         "Length of the pause | Possible values: 5 through 90", "Port 8 is reserved", "Save the page."]

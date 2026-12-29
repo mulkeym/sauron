@@ -76,7 +76,7 @@ async def prepare_document(path: Path, filename: str, progress_cb=None) -> Prepa
     elif parsed.doc_type == "pdf":
         progress("Extracting PDF tables")
         try:
-            result.pdf = extract_pdf(path)
+            result.pdf = extract_pdf(path, progress)
         except MemoryError:
             raise
         except Exception as exc:
@@ -102,6 +102,9 @@ async def prepare_document(path: Path, filename: str, progress_cb=None) -> Prepa
     if parsed.doc_type in ("pdf", "docx", "vsdx", "markdown", "txt", "text"):
         from src.ingestion.document_identity import analyze_document
         parsed.metadata['document_identity'] = analyze_document(parsed)
+    from src.ingestion.reading import missing_note, missing_pages
+    if note := missing_note(missing_pages(result)):
+        result.warnings.append(note)
     return result
 
 

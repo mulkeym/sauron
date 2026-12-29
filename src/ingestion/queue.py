@@ -454,6 +454,7 @@ class IngestQueue:
             with file_path.open("rb") as stream:
                 return hashlib.file_digest(stream, "sha256").hexdigest()
         content_hash = await asyncio.to_thread(hash_file)
+        size = file_path.stat().st_size
 
         # Check by content hash
         existing = None if earlier else await metadata_store.find_by_content_hash(content_hash)
@@ -675,7 +676,8 @@ class IngestQueue:
 
             from src.api.routes_ingest import get_schema_registry
             from src.datasets.service import record_document, replace_document
-            found = {"chunk_count": total_chunks, "summary": doc_summary, "metadata_tags": {
+            from src.ingestion.reading import facts
+            found = {"chunk_count": total_chunks, "summary": doc_summary, "reading": {**facts(prepared), "size": size}, "metadata_tags": {
                 **job.metadata_tags, "document_identity": parsed.metadata.get("document_identity", {}),
                 "ingestion_warnings": prepared.warnings}}
             if earlier:

@@ -203,6 +203,7 @@ async def ingest_document(
         await asyncio.to_thread(OriginalStore().retain, file_path, doc_id, content_hash, parsed.filename)
         from src.api.routes_ingest import get_schema_registry
         from src.datasets.service import record_document
+        from src.ingestion.reading import facts
         await record_document(
             metadata_store, vector_store, get_schema_registry(), inherited=inherited_groups,
             doc_id=doc_id,
@@ -212,7 +213,7 @@ async def ingest_document(
             chunk_count=total_chunks,
             uploaded_by=uploaded_by,
             category=category, content_hash=content_hash,
-            dataset_id=dataset_id or 0,
+            dataset_id=dataset_id or 0, reading={**facts(prepared), "size": Path(file_path).stat().st_size},
             metadata_tags={"document_identity": parsed.metadata.get("document_identity", {}), "ingestion_warnings": prepared.warnings},
         )
         # (Spreadsheet structured ingest + de-dup happened in the chunking loop above.)

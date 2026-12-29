@@ -161,7 +161,7 @@ def test_figure_provenance_roundtrips():
 
 @pytest.mark.asyncio
 async def test_table_exception_preserves_flat_text_inside_worker(monkeypatch):
-    def bad_table(path):
+    def bad_table(path, progress):
         raise ValueError("unsupported table layout")
     monkeypatch.setattr("src.ingestion.pdf_extract.extract_pdf", bad_table)
     result = await prepare_document(FIXTURES / "two_page_table.pdf", "pay.pdf")

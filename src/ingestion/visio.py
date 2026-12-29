@@ -549,6 +549,7 @@ def render_visio(path, parsed, progress=None):
         work = Path(temporary)
         from src.ingestion.emf import EmfConverter, replace_embedded_emfs, analyze_diagram
         from src.ingestion.side_by_side import side_by_side
+        from src.ingestion.reading import page_message
         emf_converter = EmfConverter(work / 'emf')
         output = work / 'pages.xhtml'
         try:
@@ -570,7 +571,7 @@ def render_visio(path, parsed, progress=None):
                 notes.append(('', ['Visio PNG page limit reached; remaining pages retain source text only.']))
                 break
             if progress:
-                progress(f"Rendering Visio page {page['page'] + 1}: {page['name']}")
+                progress(page_message(index + 1, min(len(ordered), settings.figure_store_max_per_doc)))
             try:
                 source_pages = [page] + [by_id[i] for i in page['background_ids']]
                 page_warnings = []

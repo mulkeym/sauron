@@ -305,7 +305,7 @@ async def test_pdf_figure_has_page_chunk_and_ordered_kg(monkeypatch):
         ],
         method="mixed", figure_records=[record],
     )
-    monkeypatch.setattr("src.ingestion.pdf_extract.extract_pdf", lambda path: base)
+    monkeypatch.setattr("src.ingestion.pdf_extract.extract_pdf", lambda path, progress: base)
     monkeypatch.setattr(
         "src.ingestion.figure_extract.enrich_pdf_with_figures",
         lambda path, extracted, **kwargs: enriched,

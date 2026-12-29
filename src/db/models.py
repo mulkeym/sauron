@@ -23,6 +23,8 @@ class DocumentRecord(Base):
     source_url: Mapped[str] = mapped_column(String, default="")
     summary: Mapped[str] = mapped_column(String, default="")
     metadata_tags: Mapped[dict] = mapped_column(JSON, default=dict)
+    # src/ingestion/reading.py says what is in it. Empty if it was read before this was kept.
+    reading: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     uploaded_by: Mapped[str] = mapped_column(String, default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
