@@ -271,6 +271,8 @@ class Settings(BaseSettings):
     source_download_jwt_secret: str = Field(default="", title="Original-download signing secret", description="Dedicated secret of at least 32 characters, shared with OpenWebUI original-download settings. Separate from MCP authentication. Leave blank when editing to keep the saved value.")
     source_download_webui_url: str = Field(default="", title="OpenWebUI public URL", description="Browser-facing OpenWebUI URL used in original-document links, including any reverse-proxy prefix.")
 
+    documents_page_max_mb: int = Field(default=100, ge=1, le=102400, title="Largest upload in My documents (MiB)", description="Largest file that managers of a dataset can upload on the page \"My documents\". A reverse proxy in front of Sauron must allow it too.")
+
     # Embedded figure / image extraction (PDF vision + OCR)
     figure_store_enabled: bool = Field(default=True, description="Retain extracted PNGs for new ingestions. Existing documents require figure backfill.")
     figure_store_max_per_doc: int = Field(default=100, ge=1, le=1000)

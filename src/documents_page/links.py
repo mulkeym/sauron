@@ -72,6 +72,26 @@ async def _get(store, kind, token):
     return await store.get_page_access(_hash(kind, token), int(time.time()))
 
 
+HEADERS = {
+    "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+    # Not "no-referrer": browsers then send no Origin with the form that opens the page.
+    "Referrer-Policy": "same-origin",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+                               "form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+}
+
+
+def private(send):
+    """Every answer of the page has these headers, also those that no route gave."""
+    async def with_headers(message):
+        if message["type"] == "http.response.start":
+            own = {name.lower().encode() for name in HEADERS}
+            message = {**message, "headers": [(k, v) for k, v in message.get("headers", []) if k.lower() not in own]
+                       + [(k.lower().encode(), v.encode()) for k, v in HEADERS.items()]}
+        await send(message)
+    return with_headers
+
+
 def without_links(text: str) -> str:
     """For a chat's history: a model has no use for them."""
     return _LINK.sub("link removed", text)

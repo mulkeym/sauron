@@ -29,7 +29,8 @@ class EndpointAuthenticationMiddleware:
     """Admin sessions are confined to /admin; service endpoints require keys.
 
     Sign-in and read-only admin assets are public; one exact PNG link route
-    delegates authorization to its expiring-signature verifier. CORS
+    delegates authorization to its expiring-signature verifier, and the page
+    "My documents" to the sessions that its one-time links open. CORS
     preflight responses are handled by the outer CORSMiddleware, which never
     dispatches them to application endpoints. Pure ASGI preserves streaming
     and MCP/LLM ContextVars.
@@ -54,6 +55,11 @@ class EndpointAuthenticationMiddleware:
         if (scope["type"] == "http" and method in {"GET", "HEAD"}
                 and re.fullmatch(re.escape(LINK_PATH) + TOKEN_ROUTE_PATTERN, path)):
             await self.app(scope, receive, send)
+            return
+        from src.documents_page import links as documents_page
+        if scope["type"] == "http" and (path == documents_page.PATH or path.startswith(documents_page.PATH + "/")):
+            # The page "My documents" has sessions of its own. Its routes check them.
+            await self.app(scope, receive, documents_page.private(send))
             return
         is_admin = path == "/admin" or path.startswith("/admin/")
         login_url = root + "/admin/login"

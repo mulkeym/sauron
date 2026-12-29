@@ -238,10 +238,11 @@ class IngestQueue:
             if not job or job.taken:
                 self._queue.task_done()
                 continue
-            job.taken = True
+            job.taken, stopped = True, False
             try:
                 await self._process_job(job, vector_store, metadata_store)
             except asyncio.CancelledError:
+                stopped = True  # its upload stays open, and is called interrupted at the next start
                 self.fail_job(job_id, "Ingestion interrupted by application shutdown")
                 await self._cleanup_failed_job(job, vector_store, metadata_store)
                 raise
@@ -257,8 +258,11 @@ class IngestQueue:
                 # to exactly this job (a no-op if nothing was written yet).
                 await self._cleanup_failed_job(job, vector_store, metadata_store)
             finally:
-                if job.step == IngestStep.FAILED and job.problem and not job.stored:
-                    await self._note(metadata_store, "fail_upload", job, job.problem["why"], job.problem["fix"])
+                if job.step == IngestStep.FAILED and not job.stored and not stopped:
+                    if job.problem:
+                        await self._note(metadata_store, "fail_upload", job, job.problem["why"], job.problem["fix"])
+                    else:
+                        await self._note(metadata_store, "close_upload", job)
                 self._queue.task_done()
                 # Worker failures must not leak uploaded source files.
                 if job.file_path and job.step in (IngestStep.COMPLETE, IngestStep.FAILED):
@@ -294,6 +298,8 @@ class IngestQueue:
     def _explain(job, error) -> dict:
         from src.datasets.service import DocumentDeleted, PartlyReplaced
         from src.ingestion.reading import explain
+        if isinstance(error, DocumentDeleted) and job.action == "read again":
+            return {}  # nobody waits for it
         if isinstance(error, DocumentDeleted):
             return {"why": "This file was deleted before its new version was read.", "fix": "Upload it again if you still need it."}
         if isinstance(error, PartlyReplaced):
