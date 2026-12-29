@@ -22,6 +22,7 @@ from pathlib import Path
 
 from src.config import settings
 from src.ingestion.pdf_extract import ExtractedPdf, ProseBlock, normalize_grid
+from src.ingestion.side_by_side import model_call, one_picture_in_memory, side_by_side
 from src.ingestion.tabular import SheetGrid
 
 logger = logging.getLogger(__name__)
@@ -1223,15 +1224,16 @@ def _format_figure_for_placement(region: ImageRegion, text: str) -> str:
 def _vision(image_bytes: bytes, user_prompt: str, max_tokens: int | None = None) -> str:
     from src.generation.llm_client import generate_vision
 
-    result = generate_vision(
-        system_prompt=_SYSTEM,
-        user_prompt=user_prompt,
-        image_bytes=image_bytes,
-        mime_type="image/png",
-        temperature=0.0,
-        max_tokens=max_tokens or settings.figure_vision_max_tokens,
-        timeout=settings.figure_vision_timeout_seconds,
-    )
+    with model_call():
+        result = generate_vision(
+            system_prompt=_SYSTEM,
+            user_prompt=user_prompt,
+            image_bytes=image_bytes,
+            mime_type="image/png",
+            temperature=0.0,
+            max_tokens=max_tokens or settings.figure_vision_max_tokens,
+            timeout=settings.figure_vision_timeout_seconds,
+        )
     # Log a preview so operators can verify figure extraction quality live
     preview = (result or "").replace("\n", " \\n ")[:400]
     logger.info(f"Vision response ({len(result or '')} chars): {preview}")
@@ -1258,7 +1260,7 @@ def _wrap_generic(page: int, kind: str, body: str) -> str:
 # ---------------------------------------------------------------------------
 
 def strategy_ocr(region: ImageRegion) -> tuple[list[SheetGrid], list[ProseBlock]]:
-    text = region.ocr_text or ocr_image(region.image_bytes)
+    text = region.ocr_text or _read_letters(region)
     if len(text.strip()) < 15:
         return [], []
     block = ProseBlock(text=_wrap_ocr_block(region.page, text), page=region.page)
@@ -1636,6 +1638,54 @@ def pages_with_digital_tables(extracted: ExtractedPdf) -> set[int]:
 # Public entry points
 # ---------------------------------------------------------------------------
 
+@dataclass
+class _Analysis:
+    """What was found out about one picture, wherever it occurs in the document."""
+    kind: ImageKind
+    ocr_text: str = ""
+    grids: list[SheetGrid] = field(default_factory=list)
+    prose: list[ProseBlock] = field(default_factory=list)
+    skipped: bool = False
+    error: str = ""
+
+
+def _in_tables_already(region: ImageRegion, kind: ImageKind, digital_table_pages: set[int]) -> bool:
+    return kind == ImageKind.TABLE and region.source == "page_render" and region.page in digital_table_pages
+
+
+def _read_letters(region: ImageRegion) -> str:
+    with one_picture_in_memory:
+        return ocr_image(region.image_bytes)
+
+
+def _analyze(region: ImageRegion, digital_table_pages: set[int]) -> _Analysis:
+    if settings.figure_ocr_first:
+        region.ocr_text = _read_letters(region)
+
+    kind = classify_region(region)
+    if kind == ImageKind.OTHER and region.width * region.height > 80_000:
+        vkind = _vision_classify(region)
+        if vkind is not None and vkind != ImageKind.TEXT_SCAN:
+            kind = vkind
+        elif vkind == ImageKind.TEXT_SCAN and looks_like_diagram(region, region.ocr_text or ""):
+            kind = ImageKind.PROCESS
+    if _in_tables_already(region, kind, digital_table_pages):
+        return _Analysis(kind, region.ocr_text, skipped=True)
+
+    region.kind = kind
+    ocr_preview = (region.ocr_text or "").replace("\n", " ")[:120]
+    logger.info(
+        f"figure p{region.page} img{region.index}: kind={kind.value} "
+        f"source={region.source} size={region.width}x{region.height} "
+        f"bytes={len(region.image_bytes)} ocr_preview={ocr_preview!r}"
+    )
+    try:
+        grids, prose = run_strategy(region)
+    except Exception as e:
+        return _Analysis(region.kind, region.ocr_text, error=str(e) or type(e).__name__)
+    return _Analysis(region.kind, region.ocr_text, list(grids), list(prose))
+
+
 def process_image_regions(
     regions: list[ImageRegion],
     *,
@@ -1667,13 +1717,31 @@ def process_image_regions(
         selected_hashes.add(digest)
         selected.append(region)
     regions = selected
-    analysis_cache: dict[
-        str, tuple[ImageKind, str, list[SheetGrid], list[ProseBlock]]
-    ] = {}
+
+    def key_of(region):
+        return region.content_hash or f"placement:{region.page}:{region.index}"
+
+    def report(done):
+        if progress_cb:
+            try:
+                progress_cb(f"Extracting figures ({done}/{len(different)})…")
+            except Exception:
+                pass
+
+    # The model needs most of the time, so each different picture is described first,
+    # several at once. Then all are placed in the order of the pages.
+    different: dict[str, ImageRegion] = {}
+    for region in regions:
+        different.setdefault(key_of(region), region)
+    if analysis_budget:
+        different = dict(list(different.items())[:analysis_budget])
+    report(0)
+    analyses = dict(zip(different, side_by_side(
+        lambda region: _analyze(region, digital_table_pages), different.values(), report)))
+    placed: dict[str, _Analysis] = {}
 
     retained = []
-    analyzed_hashes = set()
-    for i, region in enumerate(regions):
+    for region in regions:
         from src.figures.storage import save_region
         try:
             assets = save_region(region)
@@ -1685,66 +1753,31 @@ def process_image_regions(
             logger.warning("Figure storage omitted: %s", exc)
             assets = {}
         retained.append((region, assets))
-        analysis_key = region.content_hash or f"placement:{region.page}:{region.index}"
-        if analysis_budget and analysis_key not in analyzed_hashes and len(analyzed_hashes) >= analysis_budget:
+        key = key_of(region)
+        if key not in different:
             result.figures_skipped += 1
             continue
-        analyzed_hashes.add(analysis_key)
-        if progress_cb:
-            try:
-                progress_cb(f"Extracting figures ({i + 1}/{len(regions)})…")
-            except Exception:
-                pass
 
-        cached = analysis_cache.get(region.content_hash) if region.content_hash else None
-        if cached:
-            kind, cached_ocr, cached_grids, cached_prose = cached
-            region.ocr_text = cached_ocr
-            # Structured image tables are stored once; prose is placed at every
-            # occurrence with placement-specific context below.
-            grids, prose = [], list(cached_prose)
-        else:
-            if settings.figure_ocr_first:
-                region.ocr_text = ocr_image(region.image_bytes)
-
-            kind = classify_region(region)
-            if kind == ImageKind.OTHER and region.width * region.height > 80_000:
-                vkind = _vision_classify(region)
-                if vkind is not None and vkind != ImageKind.TEXT_SCAN:
-                    kind = vkind
-                elif vkind == ImageKind.TEXT_SCAN and looks_like_diagram(region, region.ocr_text or ""):
-                    kind = ImageKind.PROCESS
-
-        if (
-            kind == ImageKind.TABLE
-            and region.source == "page_render"
-            and region.page in digital_table_pages
-        ):
+        known = placed.get(key)
+        # A picture that gave nothing at one place is tried again at the next.
+        found = known or analyses.pop(key, None) or _analyze(region, digital_table_pages)
+        region.ocr_text = found.ocr_text
+        if found.skipped or _in_tables_already(region, found.kind, digital_table_pages):
             logger.info(
                 f"figure extract: skip page_render TABLE on p{region.page} "
                 f"(digital tables already present)"
             )
             result.figures_skipped += 1
             continue
-
-        region.kind = kind
-        ocr_preview = (region.ocr_text or "").replace("\n", " ")[:120]
-        logger.info(
-            f"figure p{region.page} img{region.index}: kind={kind.value} "
-            f"source={region.source} size={region.width}x{region.height} "
-            f"bytes={len(region.image_bytes)} ocr_preview={ocr_preview!r}"
-        )
-        if not cached:
-            try:
-                grids, prose = run_strategy(region)
-            except Exception as e:
-                logger.warning(f"figure strategy failed p{region.page} img{region.index}: {e}")
-                result.figures_skipped += 1
-                continue
-            if region.content_hash:
-                analysis_cache[region.content_hash] = (
-                    region.kind, region.ocr_text, list(grids), list(prose),
-                )
+        region.kind = found.kind
+        if found.error:
+            logger.warning(f"figure strategy failed p{region.page} img{region.index}: {found.error}")
+            result.figures_skipped += 1
+            continue
+        placed[key] = found
+        # Structured image tables are stored once; prose is placed at every
+        # occurrence with placement-specific context below.
+        grids, prose = [] if known else found.grids, found.prose
 
         placed_prose = [
             ProseBlock(text=_format_figure_for_placement(region, b.text), page=b.page)

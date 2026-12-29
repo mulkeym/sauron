@@ -141,7 +141,7 @@ class Settings(BaseSettings):
     async_query_ttl_seconds: int = 3600  # how long finished async jobs are retained
     max_async_query_jobs: int = 100  # cap on tracked async jobs (reject new submits past this)
     async_query_timeout_seconds: int = 600  # per-job ceiling so a wedged query can't hold a slot forever
-    llm_concurrency: int = 4  # concurrent LLM calls (map-reduce, entity extraction)
+    llm_concurrency: int = 4  # concurrent LLM calls (map-reduce, entity extraction, pictures and tables of a file)
 
     # Knowledge graph (LightRAG) extract tuning
     # Smaller chunks = more extract LLM calls (slower, sometimes better for tiny models).

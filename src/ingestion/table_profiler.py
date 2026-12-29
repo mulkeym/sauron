@@ -65,12 +65,14 @@ def profile_table(sheet_name: str, col_names: list[str], column_dtypes: list[str
         from src.generation.llm_client import parse_json_response
         sample_text = "\n".join(" | ".join("" if c is None else str(c) for c in row)
                                 for row in sample_rows[:5])
-        raw = generate_fn(
-            system_prompt=_PROFILE_SYSTEM,
-            user_prompt=f"Sheet: {sheet_name}\nColumns: {col_names}\nSample rows:\n{sample_text}",
-            temperature=0.0,
-            max_tokens=1024,
-        )
+        from src.ingestion.side_by_side import model_call
+        with model_call():
+            raw = generate_fn(
+                system_prompt=_PROFILE_SYSTEM,
+                user_prompt=f"Sheet: {sheet_name}\nColumns: {col_names}\nSample rows:\n{sample_text}",
+                temperature=0.0,
+                max_tokens=1024,
+            )
         data = parse_json_response(raw)
         valid = set(col_names)
         key_columns = [c for c in data.get("key_columns", []) if c in valid]

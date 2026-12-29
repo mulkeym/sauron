@@ -30,7 +30,7 @@
         <div class="form-group">
             <label for="llm_concurrency">LLM Concurrency</label>
             <input type="number" id="llm_concurrency" name="llm_concurrency" value="{{ settings.llm_concurrency }}" min="1" max="32" style="max-width:100px;">
-            <span style="font-size:0.8rem; color:#6b7280;">Concurrent LLM calls (map-reduce, extraction)</span>
+            <span style="font-size:0.8rem; color:#6b7280;">LLM calls at once: reading long documents, and pictures and tables of each file that is added. If your model server answers one call at a time, set 1</span>
         </div>
     </div>
 

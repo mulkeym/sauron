@@ -60,13 +60,28 @@ def extract_metadata(text: str, filename: str) -> dict:
             system_prompt="You extract structured metadata from documents. Return ONLY valid JSON.",
             user_prompt=EXTRACTION_PROMPT.format(filename=filename, text=doc_text),
             temperature=0.0,
-            max_tokens=4096,
+            max_tokens=4096, full_first=True,
         )
     except Exception as e:
         logger.warning(f"Metadata extraction LLM call failed for {filename}: {e}")
         return dict(EMPTY_METADATA)
 
     return _parse_metadata_response(raw, filename)
+
+
+def describe_document(text: str, enriched: str | None, filename: str) -> dict:
+    """Metadata from the text with the pictures described, if that adds something.
+    The text alone is used only if there is nothing more, or no summary came of it."""
+    if has_more(enriched, text):
+        metadata = extract_metadata(enriched, filename)
+        if metadata.get("summary") or not (text or "").strip():
+            return metadata
+    return extract_metadata(text, filename)
+
+
+def has_more(enriched: str | None, text: str | None) -> bool:
+    """Whether descriptions of pictures make the text considerably longer."""
+    return len(enriched or "") > len(text or "") + 200
 
 
 def _parse_metadata_response(raw: str, filename: str) -> dict:

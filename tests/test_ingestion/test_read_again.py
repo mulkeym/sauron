@@ -237,7 +237,7 @@ async def test_if_anything_fails_the_earlier_version_stays(shelf, monkeypatch, p
     elif problem == "table":
         def broken(*a, **k):
             raise RuntimeError("The table could not be stored")
-        monkeypatch.setattr("src.ingestion.tabular_ingest._ingest_one_clean_sheet", broken)
+        monkeypatch.setattr("src.ingestion.tabular_ingest.load_sheet_to_duckdb", broken)
     elif problem == "nothing found":
         from src.ingestion.prepared import PreparedDocument, ParsedDocument
 

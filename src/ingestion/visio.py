@@ -535,7 +535,7 @@ def render_visio(path, parsed, progress=None):
     from src.figures.storage import save_region
     from src.ingestion.figure_extract import FigureRecord, ImageRegion, OfficeFigureResult
     pages = parsed.metadata['visio_pages']
-    warnings, records = [], []
+    notes, records, to_describe = [], [], []
     if not settings.figure_extraction_enabled or not settings.figure_store_enabled:
         return OfficeFigureResult(parsed.text), ['Visio PNG rendering is disabled by the figure extraction/storage settings.']
     converter, rasterizer = shutil.which('vsd2xhtml'), shutil.which('rsvg-convert')
@@ -548,6 +548,7 @@ def render_visio(path, parsed, progress=None):
     with tempfile.TemporaryDirectory(prefix='visio-', dir=path.parent) as temporary:
         work = Path(temporary)
         from src.ingestion.emf import EmfConverter, replace_embedded_emfs, analyze_diagram
+        from src.ingestion.side_by_side import side_by_side
         emf_converter = EmfConverter(work / 'emf')
         output = work / 'pages.xhtml'
         try:
@@ -566,7 +567,7 @@ def render_visio(path, parsed, progress=None):
             return OfficeFigureResult(parsed.text), [f'Visio PNG conversion unavailable: {exc}']
         for index, (page, svg) in enumerate(zip(ordered, svgs)):
             if index >= settings.figure_store_max_per_doc:
-                warnings.append('Visio PNG page limit reached; remaining pages retain source text only.')
+                notes.append(('', ['Visio PNG page limit reached; remaining pages retain source text only.']))
                 break
             if progress:
                 progress(f"Rendering Visio page {page['page'] + 1}: {page['name']}")
@@ -618,11 +619,14 @@ def render_visio(path, parsed, progress=None):
                 if converted_emfs:
                     page_warnings.append(f'{converted_emfs} embedded EMF image(s) converted to PNG; visual fidelity requires review.')
                     if index < settings.figure_max_per_doc:
-                        analyze_diagram(record, region.image_bytes, progress)
+                        to_describe.append((record, region.image_bytes))
                     else:
                         page_warnings.append('EMF page OCR/vision analysis limit reached; source text and PNG retained.')
                 records.append(record)
-                warnings.extend(f"Visio page {page['page'] + 1} ({page['name']}): {w}" for w in page_warnings)
+                notes.append((f"Visio page {page['page'] + 1} ({page['name']}): ", page_warnings))
             except (OSError, ValueError, TimeoutError) as exc:
-                warnings.append(f"Visio page {page['page'] + 1} ({page['name']}) PNG unavailable: {exc}")
-    return OfficeFigureResult(parsed.text, figures=records), warnings
+                notes.append((f"Visio page {page['page'] + 1} ({page['name']}) PNG unavailable: ", [str(exc)]))
+    # This may add to a page's warnings.
+    side_by_side(lambda drawing: analyze_diagram(*drawing), to_describe,
+                 lambda done: progress and progress(f'Describing drawings ({done}/{len(to_describe)})'))
+    return OfficeFigureResult(parsed.text, figures=records), [page + warning for page, warnings in notes for warning in warnings]

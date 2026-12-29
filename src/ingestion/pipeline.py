@@ -79,20 +79,6 @@ async def ingest_document(
             if cat_record and cat_record.acl_groups:
                 acl_groups = cat_record.acl_groups
 
-        # Generate LLM document summary for contextual enrichment
-        from src.generation.llm_client import generate as llm_generate
-        import logging
-        doc_summary = ""
-        try:
-            doc_summary = llm_generate(
-                system_prompt="Summarize ALL items in this document in 2-4 sentences. List EVERY company, contract, or award mentioned — do not omit any. Include names, amounts, and dates.",
-                user_prompt=parsed.text[:6000],
-                temperature=0.0, max_tokens=1024,
-            )
-            logging.getLogger(__name__).info(f"Document summary: {doc_summary[:100]}")
-        except Exception as e:
-            logging.getLogger(__name__).warning(f"Summary generation failed: {e}")
-
         # Multi-pass indexing: store chunks at multiple granularities
         CHUNK_TIERS = [
             ("small", 1024, 100),
@@ -100,9 +86,6 @@ async def ingest_document(
             ("large", 4096, 400),
             ("xlarge", 8192, 800),
         ]
-        doc_context = f"Document: {parsed.filename} (type: {parsed.doc_type}, category: {category})"
-        if doc_summary:
-            doc_context += f"\nSummary: {doc_summary}"
         total_chunks = 0
         chunks = []  # medium-tier chunks, retained for the return/entity count
 
@@ -114,23 +97,25 @@ async def ingest_document(
             dataset_id=dataset_id,
         )
 
-        if enriched_prose and len(enriched_prose) > len(parsed.text or "") + 200:
+        # One summary for contextual enrichment, with what the pictures show if they add something.
+        from src.generation.llm_client import generate as llm_generate
+        from src.ingestion.metadata_extractor import has_more
+        prompts = [(parsed.text, "Summarize ALL items in this document in 2-4 sentences. List EVERY company, contract, or award mentioned — do not omit any. Include names, amounts, and dates.")]
+        if has_more(enriched_prose, parsed.text):
+            prompts.insert(0, (enriched_prose, "Summarize ALL items in this document in 2-4 sentences. "
+                                               "Include names, amounts, hostnames, IPs, and dates when present."))
+        doc_context = f"Document: {parsed.filename} (type: {parsed.doc_type}, category: {category})"
+        doc_summary = ""
+        for text, prompt in prompts:
             try:
-                doc_summary = llm_generate(
-                    system_prompt=(
-                        "Summarize ALL items in this document in 2-4 sentences. "
-                        "Include names, amounts, hostnames, IPs, and dates when present."
-                    ),
-                    user_prompt=enriched_prose[:6000],
-                    temperature=0.0, max_tokens=1024,
-                )
-                if doc_summary:
-                    doc_context = (
-                        f"Document: {parsed.filename} (type: {parsed.doc_type}, "
-                        f"category: {category})\nSummary: {doc_summary}"
-                    )
-            except Exception as se:
-                logger.warning(f"Enriched summary generation failed: {se}")
+                doc_summary = llm_generate(system_prompt=prompt, user_prompt=text[:6000],
+                                           temperature=0.0, max_tokens=1024, full_first=True)
+            except Exception as e:
+                logger.warning(f"Summary generation failed: {e}")
+            if doc_summary:
+                logger.info(f"Document summary: {doc_summary[:100]}")
+                doc_context += f"\nSummary: {doc_summary}"
+                break
 
         kg_source_text = enriched_prose if enriched_prose else parsed.text
         chunk_source = kg_source_text

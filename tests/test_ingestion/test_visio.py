@@ -509,3 +509,38 @@ def test_embedded_metafile_failure_is_not_misreported_as_external_url():
     svg=visio.ET.fromstring(f'<svg xmlns="{visio.S}"><image href="data:image/emf;base64,AAAA"/></svg>')
     with pytest.raises(ValueError,match='Unsupported embedded image format'):
         visio._safe_svg(svg)
+
+
+def test_drawings_on_several_pages_are_described_side_by_side(tmp_path, monkeypatch):
+    """The warnings stay in the order of the pages, with what the description adds."""
+    import threading
+    parsed = parse_document(fixture(tmp_path/'source.vsdx'))
+    monkeypatch.setattr(visio.shutil, 'which', lambda name: name)
+    page = f'<svg xmlns="{visio.S}" width="10" height="6"/>'
+    def run(argv, output, *args):
+        if argv[0] == 'vsd2xhtml':
+            output.write_text(f'<html><body>{page}{page}</body></html>')
+        else:
+            Image.new('RGB', (100, 60), 'white').save(output)
+    together = threading.Barrier(2, timeout=5)
+    def describe(record, raw, progress=None):
+        together.wait()  # one at a time would never get past this
+        record.vision_description = f'Drawing on {record.caption}'
+        record.render_warnings.append(f'Described {record.caption}')
+    monkeypatch.setattr(visio, '_run', run)
+    monkeypatch.setattr('src.ingestion.emf.replace_embedded_emfs', lambda svg, converter: 1)
+    monkeypatch.setattr('src.ingestion.emf.analyze_diagram', describe)
+    monkeypatch.setattr(settings, 'llm_concurrency', 4)
+    steps = []
+    with storage.extraction_assets(tmp_path/'figures'):
+        result, warnings = visio.render_visio(tmp_path/'source.vsdx', parsed, steps.append)
+    names = ['Branch topology', 'Shared background']
+    assert [(f.caption, f.vision_description) for f in result.figures] == [(n, f'Drawing on {n}') for n in names]
+    said = [w for w in warnings if 'Described' in w or 'converted to PNG' in w]
+    assert [next(n for n in names if n in w) for w in said] == [names[0], names[0], names[1], names[1]]
+    assert 'Described Branch topology' in said[1] and steps[-1] == 'Describing drawings (2/2)'
+
+    monkeypatch.setattr(settings, 'figure_max_per_doc', 0)
+    with storage.extraction_assets(tmp_path/'more'):
+        result, warnings = visio.render_visio(tmp_path/'source.vsdx', parsed)
+    assert not any(f.vision_description for f in result.figures) and sum('analysis limit reached' in w for w in warnings) == 2

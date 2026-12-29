@@ -159,3 +159,31 @@ def test_a_yes_or_no_step_keeps_its_short_limit(gateway):
     with pytest.raises(llm.LLMOutputLimitError):
         llm.generate('Rules', 'Question', max_tokens=4, extend=False)
     assert len(gateway.requests) == 1
+
+
+def test_a_step_known_to_be_long_starts_with_the_full_output_limit(gateway):
+    """It used to write up to the short limit first, for nothing."""
+    gateway.refuse = lambda p: CUT_OFF if p['max_tokens'] < llm.settings.llm_max_output_tokens else None
+    assert llm.generate('Rules', 'Question', max_tokens=4096, full_first=True) == 'An answer.'
+    assert [r['max_tokens'] for r in gateway.requests] == [llm.settings.llm_max_output_tokens]
+
+
+def test_a_model_with_less_room_is_then_asked_for_the_short_limit(gateway):
+    gateway.refuse = lambda p: (400, '{"error":"maximum context length exceeded"}') if p['max_tokens'] > 4096 else None
+    assert llm.generate('Rules', 'Question', max_tokens=4096, full_first=True) == 'An answer.'
+    assert [r['max_tokens'] for r in gateway.requests] == [llm.settings.llm_max_output_tokens, 4096]
+
+
+def test_a_long_step_that_never_fits_is_not_tried_with_less(gateway):
+    gateway.refuse = lambda p: CUT_OFF
+    with pytest.raises(llm.LLMOutputLimitError):
+        llm.generate('Rules', 'Question', max_tokens=4096, full_first=True)
+    assert {r['max_tokens'] for r in gateway.requests} == {llm.settings.llm_max_output_tokens}
+
+
+def test_a_busy_server_is_not_taken_for_one_with_less_room(gateway, monkeypatch):
+    monkeypatch.setattr(llm, 'RETRY_DELAYS', (0,))
+    busy(gateway, 99)
+    with pytest.raises(llm.LLMConnectionError):
+        llm.generate('Rules', 'Question', max_tokens=4096, full_first=True)
+    assert {r['max_tokens'] for r in gateway.requests} == {llm.settings.llm_max_output_tokens}

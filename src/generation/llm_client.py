@@ -493,14 +493,17 @@ def generate_stream(system_prompt, user_prompt, temperature=0.1, max_tokens=2048
 
 
 def generate(system_prompt, user_prompt, temperature=0.1, max_tokens=2048, *, thinking=False, reasoning_mode=None,
-             extend=True, on_text=None):
+             extend=True, full_first=False, on_text=None):
     """Generate text using the LLM. ``thinking`` enables model reasoning for this call.
     ``on_text`` follows the text while it is written; see ``_call_llm``.
 
     A model that thinks before it replies can pass a short step's ``max_tokens``. It is
     then asked once more with the full output limit, unless ``extend`` is off. If it fills
     that too, it is asked a last time to think less: some models now and then think
-    without end, and answer the same question at a low level."""
+    without end, and answer the same question at a low level.
+
+    ``full_first`` is for steps with long results: it starts with the full output limit,
+    and uses ``max_tokens`` only if the model has no room for that much."""
     full = settings.llm_max_output_tokens
 
     def call(limit, **changes):
@@ -538,6 +541,16 @@ def generate(system_prompt, user_prompt, temperature=0.1, max_tokens=2048, *, th
         original_content = call(max_tokens)
     elif max_tokens >= full:
         original_content = call_in_full()
+    elif full_first:
+        try:
+            original_content = call_in_full()
+        except (LLMConnectionError, LLMOutputLimitError):
+            raise
+        except LLMError as e:
+            if not isinstance(e.__cause__, requests.HTTPError):
+                raise
+            logger.warning("The model refused %s output tokens; asking again with %s", full, max_tokens)
+            original_content = call(max_tokens)
     else:
         try:
             original_content = call(max_tokens)

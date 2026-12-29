@@ -20,24 +20,33 @@ from src.ingestion.tabular_store import (
 )
 from src.ingestion.table_profiler import profile_table, build_row_narratives
 from src.ingestion.embedder import embed_texts
+from src.ingestion.side_by_side import side_by_side
 from src.retrieval.models import ChunkMetadata
 from src.agent.strategies.hint_resolver import resolve_hints
 
 logger = logging.getLogger(__name__)
 
 
-def _ingest_one_clean_sheet(con, grid, cls, doc_id, acl_groups, schema_registry,
-                            generate_fn):
-    """Structured-ingest ONE already-classified clean sheet's DuckDB rows + build
-    its enriched, registered schema. Returns ``(col_names, profile, data_rows,
-    schema)``; the async caller persists the schema and embeds narratives via
-    ``_save_and_embed_clean``. Raises on any failure (caller decides fail-open).
-    This is the exact per-sheet logic previously inlined in
-    ``ingest_spreadsheet_tables``."""
-    _, col_names = load_sheet_to_duckdb(con, doc_id, grid.sheet_name, cls, grid)
-    data_rows = grid.rows[cls.header_row_index + 1:]
-    profile = profile_table(grid.sheet_name, col_names, cls.column_dtypes,
-                            data_rows[:5], generate_fn=generate_fn)
+def _store_rows(con, sheets, doc_id) -> list:
+    """Stores the rows of ``(grid, classification)`` pairs in DuckDB. Returns each sheet's
+    column names, or the error that kept it from being stored.
+
+    It takes the connection and closes it, because no question can read a table until then."""
+    try:
+        return [_store_sheet(con, grid, cls, doc_id) for grid, cls in sheets]
+    finally:
+        con.close()
+
+
+def _store_sheet(con, grid, cls, doc_id):
+    try:
+        return load_sheet_to_duckdb(con, doc_id, grid.sheet_name, cls, grid)[1]
+    except Exception as e:
+        return e
+
+
+def _register_clean_sheet(grid, cls, profile, doc_id, acl_groups, schema_registry):
+    """Registers the schema of a stored sheet with what its profile says, and returns it."""
     schema = schema_from_sheet(doc_id, grid.sheet_name, cls, grid, acl_groups=acl_groups)
     for col in schema.columns:
         if col.name in profile.column_descriptions:
@@ -45,7 +54,7 @@ def _ingest_one_clean_sheet(con, grid, cls, doc_id, acl_groups, schema_registry,
     if profile.table_description:
         schema.description = profile.table_description
     schema_registry.register(schema)
-    return col_names, profile, data_rows, schema
+    return schema
 
 
 def _resolve_column_glossaries(schema, category, dataset_id, hint_store):
@@ -79,7 +88,7 @@ async def _save_and_embed_clean(metadata_store, vector_store, schema, col_names,
         column_glossaries=column_glossaries), row_pages)
     narratives = [n for n, _ in rows]
     if narratives:
-        vectors = embed_texts(narratives)
+        vectors = await asyncio.to_thread(embed_texts, narratives)
         metadatas = []
         for _, page in rows:
             metadatas.append(ChunkMetadata(
@@ -88,8 +97,12 @@ async def _save_and_embed_clean(metadata_store, vector_store, schema, col_names,
                 category=category, chunk_size_tier="table_row", page=page, page_end=page,
             ))
             chunk_index += 1
-        vector_store.upsert(texts=narratives, vectors=vectors, metadatas=metadatas)
+        await asyncio.to_thread(vector_store.upsert, texts=narratives, vectors=vectors, metadatas=metadatas)
     return chunk_index
+
+
+def _data_rows(grid, cls) -> list:
+    return grid.rows[cls.header_row_index + 1:]
 
 
 async def _connect_when_free():
@@ -139,70 +152,78 @@ async def ingest_grids(grids, doc_id, filename, doc_type, acl_groups, category,
             f"({len(g.rows)} rows, header_row={c.header_row_index})")
     ingested: set[str] = set()
     chunk_index = 0
-    con = None
-    try:
-        con = await _connect_when_free()
-        for grid, cls in zip(grids, classifications):
-            if cls.route == "clean":
-                try:
-                    col_names, profile, data_rows, schema = _ingest_one_clean_sheet(
-                        con, grid, cls, doc_id, acl_groups, schema_registry, generate_fn)
-                    column_glossaries = _resolve_column_glossaries(
-                        schema, category, dataset_id, hint_store)
-                    chunk_index = await _save_and_embed_clean(
-                        metadata_store, vector_store, schema, col_names, profile,
-                        data_rows, doc_id, filename, doc_type, acl_groups, category,
-                        chunk_index, column_glossaries=column_glossaries,
-                        row_pages=grid.row_pages[cls.header_row_index + 1:])
-                    ingested.add(grid.sheet_name)
-                    logger.info(
-                        f"Tabular ingest [{filename}]: sheet '{grid.sheet_name}' CLEAN -> "
-                        f"structured ({len(data_rows)} data rows to DuckDB + schema + "
-                        f"narratives); full-text chunks suppressed")
-                except Exception as e:
-                    logger.warning(
-                        f"Tabular ingest: failed on clean sheet '{grid.sheet_name}' "
-                        f"of {filename}: {e}")
-                    if strict:
-                        raise
-                    continue
-            else:  # messy: deterministic region narratives (no LLM, no DuckDB)
-                try:
-                    region = find_table_region(grid.rows)
-                    if region is None:
-                        logger.info(
-                            f"Tabular ingest [{filename}]: sheet '{grid.sheet_name}' MESSY -> "
-                            f"no table-like region; full-text chunks only")
-                        continue
-                    narratives = messy_region_narratives(grid, region)
-                    if not narratives:
-                        logger.info(
-                            f"Tabular ingest [{filename}]: sheet '{grid.sheet_name}' MESSY -> "
-                            f"region {region} produced no narratives; full-text chunks only")
-                        continue
+    clean = [(g, c) for g, c in zip(grids, classifications) if c.route == "clean"]
+    columns, profiles = {}, {}
+    if clean:
+        stored = await asyncio.to_thread(_store_rows, await _connect_when_free(), clean, doc_id)
+        columns = {id(grid): names for (grid, _), names in zip(clean, stored)}
+        # Each table takes one call to the model, so several are made at once.
+        described = [(g, c) for g, c in clean if not isinstance(columns[id(g)], Exception)]
+        profiles = dict(zip([id(g) for g, _ in described], await asyncio.to_thread(
+            side_by_side, lambda sheet: profile_table(
+                sheet[0].sheet_name, columns[id(sheet[0])], sheet[1].column_dtypes,
+                _data_rows(*sheet)[:5], generate_fn=generate_fn), described)))
+    for grid, cls in zip(grids, classifications):
+        if cls.route == "clean":
+            try:
+                col_names, data_rows = columns[id(grid)], _data_rows(grid, cls)
+                if isinstance(col_names, Exception):
+                    raise col_names
+                profile = profiles[id(grid)]
+                schema = _register_clean_sheet(grid, cls, profile, doc_id, acl_groups, schema_registry)
+                column_glossaries = _resolve_column_glossaries(
+                    schema, category, dataset_id, hint_store)
+                chunk_index = await _save_and_embed_clean(
+                    metadata_store, vector_store, schema, col_names, profile,
+                    data_rows, doc_id, filename, doc_type, acl_groups, category,
+                    chunk_index, column_glossaries=column_glossaries,
+                    row_pages=grid.row_pages[cls.header_row_index + 1:])
+                ingested.add(grid.sheet_name)
+                logger.info(
+                    f"Tabular ingest [{filename}]: sheet '{grid.sheet_name}' CLEAN -> "
+                    f"structured ({len(data_rows)} data rows to DuckDB + schema + "
+                    f"narratives); full-text chunks suppressed")
+            except Exception as e:
+                logger.warning(
+                    f"Tabular ingest: failed on clean sheet '{grid.sheet_name}' "
+                    f"of {filename}: {e}")
+                if strict:
+                    raise
+                continue
+        else:  # messy: deterministic region narratives (no LLM, no DuckDB)
+            try:
+                region = find_table_region(grid.rows)
+                if region is None:
                     logger.info(
                         f"Tabular ingest [{filename}]: sheet '{grid.sheet_name}' MESSY -> "
-                        f"region rows {region}, {len(narratives)} region narrative(s) + "
-                        f"full-text chunks")
-                    rows = _with_pages(narratives, grid.row_pages[region[0] + 1:region[1]])
-                    vectors = embed_texts(narratives)
-                    metadatas = [ChunkMetadata(
-                        doc_id=doc_id, filename=filename, doc_type=doc_type,
-                        chunk_index=chunk_index + i, start_char=0, acl_groups=acl_groups,
-                        category=category, chunk_size_tier="table_row", page=page, page_end=page,
-                    ) for i, (_, page) in enumerate(rows)]
-                    chunk_index += len(narratives)
-                    vector_store.upsert(texts=narratives, vectors=vectors, metadatas=metadatas)
-                except Exception as e:
-                    logger.warning(
-                        f"Tabular ingest: region narratives failed on messy sheet "
-                        f"'{grid.sheet_name}' of {filename}: {e}")
-                    if strict:
-                        raise
+                        f"no table-like region; full-text chunks only")
                     continue
-    finally:
-        if con is not None:
-            con.close()
+                narratives = messy_region_narratives(grid, region)
+                if not narratives:
+                    logger.info(
+                        f"Tabular ingest [{filename}]: sheet '{grid.sheet_name}' MESSY -> "
+                        f"region {region} produced no narratives; full-text chunks only")
+                    continue
+                logger.info(
+                    f"Tabular ingest [{filename}]: sheet '{grid.sheet_name}' MESSY -> "
+                    f"region rows {region}, {len(narratives)} region narrative(s) + "
+                    f"full-text chunks")
+                rows = _with_pages(narratives, grid.row_pages[region[0] + 1:region[1]])
+                vectors = await asyncio.to_thread(embed_texts, narratives)
+                metadatas = [ChunkMetadata(
+                    doc_id=doc_id, filename=filename, doc_type=doc_type,
+                    chunk_index=chunk_index + i, start_char=0, acl_groups=acl_groups,
+                    category=category, chunk_size_tier="table_row", page=page, page_end=page,
+                ) for i, (_, page) in enumerate(rows)]
+                chunk_index += len(narratives)
+                await asyncio.to_thread(vector_store.upsert, texts=narratives, vectors=vectors, metadatas=metadatas)
+            except Exception as e:
+                logger.warning(
+                    f"Tabular ingest: region narratives failed on messy sheet "
+                    f"'{grid.sheet_name}' of {filename}: {e}")
+                if strict:
+                    raise
+                continue
     return classifications, ingested
 
 

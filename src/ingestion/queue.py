@@ -511,24 +511,6 @@ class IngestQueue:
                 if cat_record and cat_record.acl_groups:
                     job.acl_groups = cat_record.acl_groups
 
-            # Extract structured metadata (includes summary)
-            self.update_step(job.job_id, IngestStep.EXTRACTING_METADATA, "Extracting document metadata...")
-            from src.ingestion.metadata_extractor import extract_metadata
-            metadata = await asyncio.to_thread(extract_metadata, parsed.text, parsed.filename)
-            doc_summary = metadata.get("summary", "")
-            job.metadata_tags = metadata
-            if earlier and not doc_summary:
-                # The model gave no answer. What it wrote before is about the same file.
-                doc_summary, job.metadata_tags = earlier.summary or "", dict(earlier.metadata_tags or {})
-
-            # Log extraction results
-            field_counts = {k: len(v) for k, v in metadata.items() if isinstance(v, list) and v}
-            if field_counts:
-                counts_str = ", ".join(f"{v} {k}" for k, v in field_counts.items())
-                self.update_step(job.job_id, IngestStep.EXTRACTING_METADATA, f"Extracted: {counts_str}")
-            else:
-                self.update_step(job.job_id, IngestStep.EXTRACTING_METADATA, "No metadata extracted")
-
             # Step 3-5: Multi-pass chunking, embedding, and storage
             CHUNK_TIERS = [
                 ("small", 1024, 100),
@@ -536,9 +518,6 @@ class IngestQueue:
                 ("large", 4096, 400),
                 ("xlarge", 8192, 800),
             ]
-            doc_context = f"Document: {parsed.filename} (type: {parsed.doc_type}, category: {category})"
-            if doc_summary:
-                doc_context += f"\nSummary: {doc_summary}"
             total_chunks = 0
             chunks = []  # ensure defined even if all sheets de-dup to zero text chunks
 
@@ -562,25 +541,20 @@ class IngestQueue:
                 dataset_id=job.dataset_id, strict=bool(earlier),
             )
 
-            # Re-summarize when figures substantially grew the text
-            if enriched_prose and len(enriched_prose) > len(parsed.text or "") + 200:
-                try:
-                    from src.ingestion.metadata_extractor import extract_metadata as _extract_meta
-                    self.update_step(job.job_id, IngestStep.EXTRACTING_METADATA,
-                                     "Re-extracting metadata from figure-enriched text…")
-                    metadata = await asyncio.to_thread(
-                        _extract_meta, enriched_prose, parsed.filename,
-                    )
-                    if metadata.get("summary") or not earlier:
-                        doc_summary = metadata.get("summary", "") or doc_summary
-                        job.metadata_tags = metadata
-                    if doc_summary:
-                        doc_context = (
-                            f"Document: {parsed.filename} (type: {parsed.doc_type}, "
-                            f"category: {category})\nSummary: {doc_summary}"
-                        )
-                except Exception as meta_err:
-                    logger.warning(f"Enriched metadata extract failed: {meta_err}")
+            # The summary and tags are written once, with what the pictures show.
+            self.update_step(job.job_id, IngestStep.EXTRACTING_METADATA, "Extracting document metadata...")
+            from src.ingestion.metadata_extractor import describe_document
+            metadata = await asyncio.to_thread(describe_document, parsed.text, enriched_prose, parsed.filename)
+            doc_summary = metadata.get("summary", "")
+            job.metadata_tags = metadata
+            if earlier and not doc_summary:
+                # The model gave no answer. What it wrote before is about the same file.
+                doc_summary, job.metadata_tags = earlier.summary or "", dict(earlier.metadata_tags or {})
+            counts = ", ".join(f"{len(v)} {k}" for k, v in metadata.items() if isinstance(v, list) and v)
+            self.update_step(job.job_id, IngestStep.EXTRACTING_METADATA, f"Extracted: {counts}" if counts else "No metadata extracted")
+            doc_context = f"Document: {parsed.filename} (type: {parsed.doc_type}, category: {category})"
+            if doc_summary:
+                doc_context += f"\nSummary: {doc_summary}"
 
             # Text for multi-tier chunking and knowledge graph
             kg_source_text = enriched_prose if enriched_prose else parsed.text
