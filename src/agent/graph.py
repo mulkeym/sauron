@@ -62,6 +62,23 @@ def _rerank_merge(state, vector_store) -> dict:
     return {}
 
 
+async def _neighbours(state, vector_store) -> list:
+    """The passages right before and after those the answer will be based on, because a list
+    can go on there. Documents that were read as a whole need none. They are not ranked
+    with the others, and what was found stays if they can't be read."""
+    import asyncio
+    import logging
+    from src.agent.synthesizer import _filter_relevant_chunks
+    chunks = state.get("retrieved_chunks", [])
+    if any(c.metadata.doc_id == "map-reduce" for c in chunks):
+        return []
+    try:
+        return list(await asyncio.to_thread(vector_store.neighbours, _filter_relevant_chunks(chunks, state.get("question", ""))))
+    except Exception:
+        logging.getLogger("retrieval").exception("The passages beside those found could not be read")
+        return []
+
+
 async def _lookup_then_structured(retry_state, vector_store, schema_registry) -> dict:
     """LOOKUP retrieval plus a capability-aware escalation. LOOKUP never queries
     structured tables, so if no SQL was produced and a registered table is relevant
@@ -385,13 +402,14 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
                 )
                 combined = {**state, "retrieved_chunks": state.get("retrieved_chunks", []) + figures}
                 _rerank_merge(combined, vector_store)
-                return {**recovered, "retrieved_chunks": recovered.get("retrieved_chunks", []) + figures}
+                return {**recovered, "retrieved_chunks": recovered.get("retrieved_chunks", []) + figures
+                        + await _neighbours(combined, vector_store)}
             except Exception:
                 import logging
                 logging.getLogger(__name__).exception("Supplementary figure search failed")
                 return {**recovered, "warnings": ["Diagram search was unavailable; text retrieval remains available."]}
         _rerank_merge(state, vector_store)
-        return recovered
+        return {**recovered, "retrieved_chunks": recovered.get("retrieved_chunks", []) + await _neighbours(state, vector_store)}
 
     graph.add_node("merge", merge_results)
 

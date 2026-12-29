@@ -116,6 +116,22 @@ def test_names_of_unlabeled_shapes_are_counted_on_one_line(tmp_path):
     assert '1a2b3c4d' not in text
 
 
+def test_the_text_of_a_shape_stays_in_one_passage(tmp_path):
+    """Passages are cut at empty lines, so there are none inside a text, and one after each shape."""
+    from src.ingestion.chunker import chunk_text
+    labels = ''.join(f'<Shape ID="{n}" Type="Shape"><Text>Rack {n} in the north hall</Text></Shape>' for n in range(40, 60))
+    icons = ''.join(f'<Shape ID="{n}" Type="Shape" NameU="Icon number {n} of the set"/>' for n in range(100, 160))
+    text = with_shapes(tmp_path, labels + """<Shape ID="60" Type="Shape"><Text>The rooms are set up as follows:
+
+  \t
+Cooling room
+Battery room
+Control room</Text></Shape>""" + icons)['text']
+    assert 'Shape 60 (): The rooms are set up as follows:\nCooling room\nBattery room\nControl room\n\n' in text
+    [rooms] = [c.text for c in chunk_text(text, 1024, 100) if 'Shape 60 ()' in c.text]
+    assert 'as follows:\nCooling room\nBattery room\nControl room' in rooms and 'Icon number' not in rooms
+
+
 def test_loose_connectors_are_counted_on_one_line(tmp_path):
     loose = 'drawn without a recorded attachment; the file does not say what'
     assert f'1 line or connector is {loose} it connects.' in with_shapes(tmp_path, UNLABELED)['text']

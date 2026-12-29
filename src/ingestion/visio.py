@@ -297,7 +297,8 @@ def _describe_shapes(shapes, connections):
         if shape['parent']:
             line += f" in group {shape['parent']}"
         if shape['text']:
-            line += ': ' + shape['text']
+            # Passages are cut at empty lines, so there are none within a text, only between shapes.
+            line += ': ' + re.sub(r'\s*\n\s*\n\s*', '\n', shape['text'])
         if shape['properties']:
             line += '; ' + '; '.join(f'{k}: {v}' for k, v in shape['properties'])
         lines.append(line)
@@ -411,7 +412,7 @@ def parse_visio(path, render_copy=None):
             lines.extend(_describe_connectors(shapes, connections))
             pages.append({'id': page_id, 'name': name, 'page': number,
                 'background': declaration.get('Background', '0').lower() in ('1', 'true'),
-                'back_page': declaration.get('BackPage', ''), 'text': '\n'.join(lines),
+                'back_page': declaration.get('BackPage', ''), 'text': '\n\n'.join(lines),
                 'shapes': list(shapes.values()), 'connections': connections,
                 'raster_images': sum(s['foreign_type'] == 'Bitmap' for s in shapes.values()),
                 'complex_objects': sum(s['foreign_type'] in ('Object', 'MetaFile', 'EnhMetaFile') for s in shapes.values())})
@@ -424,7 +425,7 @@ def parse_visio(path, render_copy=None):
                     raise ValueError("Invalid or cyclic Visio background reference")
                 seen.add(background)
                 page['background_ids'].append(background)
-                page['text'] += '\nBackground source: ' + by_id[background]['text'].split('\nBackground source:', 1)[0]
+                page['text'] += '\n\nBackground source: ' + by_id[background]['text'].split('\n\nBackground source:', 1)[0]
                 background = by_id[background]['back_page']
         if render_copy is not None:
             with zipfile.ZipFile(render_copy, 'w', zipfile.ZIP_DEFLATED) as target_archive:

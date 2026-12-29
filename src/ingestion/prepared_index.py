@@ -37,11 +37,13 @@ async def index_prepared(prepared, doc_id, acl_groups, category, vector_store,
     elif prepared.pdf is not None:
         figure_records = prepared.pdf.figure_records
         try:
-            from src.ingestion.pdf_extract import table_text
+            from src.ingestion.pdf_extract import ProseBlock, table_text
             grids = prepared.pdf.table_grids
-            missing = [table_text(grid) for grid, cls in sheets_needing_text(grids, *await store_grids(grids))
-                       if cls.route == "clean"]  # the text of the others is still on their page
-            enriched_prose = "\n\n".join([*(b.text for b in prepared.pdf.prose_blocks), *missing])
+            prepared.pdf.prose_blocks += [
+                ProseBlock(table_text(grid), (grid.row_pages or [1])[0] - 1, content_type="table")
+                for grid, cls in sheets_needing_text(grids, *await store_grids(grids))
+                if cls.route == "clean"]  # the text of the others is still on their page
+            enriched_prose = "\n\n".join(b.text for b in prepared.pdf.prose_blocks)
         except Exception as exc:
             if strict:
                 raise

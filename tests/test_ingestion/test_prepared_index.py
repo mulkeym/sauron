@@ -14,7 +14,7 @@ SITES = [["Site type", "Uplink"], ["Small branch", "Broadband"], ["Data center",
 
 @pytest.mark.asyncio
 async def test_a_pdf_table_that_could_not_be_stored_is_kept_as_text(monkeypatch):
-    grids = [SheetGrid("page1_table1", SITES), SheetGrid("page2_table1", [["Port", "Use"], ["1", "Uplink"], ["2", "Spare"], ["3", "Spare"]])]
+    grids = [SheetGrid("page1_table1", SITES, row_pages=[4] * 4), SheetGrid("page2_table1", [["Port", "Use"], ["1", "Uplink"], ["2", "Spare"], ["3", "Spare"]])]
 
     async def one_fails(grids, *a, **k):
         return [classify_sheet(g) for g in grids], {"page2_table1"}
@@ -24,3 +24,7 @@ async def test_a_pdf_table_that_could_not_be_stored_is_kept_as_text(monkeypatch)
     _, text, _ = await index_prepared(prepared, "d1", ["ops"], "", MagicMock(), AsyncMock())
     assert text == ("Each site has an uplink.\n\nSite type | Uplink\nSmall branch | Broadband\n"
                     "Data center | Fibre\nSales office | Mobile")
+
+    from src.ingestion.page_numbers import document_passages
+    passages = document_passages(prepared, text, 1024, 100)
+    assert [(p.text, p.page) for p in passages] == [("Each site has an uplink.", 1), (text.split("\n\n")[1], 4)]

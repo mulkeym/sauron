@@ -6,7 +6,7 @@ from pathlib import Path
 from src.ingestion.isolation import extract_in_worker
 from src.ingestion.prepared_index import index_prepared
 from src.ingestion.chunker import chunk_text
-from src.ingestion.page_numbers import PAGED_TYPES, paged_passages
+from src.ingestion.page_numbers import PAGED_TYPES, document_passages
 from src.ingestion.technical_chunks import build_technical_chunks, chunk_metadata, index_text
 from src.config import settings
 from src.ingestion.embedder import embed_texts
@@ -152,9 +152,9 @@ async def ingest_document(
                             )
             elif settings.technical_structure_enabled and parsed.doc_type in ('pdf', 'docx', 'vsdx', 'markdown', 'text'):
                 tier_chunks = build_technical_chunks(prepared, tier_size)
-            elif parsed.doc_type in PAGED_TYPES:
-                tier_chunks = paged_passages(prepared, enriched_prose, tier_size, tier_overlap)
-            elif is_docx or is_pptx or enriched_prose:
+            elif parsed.doc_type in PAGED_TYPES or is_docx or is_pptx:
+                tier_chunks = document_passages(prepared, enriched_prose, tier_size, tier_overlap)
+            elif enriched_prose:
                 tier_chunks = chunk_text(chunk_source or "", chunk_size=tier_size, chunk_overlap=tier_overlap)
             else:
                 tier_chunks = chunk_text(parsed.text, chunk_size=tier_size, chunk_overlap=tier_overlap)

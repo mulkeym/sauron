@@ -10,6 +10,7 @@ from src.config import settings
 from src.retrieval.models import ChunkMetadata, RetrievedChunk
 
 logger = logging.getLogger(__name__)
+SYNTHETIC = {"map-reduce", "knowledge-graph", "metadata-context"}  # made from passages, not found in a document
 
 
 def _detect_vector_size() -> int:
@@ -375,7 +376,6 @@ class VectorStore:
         doc-level feedback boost. Mutates chunk.score in place and returns
         the same list. Fail-open: any error leaves scores unchanged."""
         boosts = boosts or {}
-        SYNTHETIC = {"map-reduce", "knowledge-graph", "metadata-context"}
         if not chunks or len(chunks) < 2:
             return chunks
         regular = [c for c in chunks if c.metadata.doc_id not in SYNTHETIC]
@@ -438,78 +438,50 @@ class VectorStore:
         rows = self.table.search().where(where).offset(offset).limit(limit + 1).to_list()
         return self._results_to_chunks(rows[:limit]), len(rows) > limit
 
+    def neighbours(self, chunks: list[RetrievedChunk], window: int = 0) -> list[RetrievedChunk]:
+        """The passages up to ``window`` places before and after the given ones, of the same
+        size. Without it, one place, or two after a small one, to get about 2,000 characters.
+
+        A list or a sentence can go on there. Descriptions of pictures follow the text of
+        a document and drawings are stored in pieces, so only what reads on counts: the
+        same kind of passage, about the same picture, and not on an earlier page.
+        """
+        present, wanted = set(), {}
+        for c in chunks:
+            m = c.metadata
+            present.add((m.doc_id, m.chunk_size_tier, m.chunk_index, m.content_type))
+            if c.original is None and m.doc_id not in SYNTHETIC and m.chunk_size_tier not in ("summary", "table_row"):
+                after = window or (2 if m.chunk_size_tier == "small" else 1)
+                for index in range(max(0, m.chunk_index - (window or 1)), m.chunk_index + after + 1):
+                    if index != m.chunk_index:
+                        wanted.setdefault((m.doc_id, m.chunk_size_tier), {}).setdefault(index, []).append(c)
+
+        def reads_on(hit, other):
+            if (hit.content_type, hit.figure_id) != (other.content_type, other.figure_id):
+                return False
+            first, then = (hit, other) if hit.chunk_index < other.chunk_index else (other, hit)
+            return first.page is None or then.page is None or (then.page_end or then.page) >= (first.page_end or first.page)
+
+        found = []
+        for (doc_id, tier), hits in wanted.items():
+            where = (f"doc_id = '{doc_id.replace(chr(39), chr(39) * 2)}' AND chunk_size_tier = '{tier}' "
+                     f"AND chunk_index IN ({', '.join(map(str, sorted(hits)))})")
+            for c in self._results_to_chunks(self.table.search().where(where).limit(None).to_list()):
+                m = c.metadata
+                beside = [h.score for h in hits[m.chunk_index] if reads_on(h.metadata, m)]
+                if beside and (m.doc_id, m.chunk_size_tier, m.chunk_index, m.content_type) not in present:
+                    found.append(c.model_copy(update={"score": max(beside), "beside": True}))
+        return found
+
     def expand_window(self, chunks: list[RetrievedChunk], window: int = 3) -> list[RetrievedChunk]:
-        """Pull neighboring chunks from the same document and tier."""
-        if not chunks:
+        """Add the neighbouring passages as matches of their own, to be ranked with the others."""
+        try:
+            added = [c.model_copy(update={"score": 0.4, "beside": False}) for c in self.neighbours(chunks, window)]
+        except Exception as e:
+            logger.warning(f"The passages beside those found could not be read: {e}")
             return chunks
-
-        # Detect the dominant tier from input chunks to stay consistent
-        tier_counts: dict[str, int] = {}
-        for c in chunks:
-            t = c.metadata.chunk_size_tier
-            tier_counts[t] = tier_counts.get(t, 0) + 1
-        dominant_tier = max(tier_counts, key=tier_counts.get) if tier_counts else "medium"
-
-        # Collect doc_ids that need expansion
-        doc_chunk_map: dict[str, set[int]] = {}
-        existing = set()
-        for c in chunks:
-            key = (c.metadata.doc_id, c.metadata.chunk_index)
-            existing.add(key)
-            # Dedicated figure chunks already carry their preceding/following
-            # paragraphs. Their synthetic index is not a body-text neighbor.
-            if c.metadata.content_type == "figure":
-                continue
-            doc_chunk_map.setdefault(c.metadata.doc_id, set()).add(c.metadata.chunk_index)
-
-        # Calculate needed neighbor indexes
-        needed_by_doc: dict[str, set[int]] = {}
-        for doc_id, indexes in doc_chunk_map.items():
-            for idx in indexes:
-                for offset in range(-window, window + 1):
-                    neighbor = idx + offset
-                    if neighbor >= 0 and (doc_id, neighbor) not in existing:
-                        needed_by_doc.setdefault(doc_id, set()).add(neighbor)
-
-        if not needed_by_doc:
-            return chunks
-
-        # Batch fetch per document
-        new_chunks = []
-        for doc_id, needed_indexes in needed_by_doc.items():
-            idx_list = ", ".join(str(i) for i in needed_indexes)
-            try:
-                results = (
-                    self.table.search()
-                    .where(f"doc_id = '{doc_id}' AND chunk_index IN ({idx_list}) AND chunk_size_tier = '{dominant_tier}'")
-                    .limit(len(needed_indexes))
-                    .to_list()
-                )
-                for row in results:
-                    meta = ChunkMetadata(
-                        doc_id=row["doc_id"], filename=row["filename"],
-                        doc_type=row["doc_type"], chunk_index=row["chunk_index"],
-                        start_char=row.get("start_char", 0), acl_groups=row["acl_groups"],
-                        category=row.get("category", ""), page=row.get("page"), page_end=row.get("page_end"),
-                        speaker=row.get("speaker"), utterance_type=row.get("utterance_type"),
-                        content_type=row.get("content_type") or "text",
-                        figure_id=row.get("figure_id"), figure_kind=row.get("figure_kind"),
-                        body_index=row.get("body_index"), section_title=row.get("section_title"),
-                        caption=row.get("caption"), source_locator=row.get("source_locator"),
-                        slide=row.get("slide"),
-                section_id=row.get("section_id") or "", section_path=row.get("section_path") or "",
-                evidence_role=row.get("evidence_role") or "",
-                    )
-                    new_chunks.append(RetrievedChunk(text=row["text"], score=0.4, metadata=meta))
-            except Exception as e:
-                logger.debug(f"Window expansion for {doc_id}: {e}")
-
-        if new_chunks:
-            logger.info(f"Window expansion: added {len(new_chunks)} neighbor chunks")
-
-        all_chunks = chunks + new_chunks
-        all_chunks.sort(key=lambda c: (c.metadata.doc_id, c.metadata.chunk_index))
-        return all_chunks
+        logger.info(f"Window expansion: added {len(added)} neighbor chunks")
+        return sorted(chunks + added, key=lambda c: (c.metadata.doc_id, c.metadata.chunk_index))
 
     def expand_figure_source_pages(self, chunks, user_groups, doc_ids, max_chars=16000):
         """Recover original prose around PDF figure hits for technical answers.

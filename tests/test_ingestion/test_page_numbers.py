@@ -2,12 +2,14 @@
 import random
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from src.config import settings
 from src.db.metadata import MetadataStore
 from src.ingestion.chunker import chunk_text
+from src.ingestion.pdf_extract import ExtractedPdf, ProseBlock
 from src.retrieval.vector_store import VectorStore
 from tests.pdf_maker import make_pdf
 
@@ -58,6 +60,67 @@ def test_pages_with_the_same_text_are_still_told_apart():
     assert passages[0].page == 1 and passages[-1].page_end == 6
     for before, after in zip(passages, passages[1:]):
         assert before.page <= after.page <= before.page_end + 1
+
+
+# --- picture descriptions stand apart from the text ------------------------------
+
+INTRO, STEPS = "The pumps start in the following order:", ["1. The main pump starts.", "2. The spare pump starts.", "3. Both report to the desk."]
+
+
+def picture(name, page, about):
+    return ProseBlock(f"[Figure {name} — illustration]\n{about}\n[/Figure]", page, content_type="figure", figure_id=name)
+
+
+def read_pdf(*blocks):
+    return SimpleNamespace(pdf=ExtractedPdf(prose_blocks=list(blocks)), office=None,
+                           parsed=SimpleNamespace(doc_type="pdf", text="", blocks=[]))
+
+
+@pytest.mark.parametrize("size, overlap", TIERS)
+def test_a_picture_does_not_part_a_sentence_from_its_steps(size, overlap):
+    from src.ingestion.page_numbers import document_passages
+    drawing = "A drawing of two pumps and a desk. " * 70
+    prepared = read_pdf(ProseBlock("Overview of the plant.", 0), ProseBlock(INTRO + "\nFigure 4: Start order", 1),
+                        picture("p2-fig-001", 1, drawing), ProseBlock("\n".join(STEPS), 1), ProseBlock("The desk is staffed.", 2))
+    passages = document_passages(prepared, "text", size, overlap)
+
+    [steps] = [p for p in passages if INTRO in p.text]
+    assert STEPS[-1] in steps.text and "A drawing" not in steps.text
+    assert [p.index for p in passages] == list(range(len(passages)))
+    described = [p for p in passages if "A drawing" in p.text]
+    assert described and {(p.page, p.page_end) for p in described} == {(2, 2)}
+    assert drawing.count("pumps") <= sum(p.text.count("pumps") for p in described)
+
+
+def test_the_text_runs_on_around_a_picture():
+    from src.ingestion.page_numbers import document_passages
+    prepared = read_pdf(ProseBlock("The desk can be reached through", 0), picture("p1-fig-001", 0, "A gate."),
+                        ProseBlock("the north gate. " + "It is staffed all day. " * 90, 0))
+    assert "reached through\nthe north gate" in document_passages(prepared, "text", 1024, 100)[0].text
+
+
+def test_a_picture_that_is_on_many_pages_is_described_once():
+    from src.ingestion.page_numbers import document_passages
+    prepared = read_pdf(*[block for n in range(6) for block in (picture(f"p{n + 1}-fig-001", n, "A skyline."), ProseBlock(f"Chapter {n + 1}", n))],
+                        picture("p9-fig-001", 8, "A pump."))
+    passages = document_passages(prepared, "text", 1024, 100)
+    assert sum(p.text.count("A skyline.") for p in passages) == 1
+    assert [p.page for p in passages if "A pump." in p.text] == [9], "also on a page without any text"
+    assert all(f"Chapter {n}" in " ".join(p.text for p in passages) for n in range(1, 7))
+
+
+def test_a_word_document_is_cut_the_same_way():
+    from src.ingestion.page_numbers import document_passages
+    from src.ingestion.parser import render_document_blocks
+    drawing = "A drawing of two pumps and a desk. " * 70
+    block = lambda kind, text="", figure=None: SimpleNamespace(block_type=kind, text=text, figure=figure)
+    blocks = [block("heading", "Start order"), block("paragraph", INTRO), block("figure", figure=SimpleNamespace(figure_id="f1")),
+              *[block("paragraph", s) for s in STEPS]]
+    prepared = SimpleNamespace(pdf=None, office=SimpleNamespace(figures=[SimpleNamespace(figure_id="f1", description=drawing)]),
+                               parsed=SimpleNamespace(doc_type="docx", text="", blocks=blocks))
+    passages = document_passages(prepared, render_document_blocks(blocks, {"f1": drawing}), 1024, 100)
+    assert passages[0].text == "\n\n".join(["## Start order", INTRO, *STEPS])
+    assert all("A drawing" in p.text or "two pumps" in p.text for p in passages[1:]) and len(passages) > 1
 
 
 # --- loading a real PDF, both ways ----------------------------------------------

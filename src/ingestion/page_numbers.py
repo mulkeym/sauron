@@ -63,15 +63,49 @@ def passages_with_pages(pages: list[tuple[str, int]], joint: str, size: int, ove
 PAGED_TYPES = ("pdf", "vsdx")
 
 
-def paged_passages(prepared, enriched_prose: str | None, size: int, overlap: int) -> list[Chunk]:
-    """The passages of a PDF, cut from its extracted prose or, without any, its plain
-    text. Those of a drawing are cut from the text of its pages."""
-    if enriched_prose and prepared.pdf is not None:
-        blocks, joint = prepared.pdf.prose_blocks, "\n\n"
+def document_passages(prepared, enriched_prose: str | None, size: int, overlap: int) -> list[Chunk]:
+    """The passages of a PDF, a drawing, a Word document or a presentation.
+
+    Those of a PDF are cut from its extracted prose or, without any, its plain text.
+    The description of a picture gets passages of its own, after those of the text: on
+    its page it would stand between a sentence and the steps that belong to it. One that
+    several pages repeat, such as that of a banner, is included once. The same goes for
+    a table that could not be stored as one.
+    """
+    parsed, apart = prepared.parsed, []
+    if parsed.doc_type not in PAGED_TYPES:
+        figures = prepared.office.figures if prepared.office else []
+        if not (figures and parsed.blocks):
+            return chunk_text(enriched_prose or parsed.text or "", size, overlap)
+        from src.ingestion.parser import render_document_blocks
+        passages = chunk_text(render_document_blocks(parsed.blocks), size, overlap)
+        apart = [(figure.description, None) for figure in figures]
     else:
-        blocks, joint = prepared.parsed.blocks, "\n\n" if prepared.parsed.doc_type == "vsdx" else "\n"
-    return (passages_with_pages([(b.text, b.page + 1) for b in blocks], joint, size, overlap)
-            or chunk_text(prepared.parsed.text, size, overlap))
+        if enriched_prose and prepared.pdf is not None:
+            blocks, joint = prepared.pdf.prose_blocks, "\n\n"
+        else:
+            blocks, joint = parsed.blocks, "\n\n" if parsed.doc_type == "vsdx" else "\n"
+        pages, parted = [], False
+        for block in blocks:
+            if getattr(block, "content_type", "text") != "text":
+                apart.append((block.text, block.page + 1))
+                parted = True
+                continue
+            if parted and pages and pages[-1][1] == block.page + 1:
+                pages[-1] = (f"{pages[-1][0]}\n{block.text}", block.page + 1)
+            else:
+                pages.append((block.text, block.page + 1))
+            parted = False
+        passages = passages_with_pages(pages, joint, size, overlap)
+    included = set()
+    for text, page in apart:
+        about = re.sub(r"^\[Figure [^\n]*\n", "", text).strip()  # without its number
+        if not about or about in included:
+            continue
+        included.add(about)
+        for passage in chunk_text(text, size, overlap):
+            passages.append(PagedChunk(passage.text, len(passages), passage.start_char, page, page))
+    return passages or chunk_text(parsed.text, size, overlap)
 
 
 # --- documents loaded before pages were kept ------------------------------------

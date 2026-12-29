@@ -67,8 +67,9 @@ def _filter_relevant_chunks(chunks, question):
     SYNTHETIC_IDS = {"map-reduce", "knowledge-graph", "metadata-context"}
     synthetic = [c for c in chunks if c.metadata.doc_id in SYNTHETIC_IDS]
     # Stored tables were picked by their own scores, which don't compare to those of the page text.
-    synthetic += [c for c in chunks if c.original]
-    regular = [c for c in chunks if c.metadata.doc_id not in SYNTHETIC_IDS and not c.original]
+    # Neighbours were added for passages that stay.
+    synthetic += [c for c in chunks if c.original or c.beside]
+    regular = [c for c in chunks if c.metadata.doc_id not in SYNTHETIC_IDS and not c.original and not c.beside]
 
     if len(regular) <= 10:
         return synthetic + regular
@@ -709,7 +710,8 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             or (m.content_type == "figure" and (m.doc_id, m.figure_id, c.text) not in native)) else "document"
 
     # Original passages lead, including verified native diagram evidence.
-    chunks.sort(key=lambda c: (source_kind(c) == "derived", protected.get(repr(chunk_key(c)), 10**9), -c.score))
+    # Neighbours come last, so they never take the place of a passage that was found.
+    chunks.sort(key=lambda c: (c.beside, source_kind(c) == "derived", protected.get(repr(chunk_key(c)), 10**9), -c.score))
     technical = state.get('technical_intent') in {'procedure', 'troubleshooting', 'command_reference'}
     original_chars = sum(len(c.text) for c in chunks if source_kind(c) == "document")
     # Generated graph summaries cannot substantiate exact technical instructions.
@@ -771,9 +773,11 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
         required = len(part) + (2 if parts else 0)
         if kind == "derived" and (derived_used + required > derived_budget
                 or (technical and original_chars and m.content_type != "figure")):
-            derived_omitted += 1
+            derived_omitted += not c.beside
             continue
         if used + required > budget - kept_free - (0 if m.doc_id == "map-reduce" else reserved):
+            if c.beside:
+                continue
             if m.doc_id == "map-reduce":
                 read_in_full = set()
             if m.doc_id in read_in_full:
