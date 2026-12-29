@@ -34,6 +34,29 @@ def test_structured_sql_rows_generates_and_runs(tmp_path, monkeypatch):
     assert len(rows) == 4
 
 
+def _lookup(schema, monkeypatch, sql):
+    monkeypatch.setattr(structured, "generate", lambda **kw: sql)
+    return structured.run_structured_lookup("pay", [schema], "analytical")
+
+
+def test_columns_the_query_did_not_read_are_named(tmp_path, monkeypatch):
+    """An answer said that a switch's role was unknown, because only its ports were looked up."""
+    schema, _ = _pay_schema_and_db(tmp_path, monkeypatch)
+    trace = _lookup(schema, monkeypatch, f'SELECT grade FROM "{schema.table}" LIMIT 1')
+    assert trace.schema_context.endswith("The table also has these columns, but this query did not read them: step, salary")
+
+
+@pytest.mark.parametrize("sql", [
+    'SELECT * FROM "{t}"',
+    'SELECT grade, salary FROM "{t}" WHERE step = 5',
+    'SELECT grade, MAX(salary) AS top FROM "{t}" WHERE "step" > 1 GROUP BY grade',
+])
+def test_columns_the_query_used_are_not_called_unread(tmp_path, monkeypatch, sql):
+    schema, _ = _pay_schema_and_db(tmp_path, monkeypatch)
+    trace = _lookup(schema, monkeypatch, sql.format(t=schema.table))
+    assert trace.rows and "did not read" not in trace.schema_context
+
+
 def test_generate_run_fit_caps_schema_prompt_budget(tmp_path, monkeypatch):
     """The SQL-generation schema prompt must be rendered with the configured
     hard char budget, so it can never overflow the model context."""
@@ -147,6 +170,14 @@ async def test_retrieve_structured_returns_sql_and_narratives(monkeypatch):
     assert out["sql_results"] == [{"salary": 86415.0}]
     assert out["structured_trace"]["status"] == "ran"
     assert out["structured_trace"]["gate"] == [["t_pay", 0.71, True]]
+    assert out["warnings"] == []
+
+    # A failed lookup is not "no matching rows", and the person asking is told.
+    monkeypatch.setattr(structured, "run_structured_lookup",
+                        lambda *a, **k: StructuredLookupTrace(query_type="sweep", status="error", error="bad sql"))
+    out = await structured.retrieve_structured(
+        {"question": "gs pay", "user_groups": ["ALL"]}, vector_store=_VS(), schema_registry=_Reg())
+    assert out["warnings"] == [structured.LOOKUP_FAILED]
 
 
 @pytest.mark.asyncio
@@ -389,6 +420,8 @@ async def test_structured_applies_feedback_boosts_to_narratives(monkeypatch):
     monkeypatch.setattr(st, "tables_relevant_scored", lambda q, schemas: [(S(), 0.9, True)])
 
     class FakeTrace:
+        status = "ran"
+        sql = "SELECT x FROM all_gs"
         rows = [{"x": 1}]
         def to_dict(self):
             return {"status": "ran"}

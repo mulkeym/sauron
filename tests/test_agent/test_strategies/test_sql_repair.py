@@ -1,5 +1,6 @@
 import json
 import duckdb
+import pytest
 from src.agent.strategies import structured as S
 from src.db.schema_registry import TableSchema, ColumnSchema
 
@@ -294,3 +295,68 @@ def test_wide_table_steering_leads_with_aggregation_example(monkeypatch):
     assert "GROUP BY" in block            # worked aggregation example present
     assert "aggregation" in block.lower()
     assert "LIMIT" not in block            # no longer offered as an equal option
+
+
+# --- values the model typed into the query ---------------------------------------
+
+def _sites():
+    con = duckdb.connect(":memory:")
+    for table, first in (("plan_a", 1), ("plan_b", 5)):
+        con.execute(f"CREATE TABLE {table} (site VARCHAR, address VARCHAR, speed INTEGER)")
+        con.executemany(f"INSERT INTO {table} VALUES (?, ?, ?)", [(f"Example-{n}", f"192.0.2.{n}", n * 100) for n in range(first, first + 3)])
+    return con, [TableSchema(database="tab", table=t, columns=[
+        ColumnSchema(name="site", dtype="VARCHAR"), ColumnSchema(name="address", dtype="VARCHAR"),
+        ColumnSchema(name="speed", dtype="INTEGER")]) for t in ("plan_a", "plan_b")]
+
+
+@pytest.mark.parametrize("sql, typed", [
+    ("SELECT site, 'loopback' AS backup_link, 12 AS page FROM plan_a", {"backup_link", "page"}),
+    ("SELECT site, address FROM plan_a UNION ALL SELECT site, 'fibre' AS uplink FROM plan_b", {"uplink"}),
+    ("WITH x AS (SELECT site, CAST('4' AS INTEGER) AS page FROM plan_a) SELECT * FROM x", {"page"}),
+    ("SELECT * FROM (SELECT site, 'a' || 'b' AS kind FROM plan_a) s", {"kind"}),
+    # Read or worked out from the data, or true because the query says so.
+    ("SELECT site, address FROM plan_a", set()),
+    ("SELECT COUNT(*) AS sites, ROUND(AVG(speed), 1) AS mean, MAX(speed) - 1 AS below FROM plan_a", set()),
+    ("SELECT site, CASE WHEN speed > 200 THEN 'fast' ELSE 'slow' END AS pace FROM plan_a", set()),
+    ("SELECT 'Example-1' AS site, address FROM plan_a WHERE site = 'Example-1'", set()),
+    ("SELECT 'plan_a' AS source, site FROM plan_a UNION ALL SELECT 'plan_b', site FROM plan_b", set()),
+    ("SELECT site, NULL AS uplink FROM plan_a WHERE EXISTS (SELECT 1 FROM plan_b) ORDER BY 1 LIMIT 5", set()),
+    ("not a query", set()),
+])
+def test_values_typed_into_a_query_are_recognised(sql, typed):
+    from src.ingestion.tabular_store import typed_in_values
+    con, _ = _sites()
+    assert set(typed_in_values(con, sql)) == typed
+
+
+def _model(*replies):
+    asked = []
+
+    def reply(system_prompt, user_prompt, **k):
+        asked.append(user_prompt)
+        return replies[min(len(asked), len(replies)) - 1]
+    return reply, asked
+
+
+def test_a_query_with_a_typed_in_value_is_asked_for_again():
+    con, schemas = _sites()
+    model, asked = _model("SELECT site, 'loopback' AS backup_link FROM plan_a", "SELECT site, address FROM plan_a")
+    fit = S._generate_run_fit(con, "addresses?", schemas, generate_fn=model)
+    assert fit.rows[0] == {"site": "Example-1", "address": "192.0.2.1"}
+    assert "backup_link" in asked[1] and "NO_TABLE" in asked[1]
+
+
+def test_invented_results_are_never_returned():
+    con, schemas = _sites()
+    model, _ = _model("SELECT site, 'loopback' AS backup_link FROM plan_a")
+    with pytest.raises(S.NoAnswerableSql):
+        S._generate_run_fit(con, "backup link of every site?", schemas, generate_fn=model)
+
+
+@pytest.mark.parametrize("reply", ["NO_TABLE", "```sql\nNO_TABLE\n```", "NO_TABLE."])
+def test_the_model_can_say_that_no_table_holds_the_answer(reply):
+    con, schemas = _sites()
+    model, asked = _model(reply)
+    with pytest.raises(S.NoAnswerableSql):
+        S._generate_run_fit(con, "backup link of every site?", schemas, generate_fn=model)
+    assert len(asked) == 1  # its answer is accepted, not argued with

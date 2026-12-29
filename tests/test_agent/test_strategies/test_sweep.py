@@ -56,6 +56,8 @@ async def test_sweep_returns_feedback_boosts(monkeypatch):
                                            chunk_index=0, start_char=0, acl_groups=["ALL"]))]
         def hybrid_search(self, **k):
             return []
+        def docs_without_summary(self, *a):
+            return []
         def get_chunks_by_doc(self, *a, **k):
             return []
 

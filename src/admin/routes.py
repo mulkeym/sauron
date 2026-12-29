@@ -1,10 +1,11 @@
-from src.citations import render_citations
+from src.citations import page_label, render_citations
 import asyncio
 import hashlib
 import json
 import logging
 import secrets
 import tempfile
+import time
 from html import escape as escape_html
 from pathlib import Path
 from typing import List
@@ -167,6 +168,14 @@ async def dashboard(request: Request):
         "activity": activity, "activity_error": activity_error,
     })
 
+
+async def kept_originals(docs) -> set[str]:
+    """The documents whose original file is still there, so that it can be read again."""
+    from src.sources.storage import OriginalStore
+    originals = OriginalStore()
+    return await asyncio.to_thread(lambda: {d.doc_id for d in docs if originals.kept(d.doc_id, d.content_hash)})
+
+
 @router.get("/documents", response_class=HTMLResponse)
 async def documents_page(request: Request):
     redirect = _require_login(request)
@@ -174,11 +183,9 @@ async def documents_page(request: Request):
         return redirect
     store = get_metadata_store()
     docs = await store.list_documents()
-    apps = await store.list_datasets()
-    app_map = {a.id: a.name for a in apps}
-    for doc in docs:
-        doc._app_name = app_map.get(getattr(doc, 'dataset_id', 0), "")
-    return templates.TemplateResponse(request, "documents.html", {"documents": docs, "datasets": apps})
+    datasets = await store.list_datasets(active_only=False)
+    return templates.TemplateResponse(request, "documents.html", {
+        "documents": docs, "kept": await kept_originals(docs), "datasets": [d for d in datasets if d.active], "dataset_of": {d.id: d for d in datasets}})
 
 @router.get("/categories", response_class=HTMLResponse)
 async def categories_page(request: Request):
@@ -198,54 +205,6 @@ async def proposals_page(request: Request):
     proposals = await store.list_proposals(status="pending")
     return templates.TemplateResponse(request, "proposals.html", {"proposals": proposals, "active": "proposals"})
 
-@router.get("/datasets", response_class=HTMLResponse)
-async def datasets_page(request: Request):
-    redirect = _require_login(request)
-    if redirect:
-        return redirect
-    store = get_metadata_store()
-    apps = await store.list_datasets(active_only=False)
-    # Count docs per app
-    docs = await store.list_documents(None)
-    for app in apps:
-        app.doc_count = sum(1 for d in docs if getattr(d, 'dataset_id', 0) == app.id)
-    return templates.TemplateResponse(request, "datasets.html", {"datasets": apps})
-
-
-@router.post("/api/datasets/create")
-async def create_dataset(
-    name: str = Form(""), slug: str = Form(""),
-    description: str = Form(""), default_acl_groups: str = Form(""),
-):
-    if not name.strip() or not slug.strip():
-        return HTMLResponse('<span class="status-err">Name and slug are required.</span>')
-
-    slug_clean = slug.strip().lower().replace(" ", "-")
-    acl = [g.strip() for g in default_acl_groups.split(",") if g.strip()]
-
-    store = get_metadata_store()
-    result = await store.add_dataset(
-        name=name.strip(), slug=slug_clean, description=description.strip(),
-        default_acl_groups=acl,
-    )
-    if result is None:
-        return HTMLResponse(f'<span class="status-err">Slug "{slug_clean}" already exists.</span>')
-    return HTMLResponse(f'<span class="status-ok">Dataset "{name}" created. Reload to see it.</span>')
-
-
-@router.delete("/api/datasets/{app_id}")
-async def deactivate_dataset(app_id: int):
-    store = get_metadata_store()
-    app = await store.get_dataset(app_id)
-    if app:
-        from sqlalchemy import update as sql_update
-        from src.db.models import Dataset
-        async with store.session_factory() as session:
-            await session.execute(sql_update(Dataset).where(Dataset.id == app_id).values(active=False))
-            await session.commit()
-    return HTMLResponse(f'<tr><td colspan="7" style="color:#6b7280;">Deactivated</td></tr>')
-
-
 @router.get("/connectors", response_class=HTMLResponse)
 async def connectors_page(request: Request):
     redirect = _require_login(request)
@@ -253,7 +212,7 @@ async def connectors_page(request: Request):
         return redirect
     store = get_metadata_store()
     connectors = await store.list_web_connectors(active_only=False)
-    apps = await store.list_datasets()
+    apps = await store.list_datasets(active_only=False)
     return templates.TemplateResponse(request, "connectors.html", {"connectors": connectors, "datasets": apps, "active": "connectors"})
 
 
@@ -272,12 +231,6 @@ async def create_connector(
     extra_urls = [u.strip() for u in additional_urls.split("\n") if u.strip()]
     dl_types = [t.strip().lstrip(".") for t in download_file_types.split(",") if t.strip()]
     store = get_metadata_store()
-
-    # Inherit ACL from dataset if not specified
-    if not groups and dataset_id > 0:
-        app = await store.get_dataset(dataset_id)
-        if app and app.default_acl_groups:
-            groups = app.default_acl_groups
 
     conn = await store.add_web_connector(
         name=name.strip(), base_url=base_url.strip(),
@@ -305,11 +258,6 @@ async def update_connector(
     extra_urls = [u.strip() for u in additional_urls.split("\n") if u.strip()]
     dl_types = [t.strip().lstrip(".") for t in download_file_types.split(",") if t.strip()]
     store = get_metadata_store()
-
-    if not groups and dataset_id > 0:
-        app = await store.get_dataset(dataset_id)
-        if app and app.default_acl_groups:
-            groups = app.default_acl_groups
 
     await store.update_web_connector(
         connector_id,
@@ -636,86 +584,66 @@ async def delete_hint_route(hint_id: int):
     return {"ok": True}
 
 
-@router.get("/api/documents/{doc_id}/edit")
-async def edit_document_form(doc_id: str):
+@router.post("/api/documents/read-again")
+async def read_documents_again(doc_ids: list[str] = Form([])):
+    """Queue documents to be read from their kept originals. They stay the same documents."""
+    chosen = set(doc_ids)
+    docs = [d for d in await get_metadata_store().list_documents() if d.doc_id in chosen]
+    kept = await kept_originals(docs)
+    ready = [d for d in docs if d.doc_id in kept]
+    if ready:
+        await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
+    for doc in ready:
+        ingest_queue.enqueue_read_again(doc)
+    parts = []
+    if ready:
+        what = escape_html(ready[0].filename) + " is" if len(ready) == 1 else f"{len(ready)} documents are"
+        parts.append(f'<p>{what} being read again. Answers use the current version until the new one is complete. '
+                     '<a class="text-link" href="/admin/queue">See the progress</a></p>')
+    if missing := [escape_html(d.filename) for d in docs if d.doc_id not in kept]:
+        parts.append(f'<p class="status-err">Sauron has no original file for {", ".join(missing)}. '
+                     'Delete and upload again instead.</p>')
+    return HTMLResponse("".join(parts) or '<p class="status-err">These documents are no longer there. Reload the page.</p>')
+
+
+async def _document_row(request: Request, doc_id: str, editing: bool = False, saved: bool = False):
+    from src.datasets.service import version
     store = get_metadata_store()
     doc = await store.get_document(doc_id)
-    if not doc:
-        return HTMLResponse('<span class="status-err">Document not found</span>')
-    cats = await store.list_categories()
-    cat_options = "".join(
-        f'<option value="{c.name}" {"selected" if c.name == doc.category else ""}>{c.name}</option>'
-        for c in cats
-    )
-    cat_options = f'<option value="uncategorized" {"selected" if doc.category == "uncategorized" else ""}>uncategorized</option>' + cat_options
-    acl_str = ", ".join(doc.acl_groups) if doc.acl_groups else ""
-    return HTMLResponse(f"""<tr>
-        <td>{doc.filename}</td><td>{doc.doc_type}</td>
-        <td><select name="category" form="edit-{doc_id}">{cat_options}</select></td>
-        <td><input type="text" name="acl_groups" form="edit-{doc_id}" value="{acl_str}" placeholder="group1, group2" style="width:100%;"></td>
-        <td>{doc.chunk_count}</td><td>{doc.uploaded_by}</td>
-        <td>
-            <form id="edit-{doc_id}" hx-put="/admin/api/documents/{doc_id}" hx-target="closest tr" hx-swap="outerHTML" style="display:inline;">
-                <button type="submit" class="small">Save</button>
-            </form>
-            <button class="small" hx-get="/admin/api/documents/{doc_id}/row" hx-target="closest tr" hx-swap="outerHTML">Cancel</button>
-        </td>
-    </tr>""")
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    dataset = await store.get_dataset(doc.dataset_id) if doc.dataset_id else None
+    return templates.TemplateResponse(request, "document_row.html", {
+        "doc": doc, "kept": await kept_originals([doc]), "dataset_of": {dataset.id: dataset} if dataset else {}, "editing": editing, "saved": saved,
+        "version": version(doc), "categories": [c.name for c in await store.list_categories()] if editing else []})
+
+
+@router.get("/api/documents/{doc_id}/edit")
+async def edit_document_form(request: Request, doc_id: str):
+    return await _document_row(request, doc_id, editing=True)
 
 
 @router.get("/api/documents/{doc_id}/row")
-async def document_row(doc_id: str):
-    store = get_metadata_store()
-    doc = await store.get_document(doc_id)
-    if not doc:
-        return HTMLResponse("")
-    acl = ", ".join(doc.acl_groups) if doc.acl_groups else ""
-    return HTMLResponse(f"""<tr>
-        <td>{doc.filename}</td><td>{doc.doc_type}</td>
-        <td>{doc.category or "uncategorized"}</td>
-        <td>{acl}</td>
-        <td>{doc.chunk_count}</td><td>{doc.uploaded_by}</td>
-        <td>
-            <button class="small" hx-get="/admin/api/documents/{doc_id}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
-            <button class="danger small" hx-delete="/admin/api/documents/{doc_id}" hx-confirm="Delete this document?" hx-target="closest tr" hx-swap="outerHTML">Delete</button>
-        </td>
-    </tr>""")
-
-
-_document_edit_lock = asyncio.Lock()
+async def document_row(request: Request, doc_id: str):
+    return await _document_row(request, doc_id)
 
 
 @router.put("/api/documents/{doc_id}")
-async def update_document(doc_id: str, category: str = Form(""), acl_groups: str = Form("")):
-    store = get_metadata_store()
+async def update_document(request: Request, doc_id: str, category: str = Form(""), acl_groups: str = Form(""),
+                          seen: str | None = Form(None)):
+    from src.datasets.service import Outdated, set_document
     groups = [g.strip() for g in acl_groups.split(",") if g.strip()]
-    async with _document_edit_lock:
-        doc = await store.get_document(doc_id)
-        if doc is None:
-            raise HTTPException(status_code=404, detail="Document not found")
-        vector_store = get_vector_store()
-        # Narrow first: an interrupted edit cannot leave revoked groups in the
-        # vector index. Startup reconciliation repairs any interrupted grant.
-        intersection = sorted(set(doc.acl_groups or []).intersection(groups))
-        try:
-            await asyncio.to_thread(vector_store.synchronize_document_acl, doc_id, intersection)
-            await store.update_document(doc_id, category=category or "uncategorized", acl_groups=groups)
-            await asyncio.to_thread(vector_store.synchronize_document_acl, doc_id, groups)
-        except Exception:
-            logging.getLogger(__name__).exception("Document permission synchronization failed for %s", doc_id)
-            raise HTTPException(status_code=503, detail="Document permission update did not finish. Retry saving the document.")
-        doc = await store.get_document(doc_id)
-    acl = ", ".join(doc.acl_groups) if doc.acl_groups else ""
-    return HTMLResponse(f"""<tr class="upload-ok">
-        <td>{doc.filename}</td><td>{doc.doc_type}</td>
-        <td>{doc.category or "uncategorized"}</td>
-        <td>{acl}</td>
-        <td>{doc.chunk_count}</td><td>{doc.uploaded_by}</td>
-        <td>
-            <button class="small" hx-get="/admin/api/documents/{doc_id}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
-            <button class="danger small" hx-delete="/admin/api/documents/{doc_id}" hx-confirm="Delete this document?" hx-target="closest tr" hx-swap="outerHTML">Delete</button>
-        </td>
-    </tr>""")
+    try:
+        await set_document(get_metadata_store(), get_vector_store(), get_schema_registry(), doc_id,
+                           groups=groups, category=category or "uncategorized", seen=seen)
+    except Outdated as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Document not found") from None
+    except Exception:
+        logging.getLogger(__name__).exception("Document permission synchronization failed for %s", doc_id)
+        raise HTTPException(status_code=503, detail="Document permission update did not finish. Retry saving the document.")
+    return await _document_row(request, doc_id, saved=True)
 
 
 @router.delete("/api/documents/{doc_id}")
@@ -834,7 +762,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
     # Look up doc_ids for the selected dataset, filtered by user's ACL groups
     allowed_doc_ids = None
     if app_id:
-        docs = await store.list_documents(None if "ALL" in user_groups else user_groups)
+        docs = await store.list_documents(user_groups)
         allowed_doc_ids = [d.doc_id for d in docs if d.dataset_id == app_id]
 
     _playground_jobs[query_id] = {"step": "classify", "result_html": "", "error": "", "step_detail": "", "completed_steps": [], "active_substep": ""}
@@ -873,14 +801,14 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                 chunks_html = ""
                 for c in chunks_list:
                     snippet = _h.escape(c.text)
-                    page = f" (page {c.metadata.page})" if c.metadata.page else ""
+                    page = f" ({page_label(c.metadata.page, c.metadata.page_end)})" if c.metadata.page else ""
                     chunks_html += f'<div style="margin:0.3rem 0; padding:0.4rem 0.6rem; background:#1e293b; border-radius:4px; font-size:0.8rem;"><strong>Chunk {c.metadata.chunk_index}{page}</strong> <span style="opacity:0.6;">score: {c.score:.3f}</span><pre style="white-space:pre-wrap; margin:0.2rem 0 0 0; color:#e2e8f0;">{snippet}</pre></div>'
                 detail += f'<details style="margin-top:0.4rem;"><summary style="cursor:pointer; font-weight:600; font-size:0.9rem;">{_h.escape(header)}</summary>{chunks_html}</details>'
 
             # Show map-reduce synthesis if present
             mr_chunks = [c for c in synthetic if c.metadata.doc_id == "map-reduce"]
             if mr_chunks:
-                mr_text = mr_chunks[0].text
+                mr_text = "\n\n".join(c.text for c in mr_chunks)
                 detail += f'<br><details open><summary style="cursor:pointer; font-weight:600;">Map-Reduce Extraction ({len(mr_text):,} chars)</summary><pre style="font-size:0.8rem; white-space:pre-wrap; max-height:500px; overflow-y:auto; background:#1e293b; color:#e2e8f0; padding:0.5rem; border-radius:4px;">{_h.escape(mr_text)}</pre></details>'
             return detail
         elif node_name == "enrich":
@@ -1154,11 +1082,8 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
                     step_start = now
                     if isinstance(node_output, dict):
-                        from src.agent.state import _merge_chunks
-                        merged = _merge_chunks(final_state.get("retrieved_chunks", []), node_output.get("retrieved_chunks", []))
-                        final_state.update(node_output)
-                        final_state["retrieved_chunks"] = merged
-
+                        from src.agent.state import accumulate
+                        accumulate(final_state, node_output)
 
             # Use the same synthesis and structured clarification contract as the
             # API and profile preview. Do not stream the model's JSON envelope.
@@ -1231,13 +1156,13 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                         chunks_html = ""
                         for c in chunks_list:
                             snippet = html_mod.escape(c.text)
-                            page = f" (page {c.metadata.page})" if c.metadata.page else ""
+                            page = f" ({page_label(c.metadata.page, c.metadata.page_end)})" if c.metadata.page else ""
                             chunks_html += f'<div style="margin:0.3rem 0; padding:0.4rem 0.6rem; background:#1e293b; border-radius:4px; font-size:0.8rem;"><strong>Chunk {c.metadata.chunk_index}{page}</strong> <span style="opacity:0.6;">score: {c.score:.3f}</span><pre style="white-space:pre-wrap; margin:0.2rem 0 0 0; color:#e2e8f0;">{snippet}</pre></div>'
                         detail += f'<details style="margin-top:0.4rem;"><summary style="cursor:pointer; font-weight:600; font-size:0.9rem;">{html_mod.escape(header)}</summary>{chunks_html}</details>'
 
                     mr_chunks = [c for c in synthetic if c.metadata.doc_id == "map-reduce"]
                     if mr_chunks:
-                        mr_text = mr_chunks[0].text
+                        mr_text = "\n\n".join(c.text for c in mr_chunks)
                         detail += f'<br><details open><summary style="cursor:pointer; font-weight:600;">Map-Reduce Extraction ({len(mr_text):,} chars)</summary><pre style="font-size:0.8rem; white-space:pre-wrap; max-height:500px; overflow-y:auto; background:#1e293b; color:#e2e8f0; padding:0.5rem; border-radius:4px;">{html_mod.escape(mr_text)}</pre></details>'
                     return detail
                 elif step_name == "enrich":
@@ -1336,15 +1261,8 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                 all_doc_ids = {c.metadata.doc_id for c in chunks if c.metadata.doc_id not in SYNTHETIC_IDS}
                 metrics.docs_discovered = len(all_doc_ids)
 
-                # Check map-reduce results for MAP precision
-                mr_chunks = [c for c in chunks if c.metadata.doc_id == "map-reduce"]
-                if mr_chunks:
-                    mr_text = mr_chunks[0].text
-                    # Count "[filename]:" entries in map-reduce output
-                    import re
-                    mr_entries = re.findall(r'\[([^\]]+\.(?:md|pdf|docx))\]:', mr_text)
-                    metrics.docs_relevant = len(set(mr_entries))
-                    metrics.docs_map_read = metrics.docs_discovered  # approximate
+                metrics.docs_relevant = len(final_state.get("relevant_doc_ids") or [])
+                metrics.docs_map_read = len(final_state.get("read_in_full") or [])
 
                 # Extract step timings
                 for s in steps_data:
@@ -1365,27 +1283,13 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
                 cited_ids = [c.doc_id for c in citations]
 
-                # Build filename→doc_id map
-                fn_to_docid = {}
-                doc_fn_map = {}
-                for c in chunks:
-                    if c.metadata.doc_id not in SYNTHETIC_IDS:
-                        fn_to_docid[c.metadata.filename] = c.metadata.doc_id
-                        doc_fn_map[c.metadata.doc_id] = c.metadata.filename
+                doc_fn_map = {c.metadata.doc_id: c.metadata.filename for c in chunks
+                              if c.metadata.doc_id not in SYNTHETIC_IDS}
 
-                # Parse map-reduce to find relevant vs irrelevant docs
-                mr_relevant_ids = []
-                mr_irrelevant_ids = []
-                mr_chunks = [c for c in chunks if c.metadata.doc_id == "map-reduce"]
-                if mr_chunks:
-                    import re as _re
-                    mr_text = mr_chunks[0].text
-                    mr_filenames = set(_re.findall(r'\[([^\]]+\.(?:md|pdf|docx))\]:', mr_text))
-                    mr_relevant_ids = [fn_to_docid[fn] for fn in mr_filenames if fn in fn_to_docid]
-                    # Discovered docs NOT in MAP-relevant results = irrelevant
-                    # (Don't include cited_ids — citations come from sweep raw chunks too)
-                    relevant_set = set(mr_relevant_ids)
-                    mr_irrelevant_ids = [did for did in doc_fn_map if did not in relevant_set]
+                # A document is only irrelevant if all of it was read and nothing was found.
+                mr_relevant_ids = list(final_state.get("relevant_doc_ids") or [])
+                mr_irrelevant_ids = [did for did in final_state.get("read_in_full") or [] if did not in mr_relevant_ids]
+                if mr_relevant_ids or mr_irrelevant_ids:
                     import logging as _fb_log
                     _fb_log.getLogger(__name__).info(
                         f"Feedback: {len(mr_relevant_ids)} relevant, {len(mr_irrelevant_ids)} irrelevant, {len(cited_ids)} cited"
@@ -1598,13 +1502,11 @@ async def bulk_upload(
     do_auto_cat = auto_categorize == "true"
     do_build_graph = build_graph == "true"
 
-    # Inherit defaults from dataset if selected
-    if dataset_id > 0:
-        store = get_metadata_store()
-        app = await store.get_dataset(dataset_id)
-        if app:
-            if not groups and app.default_acl_groups:
-                groups = app.default_acl_groups
+    # Without groups of its own, a document has its dataset's and follows them.
+    from src.datasets.service import inherited_groups
+    dataset = await get_metadata_store().get_dataset(dataset_id) if dataset_id > 0 else None
+    inherited = inherited_groups(dataset, groups)
+    groups = groups if inherited is None else inherited
 
     # Start the queue worker if not running
     await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
@@ -1617,12 +1519,12 @@ async def bulk_upload(
             filename=file.filename, file_path=str(tmp_path),
             acl_groups=groups, uploaded_by="admin",
             category=category, dataset_id=dataset_id,
-            auto_categorize=do_auto_cat, build_graph=do_build_graph,
+            auto_categorize=do_auto_cat, build_graph=do_build_graph, inherited_groups=inherited,
         )
         job_ids.append((file.filename, job_id))
 
     results = "".join(
-        f'<div class="upload-result upload-ok">{fname} — queued (job {jid})</div>'
+        f'<div class="upload-result upload-ok">{escape_html(fname or "")} — queued (job {jid})</div>'
         for fname, jid in job_ids
     )
     results += '<div style="margin-top:0.5rem;"><a href="/admin/queue">View Queue Status</a></div>'
@@ -1701,7 +1603,7 @@ async def queue_status():
 
         error_row = ""
         if job.step == "failed":
-            error_row = f'<tr><td colspan="7" class="status-err" style="font-size:0.85rem;">{job.error}</td></tr>'
+            error_row = f'<tr><td colspan="7" class="status-err" style="font-size:0.85rem;">{escape_html(job.error)}</td></tr>'
 
         if job.step == 'complete':
             kg_info = f"{job.entity_count} / {job.relationship_count}"
@@ -1711,8 +1613,8 @@ async def queue_status():
             kg_info = '-'
 
         rows += f"""<tr>
-            <td>{job.filename}</td><td>{status}</td><td>{job.progress}</td>
-            <td>{job.uploaded_by}</td><td>{job.category or '-'}</td>
+            <td>{escape_html(job.filename)}</td><td>{status}</td><td>{escape_html(job.progress)}</td>
+            <td>{escape_html(job.uploaded_by)}</td><td>{escape_html(job.category or '-')}</td>
             <td>{job.chunk_count if job.chunk_count > 0 else '-'}</td>
             <td>{kg_info}</td>
             <td>{elapsed}</td>
@@ -2609,9 +2511,11 @@ async def embedding_status():
 
 
 @router.post("/api/settings/list-llm-models")
-async def list_llm_models(vllm_base_url: str = Form(""), vllm_api_key: str = Form("")):
+async def list_llm_models(vllm_base_url: str = Form(""), vllm_api_key: str = Form(""),
+                          vllm_model_name: str = Form("")):
     url = vllm_base_url or settings.vllm_base_url
     key = vllm_api_key or settings.vllm_api_key
+    chosen = vllm_model_name or settings.vllm_model_name
     try:
         import requests as req
         headers = {"Authorization": f"Bearer {key}"} if key else {}
@@ -2619,10 +2523,13 @@ async def list_llm_models(vllm_base_url: str = Form(""), vllm_api_key: str = For
         model_ids = [m['id'] for m in resp.json().get('data', [])]
         if not model_ids:
             return HTMLResponse('<select name="vllm_model_name" id="vllm_model_name"><option value="">No models found</option></select>')
-        options = "".join(f'<option value="{m}">{m}</option>' for m in model_ids)
+        # Keep the current choice: a refresh must not quietly pick another model.
+        options = "".join(
+            f'<option value="{_escape_html(m)}"{" selected" if m == chosen else ""}>{_escape_html(m)}</option>'
+            for m in model_ids)
         return HTMLResponse(f'<select name="vllm_model_name" id="vllm_model_name">{options}</select>')
     except Exception as e:
-        return HTMLResponse(f'<select name="vllm_model_name" id="vllm_model_name"><option value="">Error: {e}</option></select>')
+        return HTMLResponse(f'<select name="vllm_model_name" id="vllm_model_name"><option value="">Error: {_escape_html(e)}</option></select>')
 
 
 @router.post("/api/settings/list-embedding-models")
@@ -2703,17 +2610,21 @@ async def reconcile_status():
 
 
 @router.post("/api/settings/test-llm")
-async def test_llm_connection(vllm_base_url: str = Form(""), vllm_api_key: str = Form("")):
+async def test_llm_connection(vllm_base_url: str = Form(""), vllm_api_key: str = Form(""),
+                              vllm_model_name: str = Form("")):
+    """Ask the chosen model a question. Listing models doesn't show that one answers."""
+    from src.generation.llm_client import check_model
     url = vllm_base_url or settings.vllm_base_url
     key = vllm_api_key or settings.vllm_api_key
+    model = vllm_model_name or settings.vllm_model_name
+    started = time.monotonic()
     try:
-        import requests as req
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
-        resp = req.get(f'{url}/models', headers=headers, timeout=10, verify=settings.ssl_verify)
-        model_ids = [m['id'] for m in resp.json().get('data', [])[:3]]
-        return HTMLResponse(f'<span class="status-ok">Connected to {url}. Models: {", ".join(model_ids)}</span>')
+        refused = await asyncio.to_thread(check_model, url, key, model)
     except Exception as e:
-        return HTMLResponse(f'<span class="status-err">Failed connecting to {url}: {e}</span>')
+        return HTMLResponse(f'<span class="status-err">{_escape_html(model)} failed: {_escape_html(e)}</span>')
+    note = f" It doesn't accept {', '.join(refused)}, so Sauron leaves that out." if refused else ""
+    return HTMLResponse(f'<span class="status-ok">{_escape_html(model)} answered in '
+                        f'{time.monotonic() - started:.1f}s.{note}</span>')
 
 
 @router.post("/api/settings/test-embedding")
@@ -2732,8 +2643,8 @@ async def test_embedding_connection(
             dim = len(resp.json()['data'][0]['embedding'])
             return HTMLResponse(f'<span class="status-ok">Connected to {url}. Model: {model_name}, Dimension: {dim}</span>')
         else:
-            from sentence_transformers import SentenceTransformer
-            model = SentenceTransformer(model_name, device="cpu", trust_remote_code=True)
+            from src.ingestion.embedding_model import load_embedding_model
+            model = load_embedding_model(model_name)
             dim = model.get_embedding_dimension() if hasattr(model, 'get_embedding_dimension') else model.get_sentence_embedding_dimension()
             return HTMLResponse(f'<span class="status-ok">Loaded locally. Model: {model_name}, Dimension: {dim}</span>')
     except Exception as e:
@@ -2954,6 +2865,7 @@ async def backfill_metadata():
         from src.ingestion.embedder import embed_texts
         vs = get_vector_store()
         from src.retrieval.models import ChunkMetadata
+        from src.datasets.service import align_passages
 
         for i, doc in enumerate(missing):
             try:
@@ -2981,6 +2893,7 @@ async def backfill_metadata():
                             category=doc.category, chunk_size_tier="summary",
                         )
                         await asyncio.to_thread(vs.upsert, texts=[doc_context], vectors=vectors, metadatas=[meta])
+                        await align_passages(store, vs, doc.doc_id)
             except Exception as e:
                 logging.getLogger(__name__).warning(f"Backfill failed for {doc.filename}: {e}")
 
@@ -3194,6 +3107,8 @@ async def restore_backup(backup_file: UploadFile = File(...)):
 # Nested router inherits the parent admin authentication/origin dependencies.
 from src.admin.profile_routes import router as answer_profile_router
 router.include_router(answer_profile_router)
+from src.admin.dataset_routes import router as dataset_router
+router.include_router(dataset_router)
 
 
 @router.get("/diagrams", response_class=HTMLResponse)

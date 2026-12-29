@@ -193,3 +193,17 @@ def test_expired_identity_cannot_fall_back_to_trusted_headers(monkeypatch, heade
         }, secret, algorithm="HS256")
     with pytest.raises(MCPAuthenticationError, match="expired"):
         extract_mcp_context(headers)
+
+
+@pytest.mark.parametrize('header, groups', [
+    ('Ing%C3%A9nieurs,engineering', ['Ing\u00e9nieurs', 'engineering']),
+    ('50% Team', ['50% Team']),
+    ('a%2Cb', ['a,b']),
+    ('', []),
+    ('%41LL,engineering', ['engineering']),
+    ('ALL', []),
+])
+def test_openwebui_group_names(monkeypatch, header, groups):
+    from src.mcp.auth import _openwebui_groups
+    monkeypatch.setattr(settings, 'mcp_openwebui_allow_all_group', False)
+    assert _openwebui_groups({'x-sauron-user-groups': header}) == groups

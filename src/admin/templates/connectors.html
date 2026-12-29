@@ -23,7 +23,7 @@
                 <select id="conn_app" name="dataset_id">
                     <option value="0">None</option>
                     {% for app in datasets %}
-                    <option value="{{ app.id }}">{{ app.name }}</option>
+                    <option value="{{ app.id }}">{{ app.name }}{% if not app.active %} (off){% endif %}</option>
                     {% endfor %}
                 </select>
             </div>
@@ -35,7 +35,7 @@
         <div class="form-row">
             <div class="form-group">
                 <label for="conn_acl">ACL Groups (comma-separated)</label>
-                <input type="text" id="conn_acl" name="acl_groups" placeholder="contracts, executives">
+                <input type="text" id="conn_acl" name="acl_groups" placeholder="Leave blank to use the dataset's groups">
             </div>
             <div class="form-group">
                 <label for="conn_depth">Crawl Depth</label>
@@ -117,7 +117,7 @@
                             <select name="dataset_id">
                                 <option value="0" {{ 'selected' if c.dataset_id == 0 }}>None</option>
                                 {% for app in datasets %}
-                                <option value="{{ app.id }}" {{ 'selected' if c.dataset_id == app.id }}>{{ app.name }}</option>
+                                <option value="{{ app.id }}" {{ 'selected' if c.dataset_id == app.id }}>{{ app.name }}{% if not app.active %} (off){% endif %}</option>
                                 {% endfor %}
                             </select>
                         </div>
@@ -129,7 +129,7 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label>ACL Groups (comma-separated)</label>
-                            <input type="text" name="acl_groups" value="{{ c.acl_groups | join(', ') }}">
+                            <input type="text" name="acl_groups" value="{{ c.acl_groups | join(', ') }}" placeholder="Same as its dataset">
                         </div>
                         <div class="form-group">
                             <label>Crawl Depth</label>

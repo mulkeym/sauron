@@ -69,7 +69,7 @@ def _embed_via_api(texts: list[str], batch_size: int = 16) -> list[list[float]]:
 def _get_local_model():
     """Load and cache the local embedding model (CPU-only, no GPU required)."""
     import os
-    from sentence_transformers import SentenceTransformer
+    from src.ingestion.embedding_model import load_embedding_model
 
     # Apply explicit, container-aware worker thread settings
     import torch
@@ -90,12 +90,7 @@ def _get_local_model():
         f"Loading local embedding model: {settings.embedding_model_name} on cpu "
         f"(local_files_only={offline})"
     )
-    model = SentenceTransformer(
-        settings.embedding_model_name,
-        device="cpu",
-        trust_remote_code=True,
-        local_files_only=offline,
-    )
+    model = load_embedding_model(settings.embedding_model_name, local_files_only=offline)
     dim = model.get_embedding_dimension() if hasattr(model, 'get_embedding_dimension') else model.get_sentence_embedding_dimension()
     logger.info(f"Model loaded: {dim} dimensions on cpu")
     return model

@@ -189,7 +189,7 @@ async def test_lightrag_llm_func_unbound_sends_no_session(monkeypatch):
     monkeypatch.setattr(graph_rag, "openai_complete_if_cache", fake_complete)
     monkeypatch.setattr(graph_rag, "repair_extraction_format", lambda x: x)
     await graph_rag._llm_func("prompt")
-    assert "extra_headers" not in captured
+    assert not [h for h in captured.get("extra_headers", {}) if h.lower().startswith("x-switchyard")]
 
 
 def test_mcp_session_kwargs_fail_open_without_http_request():

@@ -32,7 +32,7 @@ xlrd>=2.0.1  # legacy binary .xls parsing (openpyxl only reads .xlsx)
 # Validated with nomic-embed-text-v1's remote model code. Transformers 5.17
 # removes get_extended_attention_mask, which that model still calls.
 sentence-transformers==5.7.0
-transformers==5.15.0
+transformers==5.25.0
 einops>=0.8.0
 lancedb>=0.30.0
 onnx>=1.22.0
@@ -67,13 +67,10 @@ sqlalchemy[asyncio]>=2.0.36,<2.1
 aiosqlite>=0.20.0
 
 # Tabular store (structured spreadsheet querying)
-duckdb>=1.0.0
+# Below 2: the checks on table queries (src/ingestion/tabular_store.py) read DuckDB's
+# parsed form of a query, and 2.0 changed it. Run their tests before raising this.
+duckdb>=1.5.5,<2
 
 # Misc transitive security floors
 json-repair>=0.60.1
 pyasn1>=0.6.4
-
-# Testing
-pytest>=8.3.0
-pytest-asyncio>=0.24.0
-httpx>=0.28.0

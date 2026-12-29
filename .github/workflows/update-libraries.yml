@@ -1,0 +1,147 @@
+# Propose newer libraries, within the limits of requirements.txt, and the newest
+# base image as a pull request.
+#
+# Nothing is merged or published. The repository setting "Allow GitHub Actions
+# to create and approve pull requests" (Settings, Actions, General) has to be on.
+# The AI models are not updated here: see docker/models.json.
+
+name: Update libraries
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  # Also started by check-published-image.yml when there is a security fix.
+  workflow_dispatch:
+
+concurrency:
+  group: update-libraries
+
+permissions:
+  contents: read
+
+env:
+  LISTS: requirements.lock.txt requirements-test.lock.txt docker/install-tools.txt
+  CHANGED_FILES: Dockerfile requirements.lock.txt requirements-test.lock.txt docker/install-tools.txt
+
+jobs:
+  # Finding the versions can run a library's own build code, so this job can't write anything.
+  find:
+    name: Find newer versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      changed: ${{ steps.find.outputs.changed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Take the newest versions that requirements.txt allows
+        id: find
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet packaging
+          mkdir -p "$RUNNER_TEMP/before" "$RUNNER_TEMP/update"
+          cp $LISTS "$RUNNER_TEMP/before/"
+          scripts/lock_libraries.sh --upgrade
+          scripts/raise_base_image.sh > "$RUNNER_TEMP/changes.txt"
+          for list in $LISTS; do
+            python3 scripts/library_lists.py changes "$RUNNER_TEMP/before/$(basename "$list")" "$list"
+          done | sort -u >> "$RUNNER_TEMP/changes.txt"
+          cat "$RUNNER_TEMP/changes.txt"
+          if [ ! -s "$RUNNER_TEMP/changes.txt" ]; then
+            echo "Every library and the base image are up to date." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          cp --parents $CHANGED_FILES "$RUNNER_TEMP/update/"
+          {
+            echo 'Newer versions of the libraries in the image, within the limits of `requirements.txt`, and of its base image. Merge this once the test build of this branch has passed.'
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/changes.txt"
+            echo '```'
+            echo
+            if ! python3 scripts/library_lists.py held-back requirements.txt > "$RUNNER_TEMP/held.txt"; then
+              echo 'Could not check which libraries `requirements.txt` keeps on an older version.'
+            elif [ -s "$RUNNER_TEMP/held.txt" ]; then
+              echo '`requirements.txt` keeps these on an older version. Someone has to try the newer one and raise the limit:'
+              echo
+              echo '```'
+              cat "$RUNNER_TEMP/held.txt"
+              echo '```'
+            fi
+          } > "$RUNNER_TEMP/update/text.md"
+
+      - name: Hand over the new lists
+        if: steps.find.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: update
+          path: ${{ runner.temp }}/update
+          retention-days: 7
+
+  propose:
+    name: Open or renew the pull request
+    needs: find
+    if: needs.find.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      BRANCH: update/libraries
+      BASE: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get the new lists
+        uses: actions/download-artifact@v4
+        with:
+          name: update
+          path: ${{ runner.temp }}/update
+
+      - name: Open or renew the pull request
+        run: |
+          set -euo pipefail
+          for file in $CHANGED_FILES; do cp "$RUNNER_TEMP/update/$file" "$file"; done
+          git add $CHANGED_FILES
+          open_requests() { gh pr list --head "$BRANCH" --state open --json number --jq length; }
+
+          bot="41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --quiet --depth 1 origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null; then
+            if [ "$(git log -1 --format=%ae "origin/$BRANCH")" != "$bot" ]; then
+              echo "::error::Someone else has committed to $BRANCH, so it is left as it is. Merge or delete it first."
+              exit 1
+            fi
+            if [ "$(git rev-parse "origin/$BRANCH^{tree}")" = "$(git write-tree)" ] && [ "$(open_requests)" != 0 ]; then
+              echo "The open pull request already has these versions." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "$bot"
+          git switch --quiet -c "$BRANCH"
+          git commit --quiet -m "build: update libraries"
+          git push --quiet --force origin "HEAD:refs/heads/$BRANCH"
+
+          # GitHub runs no checks on a pull request that a workflow opens, so start them here.
+          gh workflow run docker-publish.yml --ref "$BRANCH" -f publish=false
+
+          if [ "$(open_requests)" != 0 ]; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/update/text.md"
+          elif ! gh pr create --base "$BASE" --head "$BRANCH" --title "Update libraries" --body-file "$RUNNER_TEMP/update/text.md"; then
+            echo "::error::The branch $BRANCH is ready, but its pull request could not be opened. Is \"Allow GitHub Actions to create and approve pull requests\" on in the repository's Actions settings?"
+            exit 1
+          fi

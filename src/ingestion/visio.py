@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
+from collections import Counter
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -243,10 +244,13 @@ def _describe_connectors(shapes, connections):
                 'shape_id': connection['ToSheet'], 'cell': connection['ToCell'],
                 'shape_name': (target['text'] or target['name']) if target else '',
                 'resolved': target is not None})
-    lines = []
+    lines, loose = [], 0
     for shape in shapes.values():
         connector = shape.get('connector')
         if connector is None:
+            continue
+        if _says_nothing(shape) and not any(connector[end]['attachments'] for end in ('begin', 'end')):
+            loose += 1
             continue
         parts = []
         for endpoint in ('begin', 'end'):
@@ -256,6 +260,50 @@ def _describe_connectors(shapes, connections):
             attached = ', '.join('shape ' + a['shape_id'] + ' (' + a['shape_name'] + ')' for a in info['attachments']) or 'no explicit attachment recorded'
             parts.append(f"{endpoint}: {attached}; line end: {marker}; source: {info['arrow']['origin']}")
         lines.append(f"Connector {shape['id']}: " + '; '.join(parts) + '.')
+    if loose:
+        lines.append(f"{loose} {'line or connector is' if loose == 1 else 'lines or connectors are'} drawn without a "
+                     f"recorded attachment; the file does not say what {'it connects' if loose == 1 else 'they connect'}.")
+    return lines
+
+
+def _says_nothing(shape):
+    return not shape['text'] and not shape['properties']
+
+
+def _describe_shapes(shapes, connections):
+    """A line for each shape that carries text, properties or a connection.
+
+    Most shapes of a drawing are parts of icons. The rest are only counted by name,
+    because an icon without a label still tells that the page shows a firewall.
+    """
+    used = {connection[end] for connection in connections for end in ('FromSheet', 'ToSheet')}
+    used |= {shape['id'] for shape in shapes.values() if not _says_nothing(shape)}
+    # Lines refer to groups by number, so a group with a name needs its own line.
+    for shape_id in list(used):
+        parent = shapes[shape_id]['parent'] if shape_id in shapes else ''
+        while parent:
+            if shapes[parent]['name']:
+                used.add(parent)
+            parent = shapes[parent]['parent']
+    lines, names = [], Counter()
+    for shape in shapes.values():
+        if shape['id'] not in used:
+            # Visio adds the shape's number to a repeated name. Some icons are named by an ID.
+            name = re.sub(r'\.\d+$', '', shape['name'])
+            if name and not shape['connector'] and not re.match(r'[0-9a-f]{8}-[0-9a-f]{4}-', name, re.I):
+                names[name] += 1
+            continue
+        line = f"Shape {shape['id']} ({shape['name']})"
+        if shape['parent']:
+            line += f" in group {shape['parent']}"
+        if shape['text']:
+            # Passages are cut at empty lines, so there are none within a text, only between shapes.
+            line += ': ' + re.sub(r'\s*\n\s*\n\s*', '\n', shape['text'])
+        if shape['properties']:
+            line += '; ' + '; '.join(f'{k}: {v}' for k, v in shape['properties'])
+        lines.append(line)
+    if names:
+        lines.append('Shapes without a label: ' + ', '.join(f'{name} ({count})' for name, count in names.most_common()) + '.')
     return lines
 
 
@@ -355,25 +403,16 @@ def parse_visio(path, render_copy=None):
                 raise ValueError("Visio page exceeds the connection limit")
             name = declaration.get('Name') or declaration.get('NameU') or f'Page {number + 1}'
             lines = [f'Visio page {number + 1}: {name}']
-            for shape in shapes.values():
-                line = f"Shape {shape['id']} ({shape['name']})"
-                if shape['parent']:
-                    line += f" in group {shape['parent']}"
-                if shape['text']:
-                    line += ': ' + shape['text']
-                if shape['properties']:
-                    line += '; ' + '; '.join(f'{k}: {v}' for k, v in shape['properties'])
-                lines.append(line)
+            lines.extend(_describe_shapes(shapes, connections))
             for connection in connections:
                 def label(key):
                     sid = connection[key]
                     return f"shape {sid} ({shapes.get(sid, {}).get('text') or shapes.get(sid, {}).get('name') or 'unlabeled'})"
                 lines.append(f"Documented attachment: {label('FromSheet')} {connection['FromCell']} connects to {label('ToSheet')} {connection['ToCell']}.")
             lines.extend(_describe_connectors(shapes, connections))
-            lines.append('Connector attachments describe drawing structure; traffic direction, protocols and failover behavior are not inferred.')
             pages.append({'id': page_id, 'name': name, 'page': number,
                 'background': declaration.get('Background', '0').lower() in ('1', 'true'),
-                'back_page': declaration.get('BackPage', ''), 'text': '\n'.join(lines),
+                'back_page': declaration.get('BackPage', ''), 'text': '\n\n'.join(lines),
                 'shapes': list(shapes.values()), 'connections': connections,
                 'raster_images': sum(s['foreign_type'] == 'Bitmap' for s in shapes.values()),
                 'complex_objects': sum(s['foreign_type'] in ('Object', 'MetaFile', 'EnhMetaFile') for s in shapes.values())})
@@ -386,7 +425,7 @@ def parse_visio(path, render_copy=None):
                     raise ValueError("Invalid or cyclic Visio background reference")
                 seen.add(background)
                 page['background_ids'].append(background)
-                page['text'] += '\nBackground source: ' + by_id[background]['text'].split('\nBackground source:', 1)[0]
+                page['text'] += '\n\nBackground source: ' + by_id[background]['text'].split('\n\nBackground source:', 1)[0]
                 background = by_id[background]['back_page']
         if render_copy is not None:
             with zipfile.ZipFile(render_copy, 'w', zipfile.ZIP_DEFLATED) as target_archive:
@@ -417,6 +456,42 @@ def _run(argv, output, timeout, max_bytes, env=None):
             if process.poll() is None:
                 process.kill()
             process.wait()
+
+
+_SHADOW_STEPS = {'feOffset', 'feGaussianBlur', 'feColorMatrix', 'feMerge'}
+
+
+def _drop_shadows(svg):
+    """Remove decorative drop shadows in place; return how many shapes changed.
+
+    libvisio gives a shadow filter no bounds, so rsvg-convert processes the
+    entire page once per shadow: minutes for a page that otherwise takes seconds.
+    """
+    shadows = set()
+    for element in svg.iter(f'{{{S}}}filter'):
+        steps = {ET.QName(child).localname for child in element if isinstance(child.tag, str)}
+        if {'feOffset', 'feMerge'} <= steps <= _SHADOW_STEPS:
+            shadows.add(element.get('id'))
+
+    def is_shadow(value):
+        match = re.fullmatch(r"""\s*url\(\s*['"]?#([^'")]+)['"]?\s*\)\s*""", value)
+        return bool(match and match[1] in shadows)
+
+    changed = 0
+    for element in svg.iter():
+        if not isinstance(element.tag, str):
+            continue
+        found = is_shadow(element.get('filter', ''))
+        if found:
+            del element.attrib['filter']
+        declarations = element.get('style', '').split(';')
+        kept = [d for d in declarations
+                if not (d.partition(':')[0].strip() == 'filter' and is_shadow(d.partition(':')[2]))]
+        if len(kept) < len(declarations):
+            element.set('style', ';'.join(kept))
+            found = True
+        changed += found
+    return changed
 
 
 def _safe_svg(svg):
@@ -460,7 +535,7 @@ def render_visio(path, parsed, progress=None):
     from src.figures.storage import save_region
     from src.ingestion.figure_extract import FigureRecord, ImageRegion, OfficeFigureResult
     pages = parsed.metadata['visio_pages']
-    warnings, records = [], []
+    notes, records, to_describe = [], [], []
     if not settings.figure_extraction_enabled or not settings.figure_store_enabled:
         return OfficeFigureResult(parsed.text), ['Visio PNG rendering is disabled by the figure extraction/storage settings.']
     converter, rasterizer = shutil.which('vsd2xhtml'), shutil.which('rsvg-convert')
@@ -473,6 +548,7 @@ def render_visio(path, parsed, progress=None):
     with tempfile.TemporaryDirectory(prefix='visio-', dir=path.parent) as temporary:
         work = Path(temporary)
         from src.ingestion.emf import EmfConverter, replace_embedded_emfs, analyze_diagram
+        from src.ingestion.side_by_side import side_by_side
         emf_converter = EmfConverter(work / 'emf')
         output = work / 'pages.xhtml'
         try:
@@ -491,7 +567,7 @@ def render_visio(path, parsed, progress=None):
             return OfficeFigureResult(parsed.text), [f'Visio PNG conversion unavailable: {exc}']
         for index, (page, svg) in enumerate(zip(ordered, svgs)):
             if index >= settings.figure_store_max_per_doc:
-                warnings.append('Visio PNG page limit reached; remaining pages retain source text only.')
+                notes.append(('', ['Visio PNG page limit reached; remaining pages retain source text only.']))
                 break
             if progress:
                 progress(f"Rendering Visio page {page['page'] + 1}: {page['name']}")
@@ -521,6 +597,9 @@ def render_visio(path, parsed, progress=None):
                 converted_emfs = replace_embedded_emfs(svg, emf_converter)
                 if emf_converter.clip_repairs > repairs_before:
                     page_warnings.append(f"Corrected redundant full-frame clipping in {emf_converter.clip_repairs-repairs_before} embedded EMF+ image wrapper(s); source bytes unchanged.")
+                shadows = _drop_shadows(svg)
+                if shadows:
+                    page_warnings.append(f'{shadows} drop shadow(s) left out; shapes, lines and text are unchanged.')
                 source = work / 'page.svg'
                 source.write_bytes(_safe_svg(svg))
                 width, height = _dimensions(svg)
@@ -540,11 +619,14 @@ def render_visio(path, parsed, progress=None):
                 if converted_emfs:
                     page_warnings.append(f'{converted_emfs} embedded EMF image(s) converted to PNG; visual fidelity requires review.')
                     if index < settings.figure_max_per_doc:
-                        analyze_diagram(record, region.image_bytes, progress)
+                        to_describe.append((record, region.image_bytes))
                     else:
                         page_warnings.append('EMF page OCR/vision analysis limit reached; source text and PNG retained.')
                 records.append(record)
-                warnings.extend(f"Visio page {page['page'] + 1} ({page['name']}): {w}" for w in page_warnings)
+                notes.append((f"Visio page {page['page'] + 1} ({page['name']}): ", page_warnings))
             except (OSError, ValueError, TimeoutError) as exc:
-                warnings.append(f"Visio page {page['page'] + 1} ({page['name']}) PNG unavailable: {exc}")
-    return OfficeFigureResult(parsed.text, figures=records), warnings
+                notes.append((f"Visio page {page['page'] + 1} ({page['name']}) PNG unavailable: ", [str(exc)]))
+    # This may add to a page's warnings.
+    side_by_side(lambda drawing: analyze_diagram(*drawing), to_describe,
+                 lambda done: progress and progress(f'Describing drawings ({done}/{len(to_describe)})'))
+    return OfficeFigureResult(parsed.text, figures=records), [page + warning for page, warnings in notes for warning in warnings]

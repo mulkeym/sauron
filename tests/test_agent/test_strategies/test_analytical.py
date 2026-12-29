@@ -53,7 +53,7 @@ async def test_analytical_runs_sql_against_duckdb(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_analytical_falls_back_when_no_schemas(monkeypatch):
     import src.agent.strategies.map_reduce as mr
-    async def fake_mr(state, vector_store):
+    async def fake_mr(state, vector_store, schema_registry):
         return {"retrieved_chunks": [], "fellback": True}
     monkeypatch.setattr(mr, "retrieve_map_reduce", fake_mr)
 
@@ -68,7 +68,7 @@ async def test_analytical_falls_back_when_sql_references_disallowed_table(tmp_pa
     # LLM emits SQL referencing a table the user is NOT allowed -> allowlist rejects -> fallback
     monkeypatch.setattr(structured, "generate", lambda **kw: 'SELECT * FROM "doc_other_secret"')
     import src.agent.strategies.map_reduce as mr
-    async def fake_mr(state, vector_store):
+    async def fake_mr(state, vector_store, schema_registry):
         return {"retrieved_chunks": [], "fellback": True}
     monkeypatch.setattr(mr, "retrieve_map_reduce", fake_mr)
 
@@ -141,7 +141,7 @@ async def test_analytical_skips_when_router_declines(monkeypatch):
 
     import src.agent.strategies.map_reduce as mr
 
-    async def fake_mr(state, vector_store):
+    async def fake_mr(state, vector_store, schema_registry):
         return {"retrieved_chunks": [], "fellback_mr": True}
     monkeypatch.setattr(mr, "retrieve_map_reduce", fake_mr)
 
@@ -161,7 +161,7 @@ async def test_analytical_falls_back_when_no_answerable_table(tmp_path, monkeypa
                         lambda **kw: "No table here contains contract data.")
     import src.agent.strategies.map_reduce as mr
 
-    async def fake_mr(state, vector_store):
+    async def fake_mr(state, vector_store, schema_registry):
         return {"retrieved_chunks": [], "fellback_mr": True}
     monkeypatch.setattr(mr, "retrieve_map_reduce", fake_mr)
 

@@ -26,6 +26,11 @@ on:
   pull_request:
     branches: ["master", "main"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the image if every check passes
+        type: boolean
+        default: true
 
 # Cancel superseded runs on the same ref (saves build minutes).
 concurrency:
@@ -63,11 +68,22 @@ jobs:
           sudo apt-get install -y --no-install-recommends skopeo
           df -h /
 
+      - name: Check that the library lists match requirements.txt
+        run: |
+          scripts/lock_libraries.sh
+          for list in requirements.lock.txt requirements-test.lock.txt docker/install-tools.txt; do
+            diff <(git show "HEAD:$list" | grep -o '^[^ ]*==[^ ]*') <(grep -o '^[^ ]*==[^ ]*' "$list") || {
+              echo "::error::$list doesn't match requirements.txt. Run scripts/lock_libraries.sh and commit the lists."
+              exit 1
+            }
+          done
+          git checkout --quiet -- .
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push' || inputs.publish
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -103,6 +119,8 @@ jobs:
           outputs: type=oci,dest=${{ runner.temp }}/sauron-oci,tar=false,compression=gzip
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
+          # The cache also keeps old system packages. A manual run takes the newest ones.
+          no-cache: ${{ github.event_name == 'workflow_dispatch' }}
           # Final-image layers are reusable. Avoid exporting the deliberately
           # disposable unsplit builder/model stages to GitHub's cache.
           cache-to: type=gha,mode=min
@@ -140,6 +158,9 @@ jobs:
           }
           # The multi-GB image needs longer than Trivy's default 5 min analysis.
           trivy image --timeout 30m --scanners vuln --format json --output /out/trivy-full.json sauron-ci:checked
+          # What is in the image, with the tools and models that a scanner doesn't find.
+          trivy image --timeout 30m --format cyclonedx --output /out/trivy-inventory.json sauron-ci:checked
+          python3 scripts/build_inventory.py "$RUNNER_TEMP/trivy-inventory.json" "$RUNNER_TEMP/sauron-inventory.cdx.json"
           trivy image --timeout 30m --scanners vuln --ignore-unfixed --severity CRITICAL,HIGH \
             --exit-code 1 sauron-ci:checked
           grype() {
@@ -150,7 +171,7 @@ jobs:
           grype sauron-ci:checked -q -o json --file /out/grype-full.json
           grype sauron-ci:checked -q --only-fixed --fail-on high
 
-      - name: Upload vulnerability report
+      - name: Upload vulnerability reports and inventory
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -158,25 +179,31 @@ jobs:
           path: |
             ${{ runner.temp }}/trivy-full.json
             ${{ runner.temp }}/grype-full.json
+            ${{ runner.temp }}/sauron-inventory.cdx.json
           if-no-files-found: ignore
 
       - name: Run regression tests against packaged source
         run: |
+          # The image has no test tools, so they come from the runner.
+          python3 -m pip install --quiet --no-deps --require-hashes \
+            --target "$RUNNER_TEMP/test-tools" -r requirements-test.lock.txt
           # Runs as the image's unprivileged user; /app/tests is a read-only mount.
           docker run --rm --network none --entrypoint bash \
             -v "$GITHUB_WORKSPACE:/release:ro" \
+            -v "$RUNNER_TEMP/test-tools:/test-tools:ro" \
             -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" sauron-ci:checked -euc '
               mkdir -p /tmp/release-tests
               cd /tmp/release-tests
               cp -R /release/tests /release/test_fixtures /release/docs /release/.github .
-              cp /release/Dockerfile /release/.env.example /release/requirements.txt /release/constraints-security.txt .
+              cp /release/Dockerfile /release/.env.example /release/requirements*.txt /release/constraints-security.txt .
+              cp -R /release/docker .
               ln -s /app/scripts scripts
               ln -s /app/src src
-              PYTHONPATH=/app:/tmp/release-tests python -m pytest tests -q
+              PYTHONPATH=/app:/tmp/release-tests:/test-tools python -m pytest tests -q
             '
 
       - name: Publish the verified artifact
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push' || inputs.publish
         env:
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
@@ -203,20 +230,20 @@ jobs:
         if: success()
         env:
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
-          EVENT_NAME: ${{ github.event_name }}
+          PUBLISHED: ${{ github.event_name == 'push' || inputs.publish }}
         run: |
           {
             echo "### Verified linux/amd64 image"
             echo '```json'
             cat "$RUNNER_TEMP/layer-sizes.json"
             echo '```'
-            if [ "$EVENT_NAME" != pull_request ]; then
+            if [ "$PUBLISHED" = true ]; then
               echo "Published tags:"
               echo '```'
               printf '%s\n' "$IMAGE_TAGS"
               cat "$RUNNER_TEMP/published-digest.txt"
               echo '```'
             else
-              echo "Pull request validation only; no image tags published."
+              echo "Checked only; no image tags published."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

@@ -4,6 +4,7 @@ import logging
 import re
 from src.agent.state import AgentState
 from src.ingestion.embedder import embed_query
+from src.retrieval.discovery import find_documents
 from src.retrieval.feedback import get_feedback_boosts
 from src.retrieval.models import RetrievedChunk
 from src.retrieval.vector_store import VectorStore
@@ -38,17 +39,8 @@ async def retrieve_sweep(state: AgentState, vector_store: VectorStore, top_k: in
     if date_filter_docs:
         logger.info(f"Sweep: date filter found {len(date_filter_docs)} docs mentioning the date")
 
-    # Search summary embeddings first, fall back to xlarge
-    initial_results = vector_store.search(
-        vector=query_vector, user_groups=user_groups,
-        top_k=top_k, tier="summary", doc_ids=doc_ids,
-    )
-    if not initial_results:
-        initial_results = vector_store.hybrid_search(
-            vector=query_vector, text_query=question,
-            user_groups=user_groups, top_k=top_k, tier="xlarge", doc_ids=doc_ids,
-        )
-        logger.info("Sweep: no summary embeddings, falling back to xlarge")
+    initial_results = await asyncio.to_thread(
+        find_documents, vector_store, query_vector, question, user_groups=user_groups, top_k=top_k, doc_ids=doc_ids)
 
     # Score-based cutoff: drop docs below 30% of top score to avoid pulling
     # in loosely-matching documents that dilute results
@@ -107,7 +99,7 @@ async def retrieve_sweep(state: AgentState, vector_store: VectorStore, top_k: in
 
     # Step 2: Retrieve large-tier chunks from relevant documents in parallel
     async def get_doc(doc_id):
-        chunks = await asyncio.to_thread(vector_store.get_chunks_by_doc, doc_id, 200, "large")
+        chunks = await asyncio.to_thread(vector_store.get_chunks_by_doc, doc_id, None, "large")
         if not chunks:
             chunks = await asyncio.to_thread(vector_store.get_chunks_by_doc, doc_id)
         return chunks

@@ -1,0 +1,53 @@
+# Datasets
+
+A dataset is a set of documents that the same people can use. Open **Datasets** in Sauron's admin
+pages and select one to manage it.
+
+## Who can use it
+
+Choose the groups under **Who can use it** and select **Save**. The box above the button says what
+saving will do, for example "engineering gains access to 2 documents and 17 tables."
+
+The choice covers:
+
+- every document in the dataset, with its text and diagrams
+- the tables read from those documents
+- documents added later, by upload, through the API or by a connector
+
+A group's name must be exactly the one your sign-in system or Open WebUI sends. Capital letters
+count, and `engineers` is not `engineering`. To use a group that isn't offered, type it and select
+**Add group**. The page warns about names that aren't in Sauron's own list of groups. That is only
+a reminder to check the spelling.
+
+With no group chosen, nobody can use the dataset's documents.
+
+## Documents with their own groups
+
+**Access**, next to a document, lets it differ from its dataset. The document is then marked **Own
+groups**, and changes to the dataset leave it alone. Choose **Same as the dataset** to undo that.
+
+When a dataset has such documents, the page offers to give them the dataset's groups too. It never
+does so by itself.
+
+Groups typed during an upload, or set on a connector, also count as the document's own if they
+differ from the dataset's. Leave them blank to follow the dataset.
+
+## Turning a dataset off
+
+Clear **On** and save. Its documents, diagrams and tables are left out of every answer and search,
+for everyone, until you turn it on again. Nothing is deleted.
+
+Before this page existed, "Deactivate" only hid a dataset's name. Datasets deactivated back then
+are now really off. Turn on any that you still need.
+
+## Moving and deleting
+
+**Move** puts a document in another dataset. It gets the groups of that dataset, unless you choose
+to keep the ones it has. The page shows who gains or loses access first.
+
+**Delete** removes a document, its search text and its tables. It can't be undone.
+
+## If a save doesn't finish
+
+Sauron takes access away first and gives it last. After a save that failed halfway, someone may be
+missing access, but nobody keeps access that you removed. Save again to complete it.

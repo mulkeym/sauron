@@ -362,6 +362,12 @@ async def test_http_authorization_and_admin_page(tmp_path, figures_root, monkeyp
             assert 'diagram-search' in page.text
             response = await client.get('/admin/api/figure-documents/doc-1/figures/' + record.figure_id + '/content')
             assert response.content.startswith(storage.PNG)
+            # Only the admin pages show the pictures of a dataset that is off.
+            hidden = await ms.add_dataset("Off", "off")
+            await ms.update_document("doc-1", dataset_id=hidden.id)
+            monkeypatch.setattr(ms, "off_dataset_ids", AsyncMock(return_value={hidden.id}))
+            assert (await client.get(path, headers={"X-API-Key": "test-key-1", "Authorization": "Bearer " + token})).status_code == 404
+            assert (await client.get('/admin/api/figure-documents/doc-1/figures/' + record.figure_id + '/content')).status_code == 200
     finally:
         await ms.engine.dispose()
 
@@ -487,5 +493,237 @@ async def test_figure_search_uses_current_document_acl(tmp_path, figures_root, m
         assert vs.search_figures([1., 0., 0.], "topology", ["engineering"], ["doc-1"], authorized_doc_ids=[]) == []
         assert vs.search_figures([1., 0., 0.], "topology", ["engineering"], ["doc-1"], authorized_doc_ids=["other"]) == []
         assert vs.search_figures([1., 0., 0.], "topology", [], ["doc-1"], authorized_doc_ids=["doc-1"]) == []
+    finally:
+        await ms.engine.dispose()
+
+
+async def drawn_pages(tmp_path, *pages, doc_type="vsdx", source="visio_page_render"):
+    """A drawing with a stored picture of each page given, counted from 1."""
+    ms = MetadataStore("sqlite+aiosqlite:///" + str(tmp_path / "metadata.db"))
+    await ms.init()
+    staging, record = staged_record(tmp_path)
+    records = [FigureRecord(f"visio-page-{n}", f"Page {n}", "diagram", page=n - 1, caption=f"Site {n}",
+                            source=source, assets=record.assets) for n in pages]
+    await ms.put_figures("doc-1", storage.FigureStore().publish("doc-1", records, staging))
+    await ms.add_document("doc-1", f"topology.{doc_type}", doc_type, ["network"], 1, "tester", content_hash="source-v1")
+    storage.FigureStore().discard(staging)
+    return ms
+
+
+def text_citation(evidence_id, page, page_end=None, **changes):
+    return {"doc_id": "doc-1", "doc_type": "vsdx", "figure_id": None, "evidence_id": evidence_id,
+            "page": page, "page_end": page_end or page, **changes}
+
+
+def fits(monkeypatch, **scores):
+    """Make each page picture fit any question this well, from 0 to 1. Pages not named fit fully."""
+    from src.ingestion import embedder
+    asked = []
+
+    def embed(texts, mode="passage", batch_size=0):
+        asked.append((mode, list(texts)))
+        cosines = [1.0 if mode == "query" else next((s for name, s in scores.items() if f"Site {name[1:]}\n" in t), 1.0)
+                   for t in texts]
+        return [[c, (1 - c * c) ** 0.5] for c in cosines]
+
+    monkeypatch.setattr(embedder, "embed_texts", embed)
+    return asked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cited, shown", [
+    ([7, 1, 5], [1, 5]),  # the best two, in order of fit and not in the order they were cited
+    ([7, 1], [1]),  # there is room for a second picture, but it has little to do with the question
+    ([7, 8], [7, 8]),  # equally good pictures are all kept, however low they score
+    ([7], [7]),
+])
+async def test_the_pictures_that_fit_the_question_best_are_shown(tmp_path, figures_root, monkeypatch, cited, shown):
+    fits(monkeypatch, p1=0.55, p5=0.46, p7=0.38, p8=0.34)
+    ms = await drawn_pages(tmp_path, 1, 5, 7, 8)
+    try:
+        citations = [{**text_citation(f"E{n}", n), "figure_id": f"visio-page-{n}"} for n in cited]
+        images = await service.answer_images("Explain it, with pictures", citations, ["network"], ms)
+        assert [i["page"] for i in images] == shown
+    finally:
+        await ms.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pictures_keep_the_cited_order_when_they_cannot_be_compared(tmp_path, figures_root, monkeypatch):
+    from src.ingestion import embedder
+    monkeypatch.setattr(embedder, "embed_texts", MagicMock(side_effect=RuntimeError("search model unavailable")))
+    ms = await drawn_pages(tmp_path, 1, 5, 7)
+    try:
+        images = await service.answer_images("Topology", [text_citation(f"E{n}", n) for n in (7, 1, 5)], ["network"], ms)
+        assert [i["page"] for i in images] == [7, 1]
+    finally:
+        await ms.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_only_pictures_the_person_may_open_are_compared(tmp_path, figures_root, monkeypatch):
+    asked = fits(monkeypatch)
+    ms = await drawn_pages(tmp_path, 1, 5)
+    try:
+        citations = [text_citation("E1", 1), text_citation("E5", 5)]
+        assert await service.answer_images("Topology", citations, ["finance"], ms) == []
+        assert asked == []
+        assert len(await service.answer_images("Topology", citations, ["network"], ms)) == 2
+        assert sorted(t for mode, texts in asked if mode != "query" for t in texts) == ["Site 1\nPage 1", "Site 5\nPage 5"]
+    finally:
+        await ms.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_citing_the_text_of_a_drawn_page_shows_that_page(tmp_path, figures_root, monkeypatch):
+    fits(monkeypatch)
+    ms = await drawn_pages(tmp_path, 2, 3, 4)
+    try:
+        async def shown(*citations, groups=("network",)):
+            images = await service.answer_images("Topology", list(citations), list(groups), ms)
+            return [(i["page"], i["evidence_ids"]) for i in images]
+        assert await shown(text_citation("E1", 3)) == [(3, ["E1"])]
+        assert await shown(text_citation("E1", 3), text_citation("E2", 3)) == [(3, ["E1", "E2"])]
+        assert await shown(text_citation("E1", 2, 3)) == [(2, ["E1"]), (3, ["E1"])]
+        # A page the answer names by its picture comes first.
+        figure = {**text_citation("E2", 4), "figure_id": "visio-page-4"}
+        assert await shown(text_citation("E1", 3), figure, text_citation("E3", 4)) == [(4, ["E2", "E3"]), (3, ["E1"])]
+        # No picture was stored, the page isn't known, or it could be any of several.
+        assert await shown(text_citation("E1", 1), text_citation("E2", None), text_citation("E3", 2, 4)) == []
+        assert await shown(text_citation("E1", 3), groups=["finance"]) == []
+        records = [{**f, "description": UPLINKS} for f in await ms.list_figures(["doc-1"])]
+        monkeypatch.setattr(ms, "list_figures", AsyncMock(return_value=records))
+        assert await shown(text_citation("E1", 2, 4, snippet=UPLINKS)) == []  # whatever words the pages share
+    finally:
+        await ms.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_citing_the_text_of_a_pdf_page_does_not_show_every_picture_on_it(tmp_path, figures_root):
+    ms = await drawn_pages(tmp_path, 3, doc_type="pdf", source="embedded")
+    try:
+        assert await service.answer_images("Topology", [text_citation("E1", 3, doc_type="pdf")], ["network"], ms) == []
+    finally:
+        await ms.engine.dispose()
+
+
+UPLINKS = """[Figure p3-fig-001 — network]
+Caption: Figure 2: Uplinks
+Components:
+- Hub router in the middle, two branch routers below it
+- Branch A --(blue line, "10G")--> Hub router
+Notes:
+- No addresses or port numbers are shown in this figure
+[/Figure]"""
+ICON = "[Figure p3-fig-002 — illustration]\n- A small gray map icon with a dotted route on it\n[/Figure]"
+
+
+async def described(tmp_path, *pictures, doc_type="pdf"):
+    """A document with a stored picture for each (name, place, caption, description), counted from 1."""
+    ms = MetadataStore("sqlite+aiosqlite:///" + str(tmp_path / "metadata.db"))
+    await ms.init()
+    staging, record = staged_record(tmp_path)
+    records = [FigureRecord(name, description, "diagram", caption=caption, source="embedded", assets=record.assets,
+                            **{key: n - 1 for key, n in place.items()}) for name, place, caption, description in pictures]
+    await ms.put_figures("doc-1", storage.FigureStore().publish("doc-1", records, staging))
+    await ms.add_document("doc-1", f"guide.{doc_type}", doc_type, ["network"], 1, "tester", content_hash="source-v1")
+    storage.FigureStore().discard(staging)
+    return ms
+
+
+@pytest.fixture
+def fitting(monkeypatch):
+    """Make pictures fit the question as given by a word of their description, from 0 to 1. Others fit fully."""
+    from src.api import routes_ingest
+    from src.config import settings
+    monkeypatch.setattr(settings, "rerank_final_enabled", True)
+    scores = {}
+
+    def fit(question, texts):
+        return [next((s for word, s in scores.items() if word in text), 1.0) for text in texts]
+    monkeypatch.setattr(routes_ingest, "get_vector_store", lambda: SimpleNamespace(fit=fit))
+    return scores
+
+
+async def shown(ms, *citations, question="Which routers are connected to the hub?", groups=("network",)):
+    images = await service.answer_images(question, list(citations), list(groups), ms)
+    return [(i["figure_id"], i["evidence_ids"]) for i in images]
+
+
+def cited_text(evidence_id, snippet, page=3, **changes):
+    return text_citation(evidence_id, page, doc_type="pdf", snippet=snippet, **changes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("snippet", [
+    "Every branch has one uplink.\n\n" + UPLINKS,  # a passage with all of it
+    "Every branch has one uplink.\n\n" + UPLINKS[:150],  # the first part, which names the picture
+    "Document: guide.pdf\n\n" + UPLINKS[-120:]])  # a later part, which doesn't
+async def test_citing_page_text_that_describes_a_picture_shows_it(tmp_path, figures_root, monkeypatch, fitting, snippet):
+    fits(monkeypatch)
+    ms = await described(tmp_path, ("p3-fig-001", {"page": 3}, "Figure 2: Uplinks", UPLINKS),
+                         ("p3-fig-002", {"page": 3}, "", ICON), ("p9-fig-001", {"page": 9}, "Figure 2: Uplinks", UPLINKS))
+    try:
+        assert await shown(ms, cited_text("E1", snippet)) == [("p3-fig-001", ["E1"])]
+        assert await shown(ms, cited_text("E1", snippet, page=2, page_end=3)) == [("p3-fig-001", ["E1"])]
+        assert await shown(ms, cited_text("E1", snippet), groups=["finance"]) == []
+    finally:
+        await ms.engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("snippet", [
+    "The hub router is in the middle. Figure 2: Uplinks shows the branch routers below it.",
+    "Components:\nNotes:\n[/Figure]", ""])  # words that any description can have
+async def test_citing_other_text_of_the_page_shows_no_picture(tmp_path, figures_root, monkeypatch, fitting, snippet):
+    fits(monkeypatch)
+    ms = await described(tmp_path, ("p3-fig-001", {"page": 3}, "Figure 2: Uplinks", UPLINKS))
+    try:
+        assert await shown(ms, cited_text("E1", snippet)) == []
+    finally:
+        await ms.engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("doc_type, place, page", [("docx", {}, None), ("pptx", {"slide": 3}, None), ("pptx", {"slide": 3}, 3)])
+async def test_word_and_powerpoint_text_that_describes_a_picture_shows_it(
+        tmp_path, figures_root, monkeypatch, fitting, doc_type, place, page):
+    fits(monkeypatch)
+    ms = await described(tmp_path, ("fig-001", place, "", UPLINKS), doc_type=doc_type)
+    try:
+        assert await shown(ms, {**cited_text("E1", UPLINKS), "page": page, "page_end": page, "doc_type": doc_type}) == [("fig-001", ["E1"])]
+    finally:
+        await ms.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_described_picture_is_only_shown_when_it_fits_the_question(tmp_path, figures_root, monkeypatch, fitting):
+    fits(monkeypatch)
+    ms = await described(tmp_path, ("p3-fig-001", {"page": 3}, "Figure 2: Uplinks", UPLINKS), ("p3-fig-002", {"page": 3}, "", ICON))
+    try:
+        both = cited_text("E1", f"{UPLINKS}\n\n{ICON}")
+        fitting["map icon"] = 0.002
+        assert await shown(ms, both) == [("p3-fig-001", ["E1"])]
+        fitting["Hub router"] = 0.002
+        assert await shown(ms, both) == []
+        # A picture the answer cites itself is shown as before, however low it scores.
+        icon = {**text_citation("E2", 3), "figure_id": "p3-fig-002", "doc_type": "pdf"}
+        assert await shown(ms, both, icon) == [("p3-fig-002", ["E2"])]
+        # Without the reranker nothing tells whether a described one belongs.
+        fitting.clear()
+        assert await shown(ms, both, icon) == [("p3-fig-002", ["E2"]), ("p3-fig-001", ["E1"])]
+        monkeypatch.setattr(settings, "rerank_final_enabled", False)
+        assert await shown(ms, both, icon) == [("p3-fig-002", ["E2"])]
+    finally:
+        await ms.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_picture_cited_itself_stays_beside_that_citation(tmp_path, figures_root, monkeypatch, fitting):
+    fits(monkeypatch)
+    ms = await described(tmp_path, ("p3-fig-001", {"page": 3}, "Figure 2: Uplinks", UPLINKS))
+    try:
+        itself = {**text_citation("E2", 3), "figure_id": "p3-fig-001", "doc_type": "pdf"}
+        assert await shown(ms, cited_text("E1", UPLINKS), itself) == [("p3-fig-001", ["E2"])]
     finally:
         await ms.engine.dispose()

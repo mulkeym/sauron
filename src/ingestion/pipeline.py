@@ -6,6 +6,7 @@ from pathlib import Path
 from src.ingestion.isolation import extract_in_worker
 from src.ingestion.prepared_index import index_prepared
 from src.ingestion.chunker import chunk_text
+from src.ingestion.page_numbers import PAGED_TYPES, document_passages
 from src.ingestion.technical_chunks import build_technical_chunks, chunk_metadata, index_text
 from src.config import settings
 from src.ingestion.embedder import embed_texts
@@ -17,10 +18,6 @@ from src.db.metadata import MetadataStore
 from src.knowledge.categorizer import categorize_document
 
 logger = logging.getLogger(__name__)
-
-
-def _is_structured_pdf(doc_type: str) -> bool:
-    return doc_type == "pdf"
 
 
 @dataclass
@@ -48,6 +45,7 @@ async def ingest_document(
     auto_categorize=False,
     original_filename="",
     dataset_id=None,
+    inherited_groups=None,
 ):
     doc_id = str(uuid.uuid4())
     prepared = await extract_in_worker(Path(file_path), original_filename or Path(file_path).name)
@@ -81,20 +79,6 @@ async def ingest_document(
             if cat_record and cat_record.acl_groups:
                 acl_groups = cat_record.acl_groups
 
-        # Generate LLM document summary for contextual enrichment
-        from src.generation.llm_client import generate as llm_generate
-        import logging
-        doc_summary = ""
-        try:
-            doc_summary = llm_generate(
-                system_prompt="Summarize ALL items in this document in 2-4 sentences. List EVERY company, contract, or award mentioned — do not omit any. Include names, amounts, and dates.",
-                user_prompt=parsed.text[:6000],
-                temperature=0.0, max_tokens=1024,
-            )
-            logging.getLogger(__name__).info(f"Document summary: {doc_summary[:100]}")
-        except Exception as e:
-            logging.getLogger(__name__).warning(f"Summary generation failed: {e}")
-
         # Multi-pass indexing: store chunks at multiple granularities
         CHUNK_TIERS = [
             ("small", 1024, 100),
@@ -102,14 +86,10 @@ async def ingest_document(
             ("large", 4096, 400),
             ("xlarge", 8192, 800),
         ]
-        doc_context = f"Document: {parsed.filename} (type: {parsed.doc_type}, category: {category})"
-        if doc_summary:
-            doc_context += f"\nSummary: {doc_summary}"
         total_chunks = 0
         chunks = []  # medium-tier chunks, retained for the return/entity count
 
         is_spreadsheet = parsed.doc_type in SPREADSHEET_DOC_TYPES
-        is_pdf = _is_structured_pdf(parsed.doc_type)
         is_docx = parsed.doc_type == "docx"
         is_pptx = parsed.doc_type == "pptx"
         text_sheets, enriched_prose, figure_records = await index_prepared(
@@ -117,23 +97,25 @@ async def ingest_document(
             dataset_id=dataset_id,
         )
 
-        if enriched_prose and len(enriched_prose) > len(parsed.text or "") + 200:
+        # One summary for contextual enrichment, with what the pictures show if they add something.
+        from src.generation.llm_client import generate as llm_generate
+        from src.ingestion.metadata_extractor import has_more
+        prompts = [(parsed.text, "Summarize ALL items in this document in 2-4 sentences. List EVERY company, contract, or award mentioned — do not omit any. Include names, amounts, and dates.")]
+        if has_more(enriched_prose, parsed.text):
+            prompts.insert(0, (enriched_prose, "Summarize ALL items in this document in 2-4 sentences. "
+                                               "Include names, amounts, hostnames, IPs, and dates when present."))
+        doc_context = f"Document: {parsed.filename} (type: {parsed.doc_type}, category: {category})"
+        doc_summary = ""
+        for text, prompt in prompts:
             try:
-                doc_summary = llm_generate(
-                    system_prompt=(
-                        "Summarize ALL items in this document in 2-4 sentences. "
-                        "Include names, amounts, hostnames, IPs, and dates when present."
-                    ),
-                    user_prompt=enriched_prose[:6000],
-                    temperature=0.0, max_tokens=1024,
-                )
-                if doc_summary:
-                    doc_context = (
-                        f"Document: {parsed.filename} (type: {parsed.doc_type}, "
-                        f"category: {category})\nSummary: {doc_summary}"
-                    )
-            except Exception as se:
-                logger.warning(f"Enriched summary generation failed: {se}")
+                doc_summary = llm_generate(system_prompt=prompt, user_prompt=text[:6000],
+                                           temperature=0.0, max_tokens=1024, full_first=True)
+            except Exception as e:
+                logger.warning(f"Summary generation failed: {e}")
+            if doc_summary:
+                logger.info(f"Document summary: {doc_summary[:100]}")
+                doc_context += f"\nSummary: {doc_summary}"
+                break
 
         kg_source_text = enriched_prose if enriched_prose else parsed.text
         chunk_source = kg_source_text
@@ -155,7 +137,9 @@ async def ingest_document(
                             )
             elif settings.technical_structure_enabled and parsed.doc_type in ('pdf', 'docx', 'vsdx', 'markdown', 'text'):
                 tier_chunks = build_technical_chunks(prepared, tier_size)
-            elif is_pdf or is_docx or is_pptx or enriched_prose:
+            elif parsed.doc_type in PAGED_TYPES or is_docx or is_pptx:
+                tier_chunks = document_passages(prepared, enriched_prose, tier_size, tier_overlap)
+            elif enriched_prose:
                 tier_chunks = chunk_text(chunk_source or "", chunk_size=tier_size, chunk_overlap=tier_overlap)
             else:
                 tier_chunks = chunk_text(parsed.text, chunk_size=tier_size, chunk_overlap=tier_overlap)
@@ -217,7 +201,10 @@ async def ingest_document(
         from src.sources.storage import OriginalStore
         import asyncio
         await asyncio.to_thread(OriginalStore().retain, file_path, doc_id, content_hash, parsed.filename)
-        await metadata_store.add_document(
+        from src.api.routes_ingest import get_schema_registry
+        from src.datasets.service import record_document
+        await record_document(
+            metadata_store, vector_store, get_schema_registry(), inherited=inherited_groups,
             doc_id=doc_id,
             filename=parsed.filename,
             doc_type=parsed.doc_type,

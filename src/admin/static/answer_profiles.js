@@ -182,7 +182,7 @@
         $('preview-evidence').replaceChildren(...result.evidence.map(e => {
           const details = document.createElement('details');
           const summary = document.createElement('summary');
-          summary.textContent = `[${e.evidence_id}] ${e.filename}${e.page == null ? '' : ` · page ${e.page}`}${cited.has(e.evidence_id) ? ' · cited' : ' · not cited'}`;
+          summary.textContent = `[${e.evidence_id}] ${e.filename}${e.page == null ? '' : e.page_end > e.page ? ` · pages ${e.page}–${e.page_end}` : ` · page ${e.page}`}${cited.has(e.evidence_id) ? ' · cited' : ' · not cited'}`;
           const passage = document.createElement('pre'); passage.textContent = e.snippet;
           details.append(summary, passage);
           try {

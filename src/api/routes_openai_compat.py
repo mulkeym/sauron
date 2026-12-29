@@ -1,4 +1,3 @@
-from src.citations import render_citations, citation_markdown
 # src/api/routes_openai_compat.py
 """OpenAI-compatible /v1/chat/completions endpoint.
 
@@ -9,8 +8,11 @@ import time
 import uuid
 
 from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from src.agent.followup import standalone_question
+from src.api import openwebui, openwebui_stream
 from src.api.routes_ingest import get_vector_store, get_schema_registry, get_metadata_store
 from src.generation.rag_chain import agent_query
 
@@ -19,7 +21,8 @@ router = APIRouter(prefix="/v1", tags=["openai-compat"])
 
 class ChatMessage(BaseModel):
     role: str
-    content: str
+    # A list when a picture is attached; empty when the message is a tool call.
+    content: str | list | None = None
 
 
 class ChatCompletionRequest(BaseModel):
@@ -28,6 +31,35 @@ class ChatCompletionRequest(BaseModel):
     temperature: float = 0.1
     max_tokens: int = 2048
     stream: bool = False
+
+
+def _completion(model: str, answer: str, *, question: str = "", **extra) -> dict:
+    return {
+        "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
+        "object": "chat.completion",
+        **extra,
+        "created": int(time.time()),
+        "model": model,
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": answer,
+                },
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": len(question.split()),
+            "completion_tokens": len(answer.split()),
+            "total_tokens": len(question.split()) + len(answer.split()),
+        },
+    }
+
+
+def _event_stream(events) -> StreamingResponse:
+    return StreamingResponse(events, media_type="text/event-stream", headers=openwebui_stream.HEADERS)
 
 
 @router.get("/models")
@@ -62,72 +94,69 @@ async def chat_completions(
     user_groups = identity.groups
     agent_id = identity.agent_id or identity.username
 
+    from src.generation.llm_client import LLMError, LLMOutputLimitError, llm_session
+    try:
+        task = openwebui.task_name(http.headers)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if task:
+        try:
+            with llm_session(headers=http.headers, agent_id=agent_id):
+                reply = await openwebui.run_task([m.model_dump() for m in payload.messages])
+        except LLMError as exc:
+            raise HTTPException(status_code=502, detail="The model did not complete this job.") from exc
+        if payload.stream:
+            return _event_stream(openwebui_stream.stream_text(payload.model, reply))
+        return _completion(payload.model, reply)
+
     # Extract the last user message as the question
     question = ""
     last_user_index = -1
     for index in range(len(payload.messages)-1, -1, -1):
         msg = payload.messages[index]
         if msg.role == "user":
-            question = msg.content
+            question = openwebui.message_text(msg.content)
             last_user_index = index
             break
 
-    if not question:
+    if last_user_index < 0:
         raise HTTPException(status_code=400, detail="No user message found")
+    if not question.strip():
+        raise HTTPException(status_code=400, detail="Type a question to search the documents. Sauron can't read pictures attached to a chat.")
+    history = [{"role": m.role, "content": openwebui.message_text(m.content)}
+               for m in payload.messages[:last_user_index][-8:] if m.role in ("user", "assistant")]
+
+    if payload.stream:
+        return _event_stream(openwebui_stream.stream_answer(
+            question=question, conversation=history, groups=user_groups, identity=identity,
+            headers=http.headers, model=payload.model))
 
     from src.audit.activity import query_activity_span
 
-    async with query_activity_span(
-        source="openai", tool="chat.completions",
-        username=identity.username, user_groups=list(user_groups),
-        query_text=question,
-    ) as span:
-        result = await agent_query(
-            question=question,
-            conversation=[{'role':m.role, 'content':m.content[:4000]} for m in payload.messages[:last_user_index][-8:]
-                          if m.role in ('user', 'assistant')],
-            user_groups=user_groups,
-            vector_store=get_vector_store(),
-            schema_registry=get_schema_registry(),
-            metadata_store=get_metadata_store(),
-            session_headers=http.headers,
-            agent_id=agent_id,
-        )
-        span.strategy = result.query_type or ("cache" if result.cached else "")
-        span.cache_hit = bool(result.cached)
+    try:
+        async with query_activity_span(
+            source="openai", tool="chat.completions",
+            username=identity.username, user_groups=list(user_groups),
+            query_text=question,
+        ) as span:
+            search_question = question
+            if openwebui.is_open_webui(http.headers):
+                with llm_session(headers=http.headers, agent_id=agent_id):
+                    search_question = await standalone_question(question, history)
+            result = await agent_query(
+                question=search_question, typed_question=question,
+                conversation=[{**m, "content": m["content"][:4000]} for m in history],
+                user_groups=user_groups,
+                vector_store=get_vector_store(),
+                schema_registry=get_schema_registry(),
+                metadata_store=get_metadata_store(),
+                session_headers=http.headers,
+                agent_id=agent_id,
+            )
+            span.strategy = result.query_type or ("cache" if result.cached else "")
+            span.cache_hit = bool(result.cached)
+    except LLMOutputLimitError as exc:
+        raise HTTPException(status_code=502, detail=openwebui.TOO_LONG) from exc
 
-    # Format citations as part of the response
-    from src.figures.presentation import present_answer
-    illustrated, images = await present_answer(result.answer, result.images, user_groups, get_metadata_store())
-    answer = render_citations(illustrated, result.citations)
-    if result.citations:
-        sources = "\n\n---\n**Sources:**\n"
-        for i, c in enumerate(result.citations, 1):
-            sources += f"- {citation_markdown(c)}\n"
-        answer += sources
-    if result.warnings:
-        answer += "\n\nEvidence limitations:\n" + "\n".join("- " + w for w in result.warnings)
-
-    # Return OpenAI-compatible response
-    return {
-        "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
-        "object": "chat.completion",
-        "sauron_images": images,
-        "created": int(time.time()),
-        "model": payload.model,
-        "choices": [
-            {
-                "index": 0,
-                "message": {
-                    "role": "assistant",
-                    "content": answer,
-                },
-                "finish_reason": "stop",
-            }
-        ],
-        "usage": {
-            "prompt_tokens": len(question.split()),
-            "completion_tokens": len(answer.split()),
-            "total_tokens": len(question.split()) + len(answer.split()),
-        },
-    }
+    answer, images = await openwebui.plain_answer(result, user_groups, get_metadata_store())
+    return _completion(payload.model, answer, question=question, sauron_images=images)

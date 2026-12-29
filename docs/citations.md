@@ -2,7 +2,7 @@
 
 Answers show the filename first, followed by available page, slide, section or diagram details. If these are missing, a document passage uses a one-based passage number (`chunk_index + 1`). Derived summaries and database query results are labelled as such; page/section details are never guessed.
 
-Example: `[sdwan-for-gov.pdf — passage 127]`.
+Example: `[deployment-guide.pdf — passage 127]`.
 
 In the admin playground, the reference links to its citation card and opens the supporting passage, including keyboard activation. Existing HTTP(S) source URLs remain available on the card. Other clients receive a Markdown source link when a source URL exists, or a readable bracketed label otherwise. Direct PDF URLs gain a page fragment only when page metadata exists and the source URL has no fragment. No public file/chunk URLs or download credentials are invented.
 
@@ -39,8 +39,11 @@ original-file link or an exact revision read.
 Requests such as “list the diagrams for sdwan” and “show me a topology diagram”
 use direct figure discovery in the shared answer pipeline. They bypass model
 classification, catalog SQL, graph enrichment and answer generation. The result
-lists up to ten verified stored figure candidates with filename/page citations;
-preview attachments still respect the configured image limit and answer profile.
+lists up to ten verified stored figure candidates with filename/page citations,
+from files of every type. The reranker puts them in order by each picture's own
+words, best match first; when it is off, they stay in the order of the search.
+Of these, only pictures that fit about as well as the best one are shown with the
+list, within the configured image limit and answer profile.
 These are ranked candidates, not an exhaustive inventory or a claim that every
 image is a topology. Missing image assets are excluded. Access groups and selected
 document/dataset scope still apply. Requests to explain or compare diagram content

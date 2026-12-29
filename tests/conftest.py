@@ -14,3 +14,7 @@ from src.config import settings  # noqa: E402
 settings.api_keys = os.environ["API_KEYS"]
 settings.jwt_secret_key = os.environ["JWT_SECRET_KEY"]
 
+
+@pytest.fixture(autouse=True)
+def no_waiting_between_model_retries(monkeypatch):
+    monkeypatch.setattr("src.generation.llm_client.RETRY_DELAYS", (0, 0, 0))

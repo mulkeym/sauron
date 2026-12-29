@@ -1,0 +1,35 @@
+{% set dataset = dataset_of.get(doc.dataset_id) %}
+<tr{% if saved %} class="upload-ok"{% endif %}>
+    <td><input type="checkbox" class="doc-select" name="doc_ids" value="{{ doc.doc_id }}" onchange="updateBulkActions()"></td>
+    <td>{{ doc.filename }}{% if doc.source_url %} <a href="{{ doc.source_url }}" target="_blank" rel="noopener noreferrer" style="font-size:0.75rem; color:#3b82f6;">🔗</a>{% endif %}</td>
+    <td>{% if dataset %}<a class="text-link" href="/admin/datasets/{{ dataset.id }}">{{ dataset.name }}</a>{% if not dataset.active %} (off){% endif %}{% else %}—{% endif %}</td>
+    <td>{{ doc.doc_type }}</td>
+    {% if editing %}
+    <td><select name="category" form="edit-{{ doc.doc_id }}">
+        {% for name in ["uncategorized"] + categories %}
+        <option value="{{ name }}"{% if name == (doc.category or "uncategorized") %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+    </select></td>
+    <td><input type="text" name="acl_groups" form="edit-{{ doc.doc_id }}" value="{{ doc.acl_groups | join(', ') }}" aria-label="ACL groups" placeholder="group1, group2" style="width:100%;"></td>
+    {% else %}
+    <td>{{ doc.category or "uncategorized" }}</td>
+    <td>{{ doc.acl_groups | join(", ") }}</td>
+    {% endif %}
+    <td>{{ doc.chunk_count }}</td>
+    <td>{{ doc.uploaded_by }}</td>
+    <td>{{ doc.created_at.strftime('%Y-%m-%d %H:%M') if doc.created_at else '—' }}</td>
+    <td>
+        {% if editing %}
+        <form id="edit-{{ doc.doc_id }}" hx-put="/admin/api/documents/{{ doc.doc_id }}" hx-target="closest tr" hx-swap="outerHTML" style="display:inline;">
+            <input type="hidden" name="seen" value="{{ version }}">
+            <button type="submit" class="small">Save</button>
+        </form>
+        <button class="small secondary" hx-get="/admin/api/documents/{{ doc.doc_id }}/row" hx-target="closest tr" hx-swap="outerHTML">Cancel</button>
+        {% else %}
+        <button class="small" onclick="toggleMeta('meta-{{ doc.doc_id }}')">Metadata</button>
+        <button class="small" hx-get="/admin/api/documents/{{ doc.doc_id }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
+        {% include "read_again_button.html" %}
+        <button class="danger small" hx-delete="/admin/api/documents/{{ doc.doc_id }}" hx-confirm="Delete this document?" hx-target="closest tr" hx-swap="outerHTML">Delete</button>
+        {% endif %}
+    </td>
+</tr>

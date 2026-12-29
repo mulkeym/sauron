@@ -49,8 +49,9 @@ async def _resolve_ingest_groups(
     acl_groups: str,
     dataset_id: int,
     user: UserContext,
-) -> list[str]:
-    """Prefer explicit acl_groups; else dataset defaults; else caller's JWT groups."""
+) -> tuple[list[str], list[str] | None]:
+    """Prefer explicit acl_groups; else the dataset's; else caller's JWT groups.
+    Also says which come from the dataset, so that the document follows it later."""
     try:
         groups = json.loads(acl_groups) if acl_groups else []
     except json.JSONDecodeError:
@@ -58,13 +59,10 @@ async def _resolve_ingest_groups(
     if not isinstance(groups, list):
         groups = []
     groups = [str(g) for g in groups if g]
-    if groups:
-        return groups
-    if dataset_id:
-        ds = await get_metadata_store().get_dataset(dataset_id)
-        if ds and getattr(ds, "default_acl_groups", None):
-            return list(ds.default_acl_groups or [])
-    return list(user.groups or [])
+    from src.datasets.service import inherited_groups
+    dataset = await get_metadata_store().get_dataset(dataset_id) if dataset_id else None
+    inherited = inherited_groups(dataset, groups)
+    return groups or inherited or list(user.groups or []), inherited
 
 
 @router.post("/ingest", response_model=IngestResponse)
@@ -75,7 +73,7 @@ async def ingest_file(
     dataset_id: int = Form(default=0),
     user: UserContext = Depends(require_auth),
 ):
-    groups = await _resolve_ingest_groups(acl_groups, dataset_id, user)
+    groups, inherited = await _resolve_ingest_groups(acl_groups, dataset_id, user)
     tmp_path = await save_upload(file)
     try:
         result = await ingest_document(
@@ -86,7 +84,7 @@ async def ingest_file(
             metadata_store=get_metadata_store(),
             category=category,
             original_filename=file.filename,
-            dataset_id=dataset_id or None,
+            dataset_id=dataset_id or None, inherited_groups=inherited,
         )
     except ExtractionWorkerError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -105,25 +103,19 @@ async def ingest_file_async(
 ):
     """Queue a document for async ingestion. Returns immediately with a job_id."""
     from src.ingestion.queue import ingest_queue
-    groups = await _resolve_ingest_groups(acl_groups, dataset_id, user)
+    groups, inherited = await _resolve_ingest_groups(acl_groups, dataset_id, user)
     tmp_path = await save_upload(file)
     await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
     job_id = ingest_queue.enqueue(
         filename=file.filename, file_path=str(tmp_path),
         acl_groups=groups, uploaded_by=user.username,
         category=category, dataset_id=dataset_id or 0,
-        auto_categorize=auto_categorize == "true",
+        auto_categorize=auto_categorize == "true", inherited_groups=inherited,
     )
     return {"job_id": job_id, "status": "queued", "filename": file.filename, "dataset_id": dataset_id or 0}
 
 
-@router.get("/ingest/status/{job_id}", response_model=dict)
-async def ingest_status(job_id: str):
-    """Check the status of an async ingestion job."""
-    from src.ingestion.queue import ingest_queue
-    job = ingest_queue.get_job(job_id)
-    if not job:
-        return {"error": "Job not found"}
+def _job_status(job) -> dict:
     return {
         "job_id": job.job_id,
         "filename": job.filename,
@@ -136,23 +128,46 @@ async def ingest_status(job_id: str):
     }
 
 
-@router.get("/ingest/queue", response_model=list)
-async def ingest_queue_list():
-    """List all ingestion jobs and their status."""
+async def _visible_jobs(user: UserContext, jobs) -> list:
+    """The uploads this person may know about: their own, and those they can use the document of.
+    While a document loads, that depends on the groups it would get if it were done now."""
+    from src.datasets.service import groups_now
+    from src.ingestion.queue import IngestStep
+    store = get_metadata_store()
+    docs = {d.doc_id for d in await store.list_documents()}
+    usable = {d.doc_id for d in await store.list_documents(user_groups=user.groups)}
+    datasets = {}
+
+    async def may_see(job) -> bool:
+        if job.uploaded_by == user.username or job.doc_id in usable:
+            return True
+        if job.doc_id in docs or job.step == IngestStep.COMPLETE:  # not theirs, or deleted since
+            return False
+        if job.dataset_id and job.dataset_id not in datasets:
+            datasets[job.dataset_id] = await store.get_dataset(job.dataset_id)
+        dataset = datasets.get(job.dataset_id)
+        if dataset is not None and not dataset.active:
+            return False
+        groups = groups_now(dataset, job.acl_groups, job.inherited_groups)
+        return "ALL" in user.groups or bool(set(user.groups).intersection(groups))
+    return [job for job in jobs if await may_see(job)]
+
+
+@router.get("/ingest/status/{job_id}", response_model=dict)
+async def ingest_status(job_id: str, user: UserContext = Depends(require_auth)):
+    """The status of an upload. One the caller may not know about answers as if it didn't exist."""
     from src.ingestion.queue import ingest_queue
-    return [
-        {
-            "job_id": j.job_id,
-            "filename": j.filename,
-            "status": j.step,
-            "progress": j.progress,
-            "doc_id": j.doc_id or None,
-            "chunk_count": j.chunk_count,
-            "error": j.error or None,
-            "warnings": j.warnings,
-        }
-        for j in ingest_queue.list_jobs()
-    ]
+    job = ingest_queue.get_job(job_id)
+    if not job or not await _visible_jobs(user, [job]):
+        return {"error": "Job not found"}
+    return _job_status(job)
+
+
+@router.get("/ingest/queue", response_model=list)
+async def ingest_queue_list(user: UserContext = Depends(require_auth)):
+    """The uploads that the caller may know about, and their status."""
+    from src.ingestion.queue import ingest_queue
+    return [_job_status(job) for job in await _visible_jobs(user, ingest_queue.list_jobs())]
 
 
 @router.get("/documents", response_model=list[DocumentInfo])
@@ -180,6 +195,9 @@ async def delete_document(doc_id: str, user: UserContext = Depends(require_auth)
     store = get_metadata_store()
     doc = await store.get_document(doc_id)
     if doc is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    if doc.dataset_id in await store.off_dataset_ids():
         raise HTTPException(status_code=404, detail="Document not found")
 
     user_groups = set(user.groups or [])

@@ -22,6 +22,24 @@ def image_markdown(ref, url):
     return f"![{label}]({url})"
 
 
+def _block_end(text, start):
+    """The end of the block at start, including any code block that follows it directly."""
+    fence, position = None, text.find("\n", start)
+    while position != -1:
+        after = text.find("\n", position + 1)
+        line = text[position + 1:after if after != -1 else None].strip()
+        opening = re.match(r"`{3,}|~{3,}", line)
+        if fence:
+            if line.startswith(fence) and not line.strip(fence[0]):
+                fence = None
+        elif opening:
+            fence = opening[0]
+        elif not line and after != -1:
+            return position
+        position = after
+    return len(text)
+
+
 def inline_images(answer, images, *, url_field="inline_url"):
     """Insert once after the first prose block citing each selected figure.
 
@@ -45,13 +63,17 @@ This works with canonical evidence IDs before display citation formatting.
         if not anchors:
             continue
         seen.add(key)
-        anchor = min(anchors)
-        boundary = re.search(r"\n[ \t]*\n", answer[anchor:])
-        end = anchor + boundary.start() if boundary else len(answer)
+        end = _block_end(answer, min(anchors))
         insertions.setdefault(end, []).append(image_markdown(ref, url))
     for end in sorted(insertions, reverse=True):
         answer = answer[:end] + "\n\n" + "\n\n".join(insertions[end]) + answer[end:]
     return answer
+
+
+def replaced(ref, current):
+    """Never illustrate an old answer with a replacement image."""
+    return bool((ref.get("sha256") and ref["sha256"] != current["sha256"])
+                or (ref.get("source_revision") and ref["source_revision"] != current["source_revision"]))
 
 
 async def public_images(images, groups, metadata_store):
@@ -64,9 +86,8 @@ async def public_images(images, groups, metadata_store):
             doc, figure = await authorized_figure(ref["doc_id"], ref["figure_id"], groups, metadata_store)
             current = reference(doc, figure, ref.get("relevance"), ref.get("variant", "preview"))
             if current is not None:
-                if ((ref.get("sha256") and ref["sha256"] != current["sha256"])
-                        or (ref.get("source_revision") and ref["source_revision"] != current["source_revision"])):
-                    continue  # Never illustrate an old answer with a replacement image.
+                if replaced(ref, current):
+                    continue
                 current.update({"evidence_id": ref.get("evidence_id", ""),
                                 "evidence_ids": ref.get("evidence_ids") or [ref.get("evidence_id", "")]})
                 current.update(await issue_short(doc, current, metadata_store) or {})

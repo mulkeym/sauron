@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 
+from src.citations import page_label
 from src.ingestion.embedder import embed_query
 from src.generation.llm_client import generate
 from src.retrieval.models import Citation, RetrievedChunk
@@ -44,7 +45,7 @@ def rag_query(question, user_groups, vector_store, top_k=10):
     for i, chunk in enumerate(chunks, 1):
         source = f"[{i}] {chunk.metadata.filename}"
         if chunk.metadata.page is not None:
-            source += f", page {chunk.metadata.page}"
+            source += f", {page_label(chunk.metadata.page, chunk.metadata.page_end)}"
         if chunk.metadata.figure_id:
             source += f", figure {chunk.metadata.figure_id}"
         if chunk.metadata.slide is not None:
@@ -61,6 +62,7 @@ def rag_query(question, user_groups, vector_store, top_k=10):
             doc_type=c.metadata.doc_type,
             chunk_index=c.metadata.chunk_index,
             page=c.metadata.page,
+            page_end=c.metadata.page_end,
             snippet=c.text[:200],
             relevance=c.score,
             figure_id=c.metadata.figure_id,
@@ -77,7 +79,13 @@ async def agent_query_streamed(
     question: str, user_groups: list[str], vector_store, schema_registry,
     metadata_store=None, step_callback=None, skip_cache: bool = False,
     session_headers=None, agent_id: str | None = None, session_id: str | None = None, conversation=None,
+    typed_question: str | None = None, activity=None,
 ) -> RAGResponse:
+    """Answer a question, reporting each step.
+
+    ``typed_question`` is what the person wrote when ``question`` is a rewritten
+    follow-up. Only their own words choose document editions and excuse quotes.
+    """
     from src.generation.llm_client import llm_session
     from src.agent.profiles import active_snapshot
     answer_profile = active_snapshot()
@@ -86,6 +94,7 @@ async def agent_query_streamed(
             question=question, user_groups=user_groups, vector_store=vector_store,
             schema_registry=schema_registry, metadata_store=metadata_store,
             step_callback=step_callback, skip_cache=skip_cache, answer_profile=answer_profile, conversation=conversation,
+            typed_question=typed_question, activity=activity,
         )
 
         from src.figures.service import answer_images
@@ -93,8 +102,9 @@ async def agent_query_streamed(
             from src.api.routes_ingest import get_metadata_store
             metadata_store = get_metadata_store()
         result.images = await answer_images(question, result.citations, user_groups, metadata_store, answer_profile)
-        from src.figures.service import image_policy
-        if image_policy(question, answer_profile) and any(c.figure_id for c in result.citations) and not result.images:
+        from src.figures.service import every_diagram_question, image_policy
+        if (image_policy(question, answer_profile) and any(c.figure_id for c in result.citations) and not result.images
+                and not every_diagram_question(question)):  # A list of all of them shows none on purpose.
             result.warnings.append("The cited diagram image is unavailable; its indexed description is included in the evidence.")
         return result
 
@@ -102,6 +112,7 @@ async def agent_query_streamed(
 async def _agent_query_streamed_bound(
     question: str, user_groups: list[str], vector_store, schema_registry,
     metadata_store=None, step_callback=None, skip_cache: bool = False, answer_profile=None, conversation=None,
+    typed_question: str | None = None, activity=None,
 ) -> RAGResponse:
     from src.agent.profiles import active_snapshot
     answer_profile = answer_profile or active_snapshot()
@@ -112,7 +123,7 @@ async def _agent_query_streamed_bound(
         step_callback("cache_check")
     # Shared cache decision (embed -> lookup -> LLM applicability judge) — same
     # path the admin playground uses, so the two cannot diverge.
-    decision = await judged_cache_lookup(question, user_groups, skip_cache=skip_cache, metadata_store=metadata_store, answer_profile=answer_profile, conversation=conversation)
+    decision = await judged_cache_lookup(question, user_groups, skip_cache=skip_cache, metadata_store=metadata_store, answer_profile=answer_profile, conversation=conversation, typed_question=typed_question)
     if decision.accepted:
         cached = decision.cached
         citations = [Citation(**c) for c in cached.get("citations", [])]
@@ -126,7 +137,8 @@ async def _agent_query_streamed_bound(
         question=question, user_groups=user_groups, vector_store=vector_store,
         schema_registry=schema_registry, metadata_store=metadata_store,
         step_callback=step_callback,
-        answer_profile=answer_profile, conversation=conversation,
+        answer_profile=answer_profile, conversation=conversation, typed_question=typed_question,
+        **({"activity": activity} if activity is not None else {}),
     )
 
     if decision.query_vector is not None and not result.warnings:
@@ -148,10 +160,12 @@ async def agent_query(
     question: str, user_groups: list[str], vector_store, schema_registry,
     metadata_store=None, skip_cache: bool = False,
     session_headers=None, agent_id: str | None = None, session_id: str | None = None, conversation=None,
+    typed_question: str | None = None,
 ) -> RAGResponse:
     return await agent_query_streamed(
         question=question, user_groups=user_groups, vector_store=vector_store,
         schema_registry=schema_registry, metadata_store=metadata_store,
         step_callback=None, skip_cache=skip_cache,
         session_headers=session_headers, agent_id=agent_id, session_id=session_id, conversation=conversation,
+        typed_question=typed_question,
     )

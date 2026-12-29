@@ -16,6 +16,7 @@ class QueryScope:
     warnings: tuple[str, ...] = ()
     missing_details: tuple[str, ...] = ()
     edition_candidates: tuple = ()
+    left_out: tuple[str, ...] = ()  # visible documents in an edition that answers don't use
 
 
 def resolve_query_scope_sync(user_groups, metadata_store=None, **kwargs):
@@ -48,9 +49,11 @@ async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
         metadata_store = get_metadata_store()
     # Read the authoritative catalog, not stale ACL values in vector/graph indexes.
     docs = await metadata_store.list_documents()
+    off = await metadata_store.off_dataset_ids() if hasattr(metadata_store, "off_dataset_ids") else set()
     allowed = set(allowed_doc_ids) if allowed_doc_ids is not None else None
     visible = [d for d in docs
-               if ("ALL" in user_groups or set(user_groups).intersection(d.acl_groups))
+               if d.dataset_id not in off
+               and ("ALL" in user_groups or set(user_groups).intersection(d.acl_groups))
                and (not dataset_id or d.dataset_id == dataset_id)
                and (allowed is None or d.doc_id in allowed)]
     selection = None
@@ -74,7 +77,7 @@ async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
         db = lancedb.connect(settings.lancedb_path)
         if settings.lancedb_table_name in db.table_names():
             index_revision = db.open_table(settings.lancedb_table_name).version
-    from src.agent.synthesizer import get_system_prompt, USER_PROMPT_TEMPLATE, FORMAT_REPAIR, QUOTE_REPAIR
+    from src.agent.synthesizer import get_system_prompt, USER_PROMPT_TEMPLATE, FORMAT_REPAIR, QUOTE_REPAIR, UNREAD_RULE
     from src.agent.classifier import get_classification_prompt
     from src.agent.profiles import AnswerProfile
     from src.agent.strategies.technical import GUIDANCE
@@ -83,13 +86,15 @@ async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
         answer_profile = active_snapshot()
     figures = await metadata_store.list_figures(list(doc_ids)) if hasattr(metadata_store, "list_figures") else []
     figure_revision = sorted((f["doc_id"], f["figure_id"], repr(f.get("assets", {}))) for f in figures)
-    payload = {"figure_revision": figure_revision,
-        "format": 15, "conversation": conversation or [], "edition_decisions": selection.decisions if selection else {}, "documents": sorted(records, key=lambda d: d["doc_id"]),
+    from src.api.routes_ingest import get_schema_registry
+    tables = sorted((s.database, s.table, sorted(s.acl_groups or [])) for s in get_schema_registry().list_all())
+    payload = {"figure_revision": figure_revision, "tables": tables,
+        "format": 17, "conversation": conversation or [], "edition_decisions": selection.decisions if selection else {}, "documents": sorted(records, key=lambda d: d["doc_id"]),
         "groups": sorted(set(user_groups)), "allowed": doc_ids,
         "dataset_id": dataset_id, "mode": mode,
         "index_revision": index_revision,
         "settings": settings.model_dump(),
-        "prompts": [get_system_prompt(answer_profile), USER_PROMPT_TEMPLATE, GUIDANCE, FORMAT_REPAIR, QUOTE_REPAIR,
+        "prompts": [get_system_prompt(answer_profile), USER_PROMPT_TEMPLATE, GUIDANCE, FORMAT_REPAIR, QUOTE_REPAIR, UNREAD_RULE,
                     get_classification_prompt(AnswerProfile.model_validate(answer_profile["config"]) if answer_profile else None)],
         "answer_profile": answer_profile,
     }
@@ -101,4 +106,5 @@ async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
     return QueryScope(doc_ids, revision, decisions,
                       tuple(selection.warnings) if selection else (),
                       tuple(selection.missing_details) if selection else (),
-                      tuple(selection.candidates) if selection else ())
+                      tuple(selection.candidates) if selection else (),
+                      tuple(sorted({d.doc_id for d in visible} - set(doc_ids))))

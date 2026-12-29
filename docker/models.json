@@ -1,0 +1,20 @@
+[
+  {"repo": "nomic-ai/nomic-embed-text-v1",
+   "revision": "3ac47f125a41961d13b397d0332866be2f9152e1",
+   "files": ["*.json", "vocab.txt", "model.safetensors"]},
+  {"repo": "nomic-ai/nomic-bert-2048", "own_code": true,
+   "revision": "7710840340a098cfb869c4f65e87cf2b1b70caca",
+   "files": ["*.py", "config.json"]},
+  {"repo": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+   "revision": "233902d25c440f23af6f7d6e94d2946bac0bee0a",
+   "files": ["*.json", "vocab.txt", "model.safetensors"]},
+  {"repo": "cross-encoder/ms-marco-TinyBERT-L-6",
+   "revision": "defbb7d2405cfb2a0f9db418cd8a377c97469552",
+   "files": ["*.json", "vocab.txt", "model.safetensors"]},
+  {"repo": "unstructuredio/yolo_x_layout",
+   "revision": "7680d6f857780bcf8d49916aa2e8881bd49dee3e",
+   "files": ["label_map.json", "yolox_l0.05.onnx", "LICENSE.txt"]},
+  {"repo": "microsoft/table-transformer-structure-recognition",
+   "revision": "f4d4bdc85c3fe4b1fa49658882a5d38bbdd0f343",
+   "files": ["*.json", "model.safetensors"]}
+]

@@ -403,7 +403,7 @@ def test_strategy_table_uses_vision_and_builds_grid():
     with patch("src.ingestion.figure_extract._vision", return_value=md):
         grids, prose = strategy_table(region)
     assert len(grids) == 1
-    assert grids[0].sheet_name == "p1_imgtable0"
+    assert grids[0].sheet_name == "page2_imgtable1"
     assert len(grids[0].rows) >= 2
     assert prose and "table" in prose[0].text.lower()
 

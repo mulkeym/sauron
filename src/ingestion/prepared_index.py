@@ -8,7 +8,8 @@ logger = logging.getLogger(__name__)
 
 
 async def index_prepared(prepared, doc_id, acl_groups, category, vector_store,
-                         metadata_store, dataset_id=0):
+                         metadata_store, dataset_id=0, strict=False):
+    """``strict`` raises when a table can't be stored, instead of going on without it."""
     parsed = prepared.parsed
     for warning in prepared.warnings:
         logger.warning("%s: %s", parsed.filename, warning)
@@ -19,7 +20,7 @@ async def index_prepared(prepared, doc_id, acl_groups, category, vector_store,
     async def store_grids(grids):
         return await ingest_grids(
             grids, doc_id, parsed.filename, parsed.doc_type,
-            acl_groups, category, vector_store, metadata_store, dataset_id=dataset_id,
+            acl_groups, category, vector_store, metadata_store, dataset_id=dataset_id, strict=strict,
         )
 
     if parsed.doc_type in SPREADSHEET_DOC_TYPES:
@@ -36,9 +37,16 @@ async def index_prepared(prepared, doc_id, acl_groups, category, vector_store,
     elif prepared.pdf is not None:
         figure_records = prepared.pdf.figure_records
         try:
-            await store_grids(prepared.pdf.table_grids)
+            from src.ingestion.pdf_extract import ProseBlock, table_text
+            grids = prepared.pdf.table_grids
+            prepared.pdf.prose_blocks += [
+                ProseBlock(table_text(grid), (grid.row_pages or [1])[0] - 1, content_type="table")
+                for grid, cls in sheets_needing_text(grids, *await store_grids(grids))
+                if cls.route == "clean"]  # the text of the others is still on their page
             enriched_prose = "\n\n".join(b.text for b in prepared.pdf.prose_blocks)
         except Exception as exc:
+            if strict:
+                raise
             logger.warning("PDF table indexing failed for %s; using flat text: %s", parsed.filename, exc)
     elif prepared.office is not None:
         enriched_prose = prepared.office.enriched_text

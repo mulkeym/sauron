@@ -1,0 +1,25 @@
+<div class="effect">
+    {% if turning == "off" %}
+    <p><strong>Turning it off</strong> {% if things %}leaves its {{ things }} out of every answer and search{% else %}hides it{% endif %} until you turn it on again. Nothing is deleted.</p>
+    {% elif turning == "on" %}
+    <p><strong>Turning it on</strong> lets answers use its {{ things or "documents" }} again.</p>
+    {% endif %}
+    {% if effects %}
+    <p>{% if saving_fixes %}Some of these tables are shared differently from the document they were read from. Saving puts that right:{% else %}Saving changes who can use these documents:{% endif %}</p>
+    <ul>{% for line in effects %}<li>{{ line }}</li>{% endfor %}</ul>
+    {% else %}
+    <p>Saving changes nobody's access{% if turning %} to a single document or table; it only turns the dataset {{ turning }}{% endif %}.</p>
+    {% endif %}
+    {% if own %}
+    <p>{{ own | length }} document{{ " keeps its" if own | length == 1 else "s keep their" }} own groups: {% for doc in own[:5] %}{{ doc.filename }} ({{ doc.acl_groups | join(", ") or "nobody" }}){% if not loop.last %}, {% endif %}{% endfor %}{% if own | length > 5 %} and {{ own | length - 5 }} more{% endif %}.</p>
+    {% endif %}
+    {% if undecided %}
+    <p class="warn">Choose who can use this dataset. Until then, a document can only be used by the groups it got from its category, if any.</p>
+    {% endif %}
+    {% if nobody %}
+    <p class="warn">Nobody will be able to use this dataset's documents, because no group is chosen.</p>
+    {% endif %}
+    {% for group in unknown %}
+    <p class="warn">{{ group }} isn't in Sauron's list of groups. That's fine if your sign-in system or Open WebUI has a group with exactly this name. If not, it gives nobody access.</p>
+    {% endfor %}
+</div>

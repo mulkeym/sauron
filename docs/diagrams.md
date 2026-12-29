@@ -10,7 +10,9 @@ See [Inline diagrams with expiring links](inline-diagrams.md) to configure a
 browser-facing Sauron URL and short-lived signed PNG links for unmodified
 OpenWebUI. Automatic image policy now also searches for relevant figure evidence
 during ordinary explanations. Playground places cited image cards beside their
-mentions. The native attachment behavior below remains the default when public
+mentions. The description of a picture also stands in the text of its page. When
+an answer cites that text instead of the picture, the picture is shown as well,
+if the reranker finds that it fits the question. The native attachment behavior below remains the default when public
 links are not configured.
 
 ## Use

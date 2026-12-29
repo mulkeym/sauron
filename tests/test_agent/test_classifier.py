@@ -1,6 +1,7 @@
 """Tests for the table-aware query classifier."""
 import pytest
 from unittest.mock import patch
+from src.generation.llm_client import LLMOutputLimitError
 from src.agent.state import QueryType, AgentState
 from src.agent import classifier
 from src.agent.classifier import format_available_tables, classify_query
@@ -477,3 +478,33 @@ def test_builtin_profiles_do_not_override_the_central_routing_rules():
     from src.agent.profile_store import default_book
     for entry in default_book()['profiles'].values():
         assert not entry['draft']['routing_instructions']
+
+
+@pytest.mark.parametrize("reply", ["not json", LLMOutputLimitError("too long")])
+def test_a_question_that_could_not_be_sorted_is_still_answered_with_a_warning(reply):
+    """A broad question answered as a simple lookup covers less, so the person is told."""
+    with patch("src.agent.classifier.generate", side_effect=[reply]):
+        result = classify_query({"question": "compare all sites"})
+    assert result["query_type"] == QueryType.LOOKUP
+    assert "may be incomplete" in result["warnings"][0]
+
+
+@pytest.mark.parametrize("question, intent", [
+    # Asking how to do something needs instructions quoted from the documents.
+    ("How do I add an edge router?", "procedure"),
+    ("how do we roll out a new site", "procedure"),
+    ("How do you set the time zone?", "procedure"),
+    ("How do engineers request access?", "procedure"),
+    ("How to add an edge router", "procedure"),
+    ("How should the tunnels be tested?", "procedure"),
+    ("How do the branches install updates?", "procedure"),
+    # Asking how things behave doesn't, for one thing or for several.
+    ("how does the hub VNet fit in?", ""),
+    ("how do the hub and spoke VNets fit together? include diagrams", ""),
+    ("How do tunnels fail over?", ""),
+    ("How do they connect to each other?", ""),
+    ("How do the hubs work?", "architecture"),
+])
+def test_only_a_request_for_instructions_is_a_procedure(question, intent):
+    from src.agent.strategies.technical import technical_intent
+    assert technical_intent(question) == intent

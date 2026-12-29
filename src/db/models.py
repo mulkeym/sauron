@@ -18,6 +18,7 @@ class DocumentRecord(Base):
     dataset_id: Mapped[int] = mapped_column(default=0)  # 0 = unassigned
     category: Mapped[str] = mapped_column(String, default="")
     acl_groups: Mapped[list] = mapped_column(JSON, default=list)
+    own_groups: Mapped[bool] = mapped_column(default=False)  # keeps acl_groups when its dataset's change
     chunk_count: Mapped[int] = mapped_column(default=0)
     source_url: Mapped[str] = mapped_column(String, default="")
     summary: Mapped[str] = mapped_column(String, default="")

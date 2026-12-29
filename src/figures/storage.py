@@ -219,6 +219,25 @@ class FigureStore:
             raise ValueError("Invalid figure directory")
         shutil.rmtree(directory, ignore_errors=True)
 
+    def adopt(self, doc_id, other_id):
+        """Move the files of another document here. Their names tell what is in them."""
+        source = self.root / self.component(other_id)
+        if source.is_symlink() or not source.is_dir():
+            return
+        for path in source.glob("*.png"):
+            target = self.asset_path(doc_id, path.name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            path.replace(target)
+
+    def keep_only(self, doc_id, keys):
+        """Delete the files of a document that none of its pictures use any more."""
+        directory = self.root / self.component(doc_id)
+        if directory.is_symlink() or not directory.is_dir():
+            return
+        for path in directory.glob("*.png"):
+            if path.name not in keys:
+                path.unlink(missing_ok=True)
+
     async def reconcile(self, metadata_store):
         """Startup only, before ingestion workers start; catalog read must succeed."""
         live = {d.doc_id for d in await metadata_store.list_documents()}

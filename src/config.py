@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     llm_reasoning_adapter: Literal["auto", "vllm_template"] = Field(
         default="auto", title="Reasoning request adapter",
         description="Auto verifies OpenRouter model metadata. Select vLLM template only when your server and chat template support enable_thinking; this cannot override server restrictions.")
+    llm_reasoning_effort: Literal["default", "low", "medium", "high"] = Field(
+        default="default", title="Thinking level",
+        description="How long the model thinks before it writes. Lower is faster and may miss detail. Applies to answers, question sorting and the knowledge graph. Leave at Provider default if your model server doesn't support levels.")
 
     # Embeddings
     embedding_mode: Literal["local", "api"] = "local"  # local model or external endpoint
@@ -138,7 +141,7 @@ class Settings(BaseSettings):
     async_query_ttl_seconds: int = 3600  # how long finished async jobs are retained
     max_async_query_jobs: int = 100  # cap on tracked async jobs (reject new submits past this)
     async_query_timeout_seconds: int = 600  # per-job ceiling so a wedged query can't hold a slot forever
-    llm_concurrency: int = 4  # concurrent LLM calls (map-reduce, entity extraction)
+    llm_concurrency: int = 4  # concurrent LLM calls (map-reduce, entity extraction, pictures and tables of a file)
 
     # Knowledge graph (LightRAG) extract tuning
     # Smaller chunks = more extract LLM calls (slower, sometimes better for tiny models).
@@ -169,7 +172,7 @@ class Settings(BaseSettings):
     llm_max_context: int = 200000  # max chars sent to LLM for synthesis (~50K tokens for 256K context models)
     llm_max_output_tokens: int = 32768  # max tokens the LLM can generate in a response
     llm_seed: int = 0  # fixed seed for deterministic LLM sampling (classification stability)
-    map_doc_char_budget: int = 80000  # max chars per MAP extraction call (~20K tokens); tighter than llm_max_context so one oversized doc can't run to the request timeout
+    map_doc_char_budget: int = 80000  # max chars per MAP extraction call (~20K tokens); a longer document is read in sections of this size
 
     # Structured/SQL consolidation + repair loop
     sql_result_budget_chars: int = 130000  # serialized SQL-result size (chars) that counts as "too large"; ~65% of llm_max_context, kept under the synthesizer cap. Effective budget is min(this, 0.65*llm_max_context).
@@ -280,6 +283,10 @@ class Settings(BaseSettings):
     figure_render_vector_pages: bool = Field(default=True, description="Render pages with substantial vector drawings; may include surrounding text and tables.")
     answer_images: Literal["auto", "requested", "off"] = Field(default="auto", description="Automatically attach cited diagrams, attach only when requested, or disable answer attachments.")
     answer_max_images: int = Field(default=2, ge=0, le=5)
+    openwebui_inline_diagrams: bool = Field(default=False, title="Send diagrams to Open WebUI",
+        description="When Sauron is used as a model in Open WebUI, send diagrams inside the answer so they are saved with the chat. First set ENABLE_CHAT_RESPONSE_BASE64_IMAGE_URL_CONVERSION=true on Open WebUI; without it, chats store large raw image text. Saved diagrams stay in a chat even if the person later loses access to the document.")
+    openwebui_show_draft: bool = Field(default=True, title="Show drafts in Open WebUI",
+        description="While Sauron answers in Open WebUI, show the text as the model writes it, inside the \"Thinking\" section above the answer. It is marked as a draft, because it has not been checked against the documents yet. The checked answer always appears separately. Drafts stay in the chat, in that section.")
     figure_public_base_url: str = Field(default="", title="Diagram public base URL", description="Browser-facing Sauron URL, including any reverse-proxy prefix. Configure this and a diagram signing secret to return expiring inline PNG links to ordinary chat clients. Blank keeps authenticated/native image delivery.")
     figure_link_ttl_seconds: int = Field(default=900, ge=30, le=86400, title="Diagram link lifetime (seconds)", description="Lifetime of a newly issued diagram link (30 seconds to 24 hours). Old chat images cannot be fetched after expiry; previously downloaded copies cannot be revoked.")
     figure_link_signing_secret: str = Field(default="", title="Diagram link signing secret", description="Dedicated random secret of at least 32 characters, shared by all Sauron replicas. Rotating or clearing it revokes existing links. Leave blank when editing to keep the saved value.")

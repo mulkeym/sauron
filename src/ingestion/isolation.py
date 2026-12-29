@@ -42,15 +42,16 @@ def read_json(path: Path, max_bytes: int):
 _slots = weakref.WeakKeyDictionary()
 
 
-async def extract_in_worker(file_path: Path, filename: str = "", progress_cb=None):
+async def extract_in_worker(file_path: Path, filename: str = "", progress_cb=None, **overrides):
+    """Extract one document. ``overrides`` replace settings for this extraction only."""
     from src.config import settings
     loop = asyncio.get_running_loop()
     slot = _slots.setdefault(loop, asyncio.Semaphore(1))
     async with slot:
-        return await _extract(file_path, filename, progress_cb, settings)
+        return await _extract(file_path, filename, progress_cb, settings, overrides)
 
 
-async def _extract(file_path, filename, progress_cb, settings):
+async def _extract(file_path, filename, progress_cb, settings, overrides):
     from src.ingestion.prepared import decode_prepared
     from src.ingestion.extraction_worker import run_task
 
@@ -64,7 +65,7 @@ async def _extract(file_path, filename, progress_cb, settings):
         request = {
             "source": source.name,
             "filename": filename or file_path.name,
-            "settings": settings.model_dump(),
+            "settings": settings.model_dump() | overrides,
             "timeout": settings.extraction_timeout_seconds,
             "memory_mb": settings.extraction_memory_mb,
             "max_result_bytes": settings.extraction_max_result_mb * 1024 * 1024,

@@ -45,14 +45,21 @@ Choosing which columns to return:
   columns. A reader who sees only the measures cannot tell the rows apart.
 - When in doubt, prefer the narrowest set of columns that answers the question over returning everything; never select more columns than the answer needs.
 
-Always return your single best-effort SELECT query. Never refuse, never apologize,
-and never output prose — output SQL only, even when you are unsure.
+Values must come from the tables:
+- Never type a value into the SELECT list as if it were data (like 'fibre' AS uplink or 12 AS page),
+  and never rename a column to something it does not hold.
+- To say which table a row is from, use that table's exact name as the value.
+
+If no table has a column for what the question asks, output exactly NO_TABLE. The answer is then
+looked up in the documents instead. In every other case return your single best-effort SELECT query.
+Never refuse because a value is unclear or unlisted, never apologize, and never output prose.
 
 Schema:
 {schema}"""
 
 
 _SQL_START = re.compile(r"(?is)\b(?:WITH|SELECT)\b")
+NO_TABLE = "NO_TABLE"  # the model's reply when no table holds what was asked
 
 
 def _extract_sql(response: str) -> str:
@@ -68,6 +75,8 @@ def _extract_sql(response: str) -> str:
     candidates = [f.strip() for f in fences if f.strip()]
     block = candidates[-1] if candidates else text
     m = _SQL_START.search(block)
+    if not m and NO_TABLE in text:
+        return NO_TABLE
     if not m:
         # No SELECT/WITH anywhere — this is prose (e.g. leaked reasoning that ran
         # out of tokens before committing to a query), not SQL. Return "" so the
@@ -97,6 +106,20 @@ def _classify_sql_result(rows: list[dict]) -> str:
     if len(json.dumps(rows, default=str)) > _effective_sql_budget():
         return "too_large"
     return "satisfactory"
+
+
+_NUMBER_WORDS = dict(zip("two three four five six seven eight nine ten twelve twenty".split(),
+                         (2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 20), strict=True))
+
+
+def stopped_early(sql: str, rows: list[dict], question: str) -> str | None:
+    """A note for the answer if the query's LIMIT can have left rows out unasked."""
+    limit = re.search(r"(?i)\blimit\s+(\d+)\s*;?\s*$", sql or "")
+    if not limit or len(rows) < int(limit[1]) or len(rows) < 2:
+        return None
+    asked = {int(n) for n in re.findall(r"\b\d+\b", question)}
+    asked |= {n for word, n in _NUMBER_WORDS.items() if re.search(rf"(?i)\b{word}\b", question)}
+    return None if int(limit[1]) in asked else f"The table query stopped at {len(rows)} rows, so there may be more."
 
 
 def _repair_feedback(verdict: str, *, rows: list[dict], sql: str, question: str,
@@ -388,7 +411,7 @@ def _generate_run_fit(con, question: str, schemas, *, hints=None, generate_fn=No
 
     Uses one read-only connection supplied by the caller. Synchronous."""
     from src.config import settings
-    from src.ingestion.tabular_store import schema_prompt_with_values
+    from src.ingestion.tabular_store import schema_prompt_with_values, typed_in_values
     gen = generate_fn or generate
     allowed = {s.table for s in schemas}
     base_schema_prompt = schema_prompt_with_values(
@@ -418,8 +441,20 @@ def _generate_run_fit(con, question: str, schemas, *, hints=None, generate_fn=No
                 extra = ("\nYou did not output a SQL query. Output a single SELECT "
                          "against the schema above, or nothing can run.")
                 continue
+            if sql == NO_TABLE:
+                raise NoAnswerableSql("The model found no table that holds the answer.")
+            typed = typed_in_values(con, sql)
+            if typed:
+                logger.info("Text-to-SQL typed in values instead of reading them: %s", typed)
+                last_error = "the query made up its own values"
+                extra = ("\nYour previous query typed in " + ", ".join(f"{v!r} for {k}" for k, v in typed.items())
+                         + f" instead of reading a column.\nPrevious SQL: {sql}\nReturn only what the tables hold. "
+                         f"If they have no column for what the question asks, output exactly {NO_TABLE}.")
+                continue
             produced_sql = True
             rows = run_sql(con, sql, allowed)
+        except NoAnswerableSql:
+            raise
         except Exception as e:
             last_error = str(e)
             verdict = "error"
@@ -454,6 +489,17 @@ def _generate_run_fit(con, question: str, schemas, *, hints=None, generate_fn=No
     raise exc
 
 
+UNREAD_COLUMNS = "The table also has these columns, but this query did not read them"
+
+
+def _unread_columns(sql: str, rows: list[dict], schemas) -> list[str]:
+    """Columns of the queried tables that the query neither returned nor used. A query reads
+    only what the question needs, so without this an answer can call the rest unknown."""
+    returned = set(rows[0]) if rows else set()
+    names = dict.fromkeys(c.name for s in schemas for c in s.columns)
+    return [n for n in names if n not in returned and not re.search(rf"(?i)\b{re.escape(n)}\b", sql)]
+
+
 def run_structured_lookup(question: str, schemas, query_type: str,
                           gate: list | None = None, generate_fn=None, hints=None) -> StructuredLookupTrace:
     """Generate + run SQL (with the bounded repair loop) and capture a full trace.
@@ -477,6 +523,8 @@ def run_structured_lookup(question: str, schemas, query_type: str,
         # Carry the meaning of the queried table(s) forward to the synthesizer.
         referenced = [s for s in schemas if s.table in fit.sql] or list(schemas)
         trace.schema_context = schema_context_for_synthesis(referenced, hints=hints)
+        if fit.rows and (unread := _unread_columns(fit.sql, fit.rows, referenced)):
+            trace.schema_context += f"\n\n{UNREAD_COLUMNS}: " + ", ".join(unread)
         trace.status = "ran"
         trace.rows = fit.rows
         trace.row_count = len(fit.rows)
@@ -574,6 +622,9 @@ async def resolve_hints_for_schemas(schemas, hint_store, metadata_store) -> dict
     return out
 
 
+LOOKUP_FAILED = "The lookup in spreadsheet tables failed, so figures from them may be missing."
+
+
 async def retrieve_structured(state, vector_store, schema_registry) -> dict:
     """Gated structured retrieval for the SWEEP branch. Returns exact SQL rows +
     top-k row-narrative chunks when a registered table is relevant, plus a
@@ -632,4 +683,6 @@ async def retrieve_structured(state, vector_store, schema_registry) -> dict:
         pass
 
     return {"sql_results": trace.rows, "retrieved_chunks": chunks,
-            "structured_trace": trace.to_dict(), "feedback_boosts": _boosts}
+            "structured_trace": trace.to_dict(), "feedback_boosts": _boosts,
+            "warnings": [LOOKUP_FAILED] if trace.status == "error" else [
+                note for note in [stopped_early(trace.sql, trace.rows, question)] if note]}

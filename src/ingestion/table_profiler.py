@@ -65,12 +65,14 @@ def profile_table(sheet_name: str, col_names: list[str], column_dtypes: list[str
         from src.generation.llm_client import parse_json_response
         sample_text = "\n".join(" | ".join("" if c is None else str(c) for c in row)
                                 for row in sample_rows[:5])
-        raw = generate_fn(
-            system_prompt=_PROFILE_SYSTEM,
-            user_prompt=f"Sheet: {sheet_name}\nColumns: {col_names}\nSample rows:\n{sample_text}",
-            temperature=0.0,
-            max_tokens=1024,
-        )
+        from src.ingestion.side_by_side import model_call
+        with model_call():
+            raw = generate_fn(
+                system_prompt=_PROFILE_SYSTEM,
+                user_prompt=f"Sheet: {sheet_name}\nColumns: {col_names}\nSample rows:\n{sample_text}",
+                temperature=0.0,
+                max_tokens=1024,
+            )
         data = parse_json_response(raw)
         valid = set(col_names)
         key_columns = [c for c in data.get("key_columns", []) if c in valid]
@@ -121,6 +123,8 @@ def row_narrative(col_names: list[str], profile: TableProfile, row: list,
                   column_glossaries: dict | None = None) -> str:
     """One deterministic sentence for a row: keys as context, then measures.
 
+    Columns that the profile left out follow if they have a value: this text is
+    what a search finds, so nothing in the row may be missing from it.
     Uses the profile's column descriptions as human labels. Cells absent from
     the row (shorter row) render as "(not specified)" — nothing is fabricated.
     When ``column_glossaries`` is provided, key-column values are annotated with
@@ -142,7 +146,9 @@ def row_narrative(col_names: list[str], profile: TableProfile, row: list,
         return value
 
     keys = [f"{profile.column_descriptions.get(k, k)}={cell(k)}" for k in profile.key_columns]
-    measures = [f"{profile.column_descriptions.get(m, m)} is {cell(m)}" for m in profile.measure_columns]
+    others = [c for c in col_names if c not in profile.key_columns and c not in profile.measure_columns
+              and cell(c) != "(not specified)"]
+    measures = [f"{profile.column_descriptions.get(m, m)} is {cell(m)}" for m in [*profile.measure_columns, *others]]
     key_str = ", ".join(keys)
     measure_str = "; ".join(measures)
     if key_str and measure_str:

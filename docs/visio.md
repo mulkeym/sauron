@@ -12,7 +12,7 @@ Librsvg produces a white-canvas full-page PNG, normally up to 4096 pixels on the
 
 ## Fidelity and warnings
 
-These are converted previews, not certified pixel-identical Visio exports. Fonts, dynamic fields, data graphics, arrow styling, OLE/metafile objects, and unusual shapes may differ. Simple checks flag fewer embedded raster images or missing source text in the SVG; these checks cannot prove complete visual fidelity. Conversion warnings travel with figure references and appear in the admin preview. A page-count mismatch withholds images to prevent incorrect citations. A failed page does not discard successfully converted pages or native source text.
+These are converted previews, not certified pixel-identical Visio exports. Fonts, dynamic fields, data graphics, arrow styling, OLE/metafile objects, and unusual shapes may differ. Simple checks flag fewer embedded raster images or missing source text in the SVG; these checks cannot prove complete visual fidelity. Conversion warnings travel with figure references and appear in the admin preview. Drop shadows are left out, with a warning, because the converter's unbounded shadow filters can take minutes per page to draw; shapes, lines and text are unchanged. A page-count mismatch withholds images to prevent incorrect citations. A failed page does not discard successfully converted pages or native source text.
 
 Testing against a public four-page network/rack sample found that materializing inherited fields restores many otherwise absent device names and IP addresses. Some complex callout labels still clip or misalign, and source-text coverage warnings remain. The source properties remain searchable. Another public, programmatically generated network VSDX could be parsed for text but was rejected by libvisio; ingestion correctly reported the missing PNGs. Neither result establishes universal compatibility.
 
@@ -125,7 +125,10 @@ native Visio evidence is available.
 
 A basic Mermaid request under the partial-evidence answer policy can return a
 source-derived component view of one named page, with up to 40 short native
-labels and citations outside the code block. The selected page uses up to 32,000
+labels and citations outside the code block. The page is the one whose title and
+first labels fit the request best, as the reranker sees it. If a picture of another
+kind of file fits better, or nothing clearly fits, the model answers from all sources.
+Without the reranker, the best search score decides. The selected page uses up to 32,000
 characters of saved native evidence rather than only the retrieved search snippets.
 Where available, the largest saved drawing group supplies the labels; duplicate
 labels are collapsed. It is explicitly a partial view:
@@ -144,3 +147,20 @@ The Zero Trust Overview poster now wraps its summary, poster links and nested
 architecture labels within their saved text boxes. Source text and connector
 geometry are preserved. Unsupported bullet types, transforms and first-line
 indents still retain the converter output; minimum-size overflow is flagged.
+
+## Pictures beside answers
+
+Text passages from a drawing keep the page they come from. When an answer cites such a
+passage, Sauron shows the picture of that page beside it, in the Playground, the API and
+Open WebUI. The usual limits and document permissions apply. A passage that covers three or more short pages shows none, because
+it doesn't tell which page the answer is about. This applies to Visio only: a PDF page can
+hold pictures that have nothing to do with the cited text.
+
+An answer can cite more pictures than it may show, and some only in passing. Sauron compares
+the question with each picture's title and first words, shows the best fitting ones first, and
+leaves out any that fit much worse than the best. This applies to pictures from every kind of
+document. It adds about 0.3 seconds for each cited picture on a server without a graphics card.
+If the search model can't be reached, the cited order is kept.
+
+Drawings loaded by an earlier version need their pages added once, see
+[original-downloads.md](original-downloads.md).

@@ -51,6 +51,7 @@ class SheetGrid:
     """One sheet's raw rows, exactly as read (no header interpretation yet)."""
     sheet_name: str
     rows: list[list] = field(default_factory=list)
+    row_pages: list[int] = field(default_factory=list)  # PDF tables: each row's page, from 1
 
 
 @dataclass

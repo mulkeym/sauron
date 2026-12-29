@@ -1,7 +1,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from langgraph.graph import StateGraph, END
-from src.agent.state import AgentState, QueryType, chunk_key
+from src.agent.state import AgentState, QueryType, accumulate, chunk_key
 from src.agent.classifier import _classify_node_factory
 from src.agent.synthesizer import synthesize_answer
 from src.agent.strategies.lookup import retrieve_lookup
@@ -16,6 +16,9 @@ from src.generation.rag_chain import RAGResponse
 from src.retrieval.models import RetrievedChunk, ChunkMetadata
 from src.retrieval.vector_store import VectorStore
 from src.agent.profiles import active_snapshot, profile_for_state, retrieval_limit, structured_enabled
+
+
+GRAPH_UNAVAILABLE = "The knowledge graph could not be searched, so links it holds between documents may be missing."
 
 
 def _query_type_str(value) -> str:
@@ -44,7 +47,8 @@ def _rerank_merge(state, vector_store) -> dict:
     from src.config import settings
     if not settings.rerank_final_enabled:
         return {}
-    chunks = state.get("retrieved_chunks", [])
+    # Scores end up relative to the best one, so a stored table would lower those of the page text.
+    chunks = [c for c in state.get("retrieved_chunks", []) if not getattr(c, "original", None)]
     if not chunks:
         return {}
     boosts = state.get("feedback_boosts", {}) or {}
@@ -56,6 +60,23 @@ def _rerank_merge(state, vector_store) -> dict:
     except Exception as e:
         logging.getLogger("retrieval").warning(f"Final rerank skipped: {e}")
     return {}
+
+
+async def _neighbours(state, vector_store) -> list:
+    """The passages right before and after those the answer will be based on, because a list
+    can go on there. Documents that were read as a whole need none. They are not ranked
+    with the others, and what was found stays if they can't be read."""
+    import asyncio
+    import logging
+    from src.agent.synthesizer import _filter_relevant_chunks
+    chunks = state.get("retrieved_chunks", [])
+    if any(c.metadata.doc_id == "map-reduce" for c in chunks):
+        return []
+    try:
+        return list(await asyncio.to_thread(vector_store.neighbours, _filter_relevant_chunks(chunks, state.get("question", ""))))
+    except Exception:
+        logging.getLogger("retrieval").exception("The passages beside those found could not be read")
+        return []
 
 
 async def _lookup_then_structured(retry_state, vector_store, schema_registry) -> dict:
@@ -73,6 +94,8 @@ async def _lookup_then_structured(retry_state, vector_store, schema_registry) ->
             result["sql_results"] = struct["sql_results"]
             result["structured_trace"] = struct.get("structured_trace")
             result.setdefault("retrieved_chunks", []).extend(struct.get("retrieved_chunks", []))
+        if struct.get("warnings"):
+            result["warnings"] = result.get("warnings", []) + struct["warnings"]
     return result
 
 
@@ -87,13 +110,17 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             dataset_id=state.get("dataset_id", 0),
             allowed_doc_ids=state.get("allowed_doc_ids"),
             mode="vector_only" if state.get("skip_graph") else "full",
-            answer_profile=answer_profile, question=state.get("question", ""), conversation=state.get("conversation", []),
+            answer_profile=answer_profile, question=state.get("typed_question") or state.get("question", ""),
+            conversation=state.get("conversation", []),
         )
         from src.figures.service import diagram_discovery_question
-        return {"diagram_discovery": diagram_discovery_question(state.get("question", "")),
-                "allowed_doc_ids": list(scope.doc_ids), "answer_profile": answer_profile,
+        from src.agent.strategies.metadata_catalog import FROM_CATALOG, file_list_question
+        file_list = file_list_question(state.get("question", ""))
+        return {"diagram_discovery": not file_list and diagram_discovery_question(state.get("question", "")),
+                "allowed_doc_ids": list(scope.doc_ids), "left_out_doc_ids": list(scope.left_out),
+                "answer_profile": answer_profile,
                 "edition_decisions": scope.edition_decisions, "revision_missing_details": list(scope.missing_details),
-                "warnings": list(scope.warnings)}
+                "warnings": [] if file_list in FROM_CATALOG else list(scope.warnings)}  # A list shows every edition.
 
     graph.add_node("scope", scope_documents)
     classify_text = _classify_node_factory(schema_registry)
@@ -102,6 +129,10 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
         if state.get("diagram_discovery"):
             return {"query_type": QueryType.LOOKUP, "sub_tasks": [],
                     "reason": "Direct stored-diagram discovery; no catalog SQL or answer generation needed."}
+        from src.agent.strategies.metadata_catalog import FROM_CATALOG, file_list_question
+        if file_list_question(state.get("question", "")) in FROM_CATALOG:
+            return {"query_type": QueryType.METADATA, "sub_tasks": [],
+                    "reason": "Asks which files there are; the catalog lists them without a model."}
         return await classify_text(state)
 
     graph.add_node("classify", classify)
@@ -113,7 +144,12 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
         if edition_clarification(state) or not state.get("user_groups"):
             return {"retrieved_chunks": [], "sql_results": []}
         if state.get("diagram_discovery"):
-            from src.figures.service import search_chunks, authorized_figure, reference
+            from src.figures.service import (
+                authorized_figure, best_first, every_diagram_question, every_figure_chunks, reference, search_chunks)
+            if every_diagram_question(state["question"]):
+                figures = await every_figure_chunks(state["user_groups"], metadata_store, state.get("allowed_doc_ids") or [])
+                return {"retrieved_chunks": figures, "sql_results": [], "every_figure": True, "figure_total": len(figures)}
+            stored = await metadata_store.list_figures(state.get("allowed_doc_ids") or [])
             candidates = await search_chunks(
                 state["question"], state.get("user_groups", []), vector_store, metadata_store,
                 top_k=10, allowed_doc_ids=state.get("allowed_doc_ids"), dataset_id=state.get("dataset_id", 0))
@@ -124,12 +160,13 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
                     continue
                 try:
                     doc, figure = await authorized_figure(*key, state.get("user_groups", []), metadata_store)
-                    if reference(doc, figure):
-                        figures.append(chunk)
+                    if ref := reference(doc, figure):
+                        figures.append((chunk, ref))
                         seen.add(key)
                 except (FileNotFoundError, ValueError, OSError):
                     continue
-            return {"retrieved_chunks": figures, "sql_results": []}
+            figures = await best_first(state["question"], figures, vector_store)
+            return {"retrieved_chunks": figures, "sql_results": [], "figure_total": len(stored)}
         query_type = state.get("query_type", QueryType.LOOKUP)
         attempts = state.get("retrieval_attempts", 0)
 
@@ -150,7 +187,7 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             import asyncio as _asyncio
             sweep_result, mr_result, struct_result = await _asyncio.gather(
                 retrieve_sweep(retry_state, vector_store=vector_store),
-                retrieve_map_reduce(retry_state, vector_store=vector_store),
+                retrieve_map_reduce(retry_state, vector_store=vector_store, schema_registry=schema_registry),
                 retrieve_structured(retry_state, vector_store=vector_store, schema_registry=schema_registry)
                 if structured_enabled(retry_state) else _asyncio.sleep(0, result={}),
             )
@@ -185,16 +222,16 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
                 result["structured_trace"] = struct_result["structured_trace"]
             if mr_result.get("feedback_boosts"):
                 result["feedback_boosts"] = mr_result["feedback_boosts"]
+            result["technical_context_keys"] = mr_result.get("technical_context_keys", [])
+            result["read_in_full"] = mr_result.get("read_in_full", [])
+            result["relevant_doc_ids"] = mr_result.get("relevant_doc_ids", [])
+            result["warnings"] = mr_result.get("warnings", []) + struct_result.get("warnings", [])
             # Add lightweight metadata context from documents not fully MAP'd
             try:
                 from src.api.routes_ingest import get_metadata_store
                 _ms = get_metadata_store()
                 sweep_doc_ids = {c.metadata.doc_id for c in sweep_result.get("retrieved_chunks", [])}
-                mr_doc_ids = set()
-                for c in mr_result.get("retrieved_chunks", []):
-                    if c.metadata.doc_id != "map-reduce":
-                        mr_doc_ids.add(c.metadata.doc_id)
-                extra_doc_ids = sweep_doc_ids - mr_doc_ids - {"map-reduce", "knowledge-graph"}
+                extra_doc_ids = sweep_doc_ids - set(result["read_in_full"])
                 if extra_doc_ids:
                     meta_parts = []
                     for did in list(extra_doc_ids)[:20]:
@@ -273,6 +310,12 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             if added:
                 retrieve_logger.info(f"Sub-task decomposition added {added} chunks from {len(unique_tasks)} sub-tasks (parallel)")
 
+        # Tables are stored apart from the page text, which is all that was searched so far.
+        if query_type != QueryType.METADATA:
+            from src.agent.strategies.technical import retrieval_question
+            from src.retrieval.stored_tables import add_stored_tables
+            await add_stored_tables(result, [retrieval_question(retry_state), *unique_tasks], state, vector_store, schema_registry)
+
         # On retry, merge new chunks with existing (don't lose previous results)
         if attempts > 0:
             existing = state.get("retrieved_chunks", [])
@@ -307,6 +350,8 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             ds_id = state.get("dataset_id", 0)
             result = await query_graph(question, mode="mix", user_groups=user_groups, dataset_id=ds_id, allowed_doc_ids=state.get("allowed_doc_ids"))
             kg_context = result.get("context", "")
+            if result.get("error"):
+                return {"warnings": [GRAPH_UNAVAILABLE]}
 
             if not kg_context or len(kg_context.strip()) < 20:
                 return {}
@@ -325,7 +370,7 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
         except Exception as e:
             import logging
             logging.getLogger("knowledge_graph").warning(f"Graph enrichment failed: {e}")
-            return {}
+            return {"warnings": [GRAPH_UNAVAILABLE]}
 
     graph.add_node("enrich", enrich_with_graph)
 
@@ -347,21 +392,32 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             state = {**state, **recovered, "retrieved_chunks": _merge_chunks(
                 state.get('retrieved_chunks', []), recovered.get('retrieved_chunks', []))}
         from src.figures.service import image_policy, search_chunks
-        if image_policy(state.get("question", ""), state.get("answer_profile")):
+        pictures = image_policy(state.get("question", ""), state.get("answer_profile"), state.get("query_type"))
+        if state.get("file_listing") or (state.get("query_type") == QueryType.METADATA and not pictures):
+            return recovered  # The catalog's rows are the answer; nothing competes for a place in it.
+        from src.agent.diagram_answers import MERMAID, picture_to_draw
+        drawing = {}
+        if pictures or MERMAID.search(state.get("question", "")):
             try:
-                figures = await search_chunks(
-                    state["question"], state.get("user_groups", []), vector_store, metadata_store,
-                    allowed_doc_ids=state.get("allowed_doc_ids"), dataset_id=state.get("dataset_id", 0),
-                )
+                if MERMAID.search(state["question"]):
+                    figures, chosen = await picture_to_draw(state, vector_store, metadata_store)
+                    leading = [repr(chunk_key(c)) for c in figures if chosen == (c.metadata.doc_id, c.metadata.figure_id)]
+                    drawing = {"picture_to_draw": chosen, "technical_context_keys": leading + state.get("technical_context_keys", [])}
+                else:
+                    figures = await search_chunks(
+                        state["question"], state.get("user_groups", []), vector_store, metadata_store,
+                        allowed_doc_ids=state.get("allowed_doc_ids"), dataset_id=state.get("dataset_id", 0),
+                    )
                 combined = {**state, "retrieved_chunks": state.get("retrieved_chunks", []) + figures}
                 _rerank_merge(combined, vector_store)
-                return {**recovered, "retrieved_chunks": recovered.get("retrieved_chunks", []) + figures}
+                return {**recovered, **drawing, "retrieved_chunks": recovered.get("retrieved_chunks", []) + figures
+                        + await _neighbours(combined, vector_store)}
             except Exception:
                 import logging
                 logging.getLogger(__name__).exception("Supplementary figure search failed")
                 return {**recovered, "warnings": ["Diagram search was unavailable; text retrieval remains available."]}
         _rerank_merge(state, vector_store)
-        return recovered
+        return {**recovered, "retrieved_chunks": recovered.get("retrieved_chunks", []) + await _neighbours(state, vector_store)}
 
     graph.add_node("merge", merge_results)
 
@@ -408,9 +464,11 @@ async def run_agent_streamed(
     schema_registry: SchemaRegistry,
     metadata_store: MetadataStore | None = None,
     step_callback=None,
-    answer_profile=None, conversation=None,
+    answer_profile=None, conversation=None, typed_question: str | None = None, activity=None,
 ) -> RAGResponse:
     """Run the agent graph once, emitting step_callback(node_name) per node.
+
+    ``activity`` is told what is happening within a step, including the draft text.
 
     Single-pass: the final state is accumulated from the stream itself, so the
     graph executes exactly once (unlike run_agent_with_trace).
@@ -422,6 +480,7 @@ async def run_agent_streamed(
         retrieval_attempts=0, needs_reretrieval=False, reformulated_query="",
         answer="", citations=[], warnings=[],
         answer_profile=answer_profile or active_snapshot(), conversation=conversation or [],
+        typed_question=typed_question,
     )
     # Inject a live progress reporter so nodes (e.g. classify) can emit sub-steps
     # synchronously as work happens — not just the per-node label LangGraph emits
@@ -429,14 +488,13 @@ async def run_agent_streamed(
     # structured detail. Omitted entirely when no step_callback (sync path/tests).
     if step_callback is not None:
         initial_state["progress"] = lambda name, detail=None: step_callback(name, detail)
+    if activity is not None:
+        initial_state["activity"] = activity
     final_state = dict(initial_state)
     async for event in graph.astream(initial_state, stream_mode="updates"):
         for node_name, node_output in event.items():
             if isinstance(node_output, dict):
-                from src.agent.state import _merge_chunks
-                merged = _merge_chunks(final_state.get("retrieved_chunks", []), node_output.get("retrieved_chunks", []))
-                final_state.update(node_output)
-                final_state["retrieved_chunks"] = merged
+                accumulate(final_state, node_output)
             # "classify" self-reports finer sub-steps via the injected progress
             # reporter; emitting its post-node label too would duplicate
             # "classifying question" in the timeline. Other nodes keep the label.
@@ -486,7 +544,7 @@ async def run_agent_with_trace(question: str, user_groups: list[str], vector_sto
             step_start = now
 
             if isinstance(node_output, dict):
-                result.update(node_output)
+                accumulate(result, node_output)
 
             # Capture metadata from node outputs
             if node_name == "classify":

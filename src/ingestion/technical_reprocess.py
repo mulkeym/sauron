@@ -66,6 +66,8 @@ async def reprocess_source(doc_id, source, metadata_store, vector_store):
                   'technical_processing':{'schema_version':1,'structure':'section-aware'},
                   'ingestion_warnings':prepared.warnings}
             await metadata_store.update_document(doc_id,metadata_tags=tags,chunk_count=medium_count+len(figures))
+            from src.datasets.service import align_passages
+            await align_passages(metadata_store,vector_store,doc_id)
         return {'doc_id':doc_id,'filename':doc.filename,'source_revision':doc.content_hash,
                 'medium_passages':medium_count,'warnings':prepared.warnings}
     finally:

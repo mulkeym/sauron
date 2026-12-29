@@ -28,9 +28,9 @@ async def search(query: str = Query(min_length=1, max_length=5000), top_k: int =
     return await search_diagrams(query, user.groups, get_vector_store(), get_metadata_store(), top_k, doc_id, kind)
 
 
-async def content(doc_id, figure_id, groups, variant):
+async def content(doc_id, figure_id, groups, variant, admin=False):
     try:
-        raw, ref = await image_bytes(doc_id, figure_id, groups, get_metadata_store(), variant)
+        raw, ref = await image_bytes(doc_id, figure_id, groups, get_metadata_store(), variant, admin)
     except (OSError, ValueError):
         raise HTTPException(404, "Figure not found") from None
     return Response(raw, media_type="image/png", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
@@ -44,7 +44,7 @@ async def figure_content(doc_id: str, figure_id: str, variant: str = "preview", 
 @admin_router.get("/figure-documents/{doc_id}/figures/{figure_id}/content")
 async def admin_figure_content(doc_id: str, figure_id: str, variant: str = "preview"):
     # Entire /admin prefix is protected by EndpointAuthenticationMiddleware.
-    return await content(doc_id, figure_id, ["ALL"], variant)
+    return await content(doc_id, figure_id, ["ALL"], variant, admin=True)
 
 
 @admin_router.get("/figures/search")

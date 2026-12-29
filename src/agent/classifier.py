@@ -2,7 +2,7 @@ import logging
 
 from src.agent.state import AgentState, QueryType
 from src.config import settings
-from src.generation.llm_client import generate, parse_json_response
+from src.generation.llm_client import generate, parse_json_response, LLMOutputLimitError
 from src.retrieval.strategy_memory import get_best_strategy
 
 logger = logging.getLogger(__name__)
@@ -79,13 +79,18 @@ def classify_query(state: AgentState, available_tables: str = "") -> dict:
     from src.agent.profiles import profile_for_state
     profile = profile_for_state(state)
     system_prompt = get_classification_prompt(profile, available_tables)
-    response = generate(
-        system_prompt=system_prompt,
-        user_prompt=f"Question: {question}",
-        temperature=0.0,
-        max_tokens=1024,
-    )
     reason = ""
+    warnings = []
+    response = ""
+    try:
+        response = generate(
+            system_prompt=system_prompt,
+            user_prompt=f"Question: {question}",
+            temperature=0.0,
+            max_tokens=1024,
+        )
+    except LLMOutputLimitError as e:
+        logger.warning("Classification ran out of output: %s", e)
     try:
         parsed = parse_json_response(response)
         query_type = QueryType(parsed["query_type"])
@@ -96,6 +101,8 @@ def classify_query(state: AgentState, available_tables: str = "") -> dict:
     except (Exception,):
         query_type = QueryType.LOOKUP
         sub_tasks = [question]
+        warnings = ["The type of question could not be determined, so only the best matching passages were used. "
+                    "If you asked about many documents or items, this answer may be incomplete."]
         logger.warning("Classification parse failed for %r; defaulting to LOOKUP. Raw: %r",
                        question, response)
     if intent == 'procedure' and query_type == QueryType.SWEEP:
@@ -104,7 +111,8 @@ def classify_query(state: AgentState, available_tables: str = "") -> dict:
         query_type = QueryType.LOOKUP
     if query_type == QueryType.TROUBLESHOOTING and not settings.troubleshooting_retrieval_enabled:
         query_type = QueryType.LOOKUP
-    return {"query_type": query_type, "sub_tasks": sub_tasks, "reason": reason, "technical_intent": intent}
+    return {"query_type": query_type, "sub_tasks": sub_tasks, "reason": reason, "technical_intent": intent,
+            **({"warnings": warnings} if warnings else {})}
 
 
 async def _resolve_hints_for_classifier(schemas) -> dict:
@@ -204,7 +212,12 @@ def _classify_node_factory(schema_registry):
                 result["reason"] = "Structured lookup is disabled by the answer profile."
             tasks = result.get("sub_tasks") or []
             tasks = [t.strip() for t in tasks if isinstance(t, str) and t.strip() and t.strip() != state["question"]]
-            result["sub_tasks"] = [state["question"], *list(dict.fromkeys(tasks))[:profile.max_subtasks]]
+            tasks = list(dict.fromkeys(tasks))
+            result["sub_tasks"] = [state["question"], *tasks[:profile.max_subtasks]]
+            if len(tasks) > profile.max_subtasks > 0:
+                result["warnings"] = result.get("warnings", []) + [
+                    f"The question has {len(tasks)} parts, and only the first {profile.max_subtasks} got a search of their "
+                    "own, so this answer may be incomplete. Ask about the others separately."]
         result["strategy_memory"] = memory_decision if memory_enabled else None
         progress("classify.done", {"kind": "classification", "data": {
             "query_type": str(result["query_type"]),

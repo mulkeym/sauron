@@ -52,8 +52,8 @@ def reasoning_capability(base_url=None, model=None, adapter=None):
             'detail': 'No verified request control for this endpoint. Use Provider default, or select vLLM only for a compatible server.'}
 
 
-def reasoning_parameters(enabled, *, model):
-    capability = reasoning_capability(model=model)
+def reasoning_parameters(enabled, *, model, base_url=None):
+    capability = reasoning_capability(base_url, model)
     if not capability['supported']:
         raise ReasoningConfigurationError(capability['detail'])
     if not enabled and capability['mandatory']:

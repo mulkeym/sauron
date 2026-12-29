@@ -10,6 +10,7 @@ from src.config import settings
 from src.retrieval.models import ChunkMetadata, RetrievedChunk
 
 logger = logging.getLogger(__name__)
+SYNTHETIC = {"map-reduce", "knowledge-graph", "metadata-context"}  # made from passages, not found in a document
 
 
 def _detect_vector_size() -> int:
@@ -84,6 +85,7 @@ class VectorStore:
             pa.field("category", pa.string()),
             pa.field("chunk_size_tier", pa.string()),
             pa.field("page", pa.int32()),
+            pa.field("page_end", pa.int32()),
             pa.field("speaker", pa.string()),
             pa.field("utterance_type", pa.string()),
             pa.field("content_type", pa.string()),
@@ -114,6 +116,7 @@ class VectorStore:
         try:
             existing = set(table.schema.names)
             expressions = {
+                "page_end": "CAST(NULL AS INT)",
                 "content_type": "'text'",
                 "figure_id": "CAST(NULL AS STRING)",
                 "figure_kind": "CAST(NULL AS STRING)",
@@ -196,7 +199,7 @@ class VectorStore:
                 acl_groups=row["acl_groups"],
                 category=row.get("category", ""),
                 chunk_size_tier=row.get("chunk_size_tier", "medium"),
-                page=row.get("page"),
+                page=row.get("page"), page_end=row.get("page_end"),
                 speaker=row.get("speaker"),
                 utterance_type=row.get("utterance_type"),
                 content_type=row.get("content_type") or "text",
@@ -236,6 +239,27 @@ class VectorStore:
             records.append({k: v for k, v in record.items() if k in schema_names})
         self.table.add(records)
         return [r["id"] for r in records]
+
+    def docs_without_summary(self, user_groups: list[str], doc_ids: list[str] | None = None) -> list[str]:
+        """Documents the user may read that have text but no summary."""
+        def docs(tier):
+            return {row["doc_id"] for row in self.table.search().where(
+                self._build_filter(user_groups, tier, doc_ids)).select(["doc_id"]).limit(None).to_list()}
+        return sorted(docs("xlarge") - docs("summary"))
+
+    def passages_without_page(self, doc_id: str) -> list[dict]:
+        """Text passages and table rows of one document that have no page."""
+        return (self.table.search().where(
+            f"doc_id = '{doc_id}' AND page IS NULL AND content_type = 'text' AND chunk_size_tier != 'summary'")
+            .select(["id", "text", "chunk_size_tier", "chunk_index"]).limit(None).to_list())
+
+    def set_pages(self, pages: dict[str, tuple[int, int]]) -> None:
+        """Set the first and last page of passages, by row ID. Nothing else changes."""
+        if not pages:
+            return
+        schema = pa.schema([("id", pa.string()), ("page", pa.int32()), ("page_end", pa.int32())])
+        self.table.merge_insert("id").when_matched_update_all().execute(pa.Table.from_pylist(
+            [{"id": row_id, "page": first, "page_end": last} for row_id, (first, last) in pages.items()], schema))
 
     def search(self, vector: list[float], user_groups: list[str], top_k: int = 10, tier: str | None = None, doc_ids: list[str] | None = None) -> list[RetrievedChunk]:
         """Semantic-only vector search."""
@@ -311,15 +335,17 @@ class VectorStore:
         where = "doc_id = '" + doc_id.replace("'", "''") + "' AND content_type = 'figure'"
         return [r["id"] for r in self.table.search().where(where).select(["id"]).limit(10000).to_list()]
 
-    def synchronize_document_acl(self, doc_id: str, groups: list[str]) -> bool:
-        """Repair ingestion-time row permissions from the authoritative catalog.
+    def synchronize_document_acl(self, doc_id: str | list[str], groups: list[str]) -> bool:
+        """Repair ingestion-time row permissions from the authoritative catalog, for one
+        document or for several that have the same groups.
 
         Check all tiers in bounded batches; update only when permissions differ.
         Existing vectors, text, figure captions, and source IDs remain unchanged.
         """
         if self.table_name not in self.db.table_names():
             return False
-        where = "doc_id = '" + doc_id.replace("'", "''") + "'"
+        ids = [doc_id] if isinstance(doc_id, str) else doc_id
+        where = "doc_id IN (" + ",".join("'" + i.replace("'", "''") + "'" for i in ids) + ")"
         desired = sorted(set(groups))
         offset = 0
         while True:
@@ -350,7 +376,6 @@ class VectorStore:
         doc-level feedback boost. Mutates chunk.score in place and returns
         the same list. Fail-open: any error leaves scores unchanged."""
         boosts = boosts or {}
-        SYNTHETIC = {"map-reduce", "knowledge-graph", "metadata-context"}
         if not chunks or len(chunks) < 2:
             return chunks
         regular = [c for c in chunks if c.metadata.doc_id not in SYNTHETIC]
@@ -380,13 +405,21 @@ class VectorStore:
             c.score = base + norm + boosts.get(c.metadata.doc_id, 0.0)
         return chunks
 
-    def get_chunks_by_doc(self, doc_id: str, limit: int = 200, tier: str | None = None) -> list[RetrievedChunk]:
-        """Retrieve chunks for a document, optionally filtered by tier."""
+    def fit(self, question: str, texts: list[str]) -> list[float]:
+        """How well each text fits the question, from 0 to 1. Unlike the scores of
+        ``rerank_chunks``, these don't depend on what else is compared."""
+        import torch
+        pairs = [(question, text) for text in texts]
+        return [float(v) for v in self._get_cross_encoder_model().predict(pairs, activation_fn=torch.nn.Sigmoid())]
+
+    def get_chunks_by_doc(self, doc_id: str, limit: int | None = 200, tier: str | None = None) -> list[RetrievedChunk]:
+        """Retrieve chunks for a document, optionally filtered by tier. ``limit=None`` returns all of them."""
         try:
             where = "doc_id = '" + doc_id.replace("'", "''") + "'"
             if tier:
                 where += f" AND chunk_size_tier = '{tier}'"
-            results = self.table.search().where(where).limit(limit).to_list()
+            columns = [name for name in self.table.schema.names if name != "vector"]
+            results = self.table.search().where(where).select(columns).limit(limit).to_list()
             chunks = self._results_to_chunks(results)
             chunks.sort(key=lambda c: c.metadata.chunk_index)
             return chunks
@@ -412,78 +445,50 @@ class VectorStore:
         rows = self.table.search().where(where).offset(offset).limit(limit + 1).to_list()
         return self._results_to_chunks(rows[:limit]), len(rows) > limit
 
+    def neighbours(self, chunks: list[RetrievedChunk], window: int = 0) -> list[RetrievedChunk]:
+        """The passages up to ``window`` places before and after the given ones, of the same
+        size. Without it, one place, or two after a small one, to get about 2,000 characters.
+
+        A list or a sentence can go on there. Descriptions of pictures follow the text of
+        a document and drawings are stored in pieces, so only what reads on counts: the
+        same kind of passage, about the same picture, and not on an earlier page.
+        """
+        present, wanted = set(), {}
+        for c in chunks:
+            m = c.metadata
+            present.add((m.doc_id, m.chunk_size_tier, m.chunk_index, m.content_type))
+            if c.original is None and m.doc_id not in SYNTHETIC and m.chunk_size_tier not in ("summary", "table_row"):
+                after = window or (2 if m.chunk_size_tier == "small" else 1)
+                for index in range(max(0, m.chunk_index - (window or 1)), m.chunk_index + after + 1):
+                    if index != m.chunk_index:
+                        wanted.setdefault((m.doc_id, m.chunk_size_tier), {}).setdefault(index, []).append(c)
+
+        def reads_on(hit, other):
+            if (hit.content_type, hit.figure_id) != (other.content_type, other.figure_id):
+                return False
+            first, then = (hit, other) if hit.chunk_index < other.chunk_index else (other, hit)
+            return first.page is None or then.page is None or (then.page_end or then.page) >= (first.page_end or first.page)
+
+        found = []
+        for (doc_id, tier), hits in wanted.items():
+            where = (f"doc_id = '{doc_id.replace(chr(39), chr(39) * 2)}' AND chunk_size_tier = '{tier}' "
+                     f"AND chunk_index IN ({', '.join(map(str, sorted(hits)))})")
+            for c in self._results_to_chunks(self.table.search().where(where).limit(None).to_list()):
+                m = c.metadata
+                beside = [h.score for h in hits[m.chunk_index] if reads_on(h.metadata, m)]
+                if beside and (m.doc_id, m.chunk_size_tier, m.chunk_index, m.content_type) not in present:
+                    found.append(c.model_copy(update={"score": max(beside), "beside": True}))
+        return found
+
     def expand_window(self, chunks: list[RetrievedChunk], window: int = 3) -> list[RetrievedChunk]:
-        """Pull neighboring chunks from the same document and tier."""
-        if not chunks:
+        """Add the neighbouring passages as matches of their own, to be ranked with the others."""
+        try:
+            added = [c.model_copy(update={"score": 0.4, "beside": False}) for c in self.neighbours(chunks, window)]
+        except Exception as e:
+            logger.warning(f"The passages beside those found could not be read: {e}")
             return chunks
-
-        # Detect the dominant tier from input chunks to stay consistent
-        tier_counts: dict[str, int] = {}
-        for c in chunks:
-            t = c.metadata.chunk_size_tier
-            tier_counts[t] = tier_counts.get(t, 0) + 1
-        dominant_tier = max(tier_counts, key=tier_counts.get) if tier_counts else "medium"
-
-        # Collect doc_ids that need expansion
-        doc_chunk_map: dict[str, set[int]] = {}
-        existing = set()
-        for c in chunks:
-            key = (c.metadata.doc_id, c.metadata.chunk_index)
-            existing.add(key)
-            # Dedicated figure chunks already carry their preceding/following
-            # paragraphs. Their synthetic index is not a body-text neighbor.
-            if c.metadata.content_type == "figure":
-                continue
-            doc_chunk_map.setdefault(c.metadata.doc_id, set()).add(c.metadata.chunk_index)
-
-        # Calculate needed neighbor indexes
-        needed_by_doc: dict[str, set[int]] = {}
-        for doc_id, indexes in doc_chunk_map.items():
-            for idx in indexes:
-                for offset in range(-window, window + 1):
-                    neighbor = idx + offset
-                    if neighbor >= 0 and (doc_id, neighbor) not in existing:
-                        needed_by_doc.setdefault(doc_id, set()).add(neighbor)
-
-        if not needed_by_doc:
-            return chunks
-
-        # Batch fetch per document
-        new_chunks = []
-        for doc_id, needed_indexes in needed_by_doc.items():
-            idx_list = ", ".join(str(i) for i in needed_indexes)
-            try:
-                results = (
-                    self.table.search()
-                    .where(f"doc_id = '{doc_id}' AND chunk_index IN ({idx_list}) AND chunk_size_tier = '{dominant_tier}'")
-                    .limit(len(needed_indexes))
-                    .to_list()
-                )
-                for row in results:
-                    meta = ChunkMetadata(
-                        doc_id=row["doc_id"], filename=row["filename"],
-                        doc_type=row["doc_type"], chunk_index=row["chunk_index"],
-                        start_char=row.get("start_char", 0), acl_groups=row["acl_groups"],
-                        category=row.get("category", ""), page=row.get("page"),
-                        speaker=row.get("speaker"), utterance_type=row.get("utterance_type"),
-                        content_type=row.get("content_type") or "text",
-                        figure_id=row.get("figure_id"), figure_kind=row.get("figure_kind"),
-                        body_index=row.get("body_index"), section_title=row.get("section_title"),
-                        caption=row.get("caption"), source_locator=row.get("source_locator"),
-                        slide=row.get("slide"),
-                section_id=row.get("section_id") or "", section_path=row.get("section_path") or "",
-                evidence_role=row.get("evidence_role") or "",
-                    )
-                    new_chunks.append(RetrievedChunk(text=row["text"], score=0.4, metadata=meta))
-            except Exception as e:
-                logger.debug(f"Window expansion for {doc_id}: {e}")
-
-        if new_chunks:
-            logger.info(f"Window expansion: added {len(new_chunks)} neighbor chunks")
-
-        all_chunks = chunks + new_chunks
-        all_chunks.sort(key=lambda c: (c.metadata.doc_id, c.metadata.chunk_index))
-        return all_chunks
+        logger.info(f"Window expansion: added {len(added)} neighbor chunks")
+        return sorted(chunks + added, key=lambda c: (c.metadata.doc_id, c.metadata.chunk_index))
 
     def expand_figure_source_pages(self, chunks, user_groups, doc_ids, max_chars=16000):
         """Recover original prose around PDF figure hits for technical answers.
@@ -544,6 +549,23 @@ class VectorStore:
     def delete_by_doc_id(self, doc_id: str) -> None:
         """Delete all chunks for a given document."""
         self.table.delete(f"doc_id = '{doc_id}'")
+
+    def replace_document(self, doc_id: str, staged_id: str, groups: list[str], category: str) -> None:
+        """Swap a document's passages for those stored under ``staged_id``, in one step.
+
+        A search finds either all of the earlier passages or all of the new ones.
+        """
+        def of(value):
+            return "doc_id = '" + value.replace("'", "''") + "'"
+        schema = self.table.schema
+        rows = self.table.search().where(of(staged_id)).select(schema.names).limit(None).to_arrow().select(schema.names)
+        if not set(rows["chunk_size_tier"].to_pylist()) - {"summary"}:
+            raise ValueError("No text was found in it.")
+        for name, value in (("doc_id", doc_id), ("acl_groups", list(groups)), ("category", category)):
+            kind = schema.field(name).type
+            rows = rows.set_column(schema.names.index(name), schema.field(name), pa.array([value] * len(rows), kind))
+        (self.table.merge_insert("id").when_matched_update_all()
+         .when_not_matched_by_source_delete(of(doc_id)).execute(rows))
 
     def optimize(self) -> None:
         """Compact files and clean up old versions."""

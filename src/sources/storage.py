@@ -85,6 +85,19 @@ class OriginalStore:
             stream.close()
             raise
 
+    def kept(self, doc_id, revision):
+        """Whether there is an original, without reading it."""
+        try:
+            return (self._directory(doc_id, revision) / (revision + ".blob")).is_file()
+        except (FileNotFoundError, TypeError, ValueError):
+            return False
+
+    def copy(self, doc_id, revision, target):
+        """Write the verified original to ``target``, for a program that needs a file."""
+        stream, _ = self.open_verified(doc_id, revision)
+        with stream, Path(target).open("wb") as out:
+            shutil.copyfileobj(stream, out)
+
     def retain(self, path, doc_id, revision, filename=""):
         """Also used for administrator backfill: bytes must match catalog SHA-256."""
         if self.root is None or (

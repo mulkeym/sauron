@@ -219,6 +219,57 @@ def test_execute_allows_cte_referencing_allowed_table():
     assert len(rows) >= 1  # CTE alias "hi" is allowed; the real table is in the allowlist
 
 
+def _con_with_a_table_the_user_may_not_read():
+    con = duckdb.connect()
+    con.execute("CREATE TABLE plan AS SELECT 'Example-1' AS site, 10 AS speed")
+    con.execute("CREATE TABLE hidden AS SELECT 'Example-9' AS site, 90 AS speed")
+    return con
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM (SELECT 1) x, hidden",
+    "SELECT * FROM plan, (SELECT 2) y, hidden",
+    "SELECT * FROM/**/hidden",
+    "SELECT (SELECT max(speed) FROM hidden) FROM plan",
+    "SELECT * FROM plan POSITIONAL JOIN hidden",
+    # A name defined inside the query doesn't open the real table of that name.
+    "SELECT h.* FROM (WITH hidden AS (SELECT 1 a) SELECT * FROM hidden) x, hidden h",
+    "SELECT h.* FROM (WITH hidden AS (SELECT 1 a) SELECT * FROM hidden) x, main.hidden h",
+    "WITH hidden AS (SELECT * FROM hidden) SELECT * FROM hidden",
+    # Functions and commands that read a table, or list the tables, by name.
+    "SELECT * FROM query('SELECT * FROM hidden')",
+    "SELECT * FROM query_table('hidden')",
+    "SELECT * FROM duckdb_tables()",
+    "SELECT * FROM (SHOW TABLES)",
+    "SELECT * FROM (DESCRIBE hidden)",
+    "SELECT * FROM (SUMMARIZE hidden)",
+    "SELECT * FROM (PIVOT hidden ON site USING sum(speed))",
+    "SELECT * FROM information_schema.tables",
+    "SELECT * FROM sqlite_master",
+    "SELECT * FROM (WITH sqlite_master AS (SELECT 1 a) SELECT * FROM sqlite_master) x, sqlite_master",
+])
+def test_execute_reads_only_the_allowed_tables(sql):
+    with pytest.raises(ValueError):
+        execute_duckdb_sql(_con_with_a_table_the_user_may_not_read(), sql, allowed_tables={"plan"})
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT 'plan' AS source, site, speed FROM plan UNION ALL SELECT 'plan' AS source, site, speed FROM plan",
+    "SELECT EXTRACT(year FROM DATE '2026-01-01') AS y, site FROM plan",
+    "SELECT p.site FROM PLAN p JOIN plan q ON p.site = q.site, (SELECT 1) z",
+    "WITH a AS (SELECT * FROM plan), b AS (SELECT * FROM a) SELECT * FROM b WHERE speed IN (SELECT speed FROM a)",
+    "WITH RECURSIVE n AS (SELECT 1 i UNION ALL SELECT i + 1 FROM n WHERE i < 3) SELECT i, site FROM n, plan",
+    "SELECT * FROM plan, range(2) r, (VALUES (1), (2)) v",
+])
+def test_execute_accepts_any_query_on_the_allowed_tables(sql):
+    assert execute_duckdb_sql(_con_with_a_table_the_user_may_not_read(), sql, allowed_tables={"plan"})
+
+
+def test_execute_says_what_is_wrong_with_a_query_that_cannot_be_read():
+    with pytest.raises(Exception, match="(?i)syntax error"):
+        execute_duckdb_sql(_con_with_a_table_the_user_may_not_read(), "SELECT site FROM plan WHERE", allowed_tables={"plan"})
+
+
 @pytest.mark.parametrize("bad_sql", [
     "SELECT * FROM read_csv('/etc/hostname')",
     "SELECT * FROM read_parquet('/tmp/x.parquet')",

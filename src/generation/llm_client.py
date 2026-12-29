@@ -1,6 +1,8 @@
+import asyncio
 import json
 import logging
 import re
+import threading
 import uuid
 import time
 from contextlib import contextmanager
@@ -9,12 +11,14 @@ from contextvars import ContextVar
 import requests
 
 from src.config import settings
+from src.generation.accepted_settings import OPTIONAL, THINKING_HINT, AcceptedSettings, left_out
 from src.generation.http_deadline import post_json
 
 logger = logging.getLogger(__name__)
 
 _llm_session_id: ContextVar[str | None] = ContextVar("llm_session_id", default=None)
 _llm_agent_id: ContextVar[str | None] = ContextVar("llm_agent_id", default=None)
+_cancelled: ContextVar[threading.Event | None] = ContextVar("llm_cancelled", default=None)
 
 _SESSION_HEADER_PRECEDENCE = (
     "x-switchyard-session-id",
@@ -88,6 +92,24 @@ def llm_session(*, headers=None, agent_id: str | None = None, session_id: str | 
                 pass
 
 
+@contextmanager
+def stop_model_calls_on_cancel():
+    """Refuse new model calls for this request once its task is cancelled.
+
+    A step running in a worker thread can't be interrupted. Without this it
+    would go on to make its remaining calls for an answer nobody is waiting for.
+    """
+    cancelled = threading.Event()
+    token = _cancelled.set(cancelled)
+    try:
+        yield
+    except asyncio.CancelledError:
+        cancelled.set()
+        raise
+    finally:
+        _cancelled.reset(token)
+
+
 def outbound_llm_headers() -> dict[str, str]:
     """Headers to attach on a bound LLM call. Empty when no session is active."""
     sid = _llm_session_id.get()
@@ -119,8 +141,18 @@ class LLMTimeoutError(LLMError):
     A deadline failure is not automatically retried."""
 
 
+class LLMOutputLimitError(LLMError):
+    """The model used its whole output allowance before finishing."""
+
+
 class LLMConnectionError(LLMError):
     """Could not reach the LLM endpoint. Transient — worth retrying."""
+
+
+# Replies from a server that is busy or restarting. A 504 is not one of them: the
+# model was already too slow once, and asking again would double the wait.
+TEMPORARY_STATUS = {429, 502, 503, 529}
+RETRY_DELAYS = (1, 3, 8)  # seconds before each further attempt
 
 
 # OpenAI reasoning models (o-series, gpt-5 family) speak a stricter dialect of the
@@ -144,7 +176,8 @@ def _is_openai_endpoint(base_url: str) -> bool:
 
 
 def _build_payload(messages: list, model: str, temperature: float, max_tokens: int,
-                   *, thinking: bool = False, stream: bool = False, reasoning_mode: str | None = None) -> dict:
+                   *, thinking: bool = False, stream: bool = False, reasoning_mode: str | None = None,
+                   base_url: str | None = None, effort: str | None = None) -> dict:
     """Build a chat-completions payload adapted to the target model/endpoint.
 
     Standard models (gpt-4*, vLLM/Gemma) keep the historical fields. Reasoning
@@ -161,13 +194,16 @@ def _build_payload(messages: list, model: str, temperature: float, max_tokens: i
         payload["temperature"] = temperature
         payload["max_tokens"] = max_tokens
         payload["seed"] = settings.llm_seed
+    effort = effort or settings.llm_reasoning_effort
+    if effort != "default":
+        payload["reasoning_effort"] = effort
 
     from src.generation.reasoning import reasoning_parameters, ReasoningConfigurationError
     if reasoning_mode not in {None, "default", "enabled", "disabled"}:
         raise LLMError("Invalid reasoning mode")
     if reasoning_mode in {"enabled", "disabled"} or thinking:
         try:
-            payload.update(reasoning_parameters(reasoning_mode != "disabled", model=model))
+            payload.update(reasoning_parameters(reasoning_mode != "disabled", model=model, base_url=base_url))
         except ReasoningConfigurationError as exc:
             if reasoning_mode in {"enabled", "disabled"}:
                 raise LLMError(str(exc)) from exc
@@ -178,15 +214,116 @@ def _build_payload(messages: list, model: str, temperature: float, max_tokens: i
     return payload
 
 
+def _wait_to_retry(delays, deadline: float, asked: str | None = None) -> bool:
+    """Wait before the next attempt. False if there is none, or no time left for it.
+    ``asked`` is the server's own Retry-After, used when it is the longer wait."""
+    delay = next(delays, None)
+    if delay is None:
+        return False
+    try:
+        delay = max(delay, float(asked))
+    except (TypeError, ValueError):
+        pass
+    if time.monotonic() + delay >= deadline:
+        return False
+    logger.warning("Model server is busy or unreachable; asking again in %ss", delay)
+    cancelled = _cancelled.get()
+    if cancelled is None:
+        time.sleep(delay)
+    elif cancelled.wait(delay):
+        raise LLMError("The request was cancelled")
+    return True
+
+
+def _send_accepted(payload: dict, send, *, deadline: float, base_url: str | None = None, optional=OPTIONAL,
+                   retry: bool = True):
+    """Send a request, asking again without any optional setting the model refuses,
+    and after a short wait if the server is only busy. Any other error is raised as it came."""
+    request = AcceptedSettings(payload, model=payload["model"], base_url=base_url, optional=optional)
+    delays = iter(RETRY_DELAYS if retry else ())
+    while True:
+        try:
+            resp = send(request.payload)
+            resp.raise_for_status()
+        except requests.HTTPError as e:
+            refusal = e.response
+            if refusal is None:
+                raise
+            if request.leave_out(refusal.status_code, refusal.text):
+                continue
+            if refusal.status_code not in TEMPORARY_STATUS or not _wait_to_retry(
+                    delays, deadline, refusal.headers.get("Retry-After")):
+                raise
+            continue
+        except requests.Timeout:  # a connect timeout is also a ConnectionError
+            raise
+        except requests.ConnectionError:
+            if not _wait_to_retry(delays, deadline):
+                raise
+            continue
+        request.remember()
+        return resp
+
+
+def _http_error(error: requests.HTTPError, payload: dict, label: str) -> LLMError:
+    """A server that stayed busy counts as unreachable, so callers may try again later."""
+    kind = LLMConnectionError if error.response is not None and error.response.status_code in TEMPORARY_STATUS else LLMError
+    return kind(f"{label}: {_http_error_detail(error, payload)}")
+
+
+def _http_error_detail(error: requests.HTTPError, payload: dict) -> str:
+    """The server's own explanation. For OpenAI a 400 names the exact offending
+    parameter, which the bare HTTPError status line omits."""
+    body = error.response.text[:500] if error.response is not None else ""
+    detail = f"{error}" + (f"; body: {body}" if body else "")
+    for field, label in (("reasoning_effort", "Thinking level"), ("chat_template_kwargs", "Reasoning (thinking)")):
+        if field in payload and field in body:
+            detail += f". Set {label} to Provider default in Settings > Models, or choose another model."
+    return detail
+
+
+def check_model(base_url: str, api_key: str, model: str) -> list[str]:
+    """Ask a model for one word, the same way a question would.
+
+    Returns the names of the settings left out for it. Raises LLMError if questions
+    would fail too. Reaching the token limit counts as working: some models are
+    still thinking by then.
+    """
+    payload = _build_payload([{"role": "user", "content": "Reply with the word ready."}], model, 0.0, 64,
+                             reasoning_mode=settings.llm_answer_thinking, base_url=base_url)
+    timeout = min(60, settings.vllm_request_timeout)
+    try:
+        resp = _send_accepted(payload, lambda accepted: post_json(
+            f"{base_url}/chat/completions", json=accepted, timeout=timeout, verify=settings.ssl_verify,
+            headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
+        ), deadline=time.monotonic() + timeout, base_url=base_url, retry=False)
+        response = resp.json()
+    except requests.Timeout:
+        raise LLMTimeoutError(f"No answer within {timeout} seconds") from None
+    except requests.HTTPError as e:
+        raise LLMError(_http_error_detail(e, payload)) from e
+    except requests.exceptions.JSONDecodeError as e:
+        raise LLMError("The server's reply was not valid JSON") from e
+    except requests.RequestException as e:
+        raise LLMConnectionError(str(e)) from e
+    if not isinstance(response, dict) or response.get("error") or not response.get("choices"):
+        raise LLMError(f"The server returned no answer: {str(response)[:500]}")
+    return left_out(model, base_url)
+
+
 def _call_llm(messages: list, model: str, temperature: float, max_tokens: int,
-              *, thinking: bool = False, reasoning_mode: str | None = None) -> str:
+              *, thinking: bool = False, reasoning_mode: str | None = None, effort: str | None = None,
+              on_text=None) -> str:
     """Call the configured endpoint. ``thinking`` is the legacy SQL hint;
-    explicit answer ``reasoning_mode`` uses the caller's unchanged token budget."""
+    explicit answer ``reasoning_mode`` uses the caller's unchanged token budget.
+    ``effort`` replaces the configured thinking level for this call. ``on_text``
+    is given the text while it is written, and None whenever the model starts over."""
     if thinking:
-        max_tokens = settings.sql_thinking_max_tokens
+        max_tokens = max(max_tokens, settings.sql_thinking_max_tokens)
     logger.info(f"LLM call: model={model}, temperature={temperature}, max_tokens={max_tokens}, thinking={thinking}, answer_reasoning={reasoning_mode or 'default'}")
 
-    payload = _build_payload(messages, model, temperature, max_tokens, thinking=thinking, reasoning_mode=reasoning_mode)
+    payload = _build_payload(messages, model, temperature, max_tokens, thinking=thinking, reasoning_mode=reasoning_mode,
+                             effort=effort, stream=on_text is not None)
 
     headers = _request_headers()
 
@@ -194,27 +331,55 @@ def _call_llm(messages: list, model: str, temperature: float, max_tokens: int,
     deadline = started + settings.vllm_request_timeout
     call_id = uuid.uuid4().hex[:10]
     logger.info("Model request %s started; total deadline=%ss", call_id, settings.vllm_request_timeout)
-    try:
+
+    cancelled = _cancelled.get()
+
+    def stop_if_cancelled():
+        if cancelled is not None and cancelled.is_set():
+            raise LLMError("The request was cancelled")
+
+    def watch() -> dict:
+        """How to follow one attempt while it is written."""
+        if on_text is None:
+            return {}
+        from src.generation.reasoning import FinalTextFilter
+        final_channel = FinalTextFilter()
+        on_text(None)
+
+        def on_delta(delta):
+            stop_if_cancelled()
+            content = delta.get("content")
+            visible = final_channel.feed(content) if isinstance(content, str) else ""
+            if visible:
+                on_text(visible)
+        return {"on_delta": on_delta}
+
+    def send(accepted):
         for attempt in range(2):
+            stop_if_cancelled()
             try:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise requests.Timeout()
-                resp = post_json(
+                return post_json(
                     f'{settings.vllm_base_url}/chat/completions',
-                    json=payload,
+                    json=accepted,
                     headers=headers,
                     timeout=remaining,
                     verify=settings.ssl_verify,
+                    **watch(),
                 )
-                break
             except requests.exceptions.ChunkedEncodingError as e:
                 # The provider closed an incomplete HTTP response. Discard it;
                 # retry the same request once, never parse partial model output.
                 if attempt:
                     raise LLMConnectionError("LLM response ended prematurely after one transport retry") from e
                 logger.warning("LLM response ended prematurely; retrying transport once")
-        resp.raise_for_status()
+
+    try:
+        # Without an explicit choice, a thinking control is only the SQL hint.
+        explicit = reasoning_mode in {"enabled", "disabled"}
+        resp = _send_accepted(payload, send, deadline=deadline, optional=OPTIONAL if explicit else THINKING_HINT)
         response = resp.json()
     except requests.Timeout:
         logger.warning("Model request %s timed out after %.1fs", call_id, time.monotonic() - started)
@@ -222,15 +387,7 @@ def _call_llm(messages: list, model: str, temperature: float, max_tokens: int,
     except requests.ConnectionError as e:
         raise LLMConnectionError(f"LLM connection failed: {e}")
     except requests.HTTPError as e:
-        # Surface the endpoint's response body — for OpenAI a 400 names the exact
-        # offending parameter (e.g. "Unsupported parameter: max_tokens"), which the
-        # bare HTTPError status line omits.
-        body = ""
-        try:
-            body = resp.text[:500]
-        except Exception:
-            pass
-        raise LLMError(f"LLM HTTP error: {e}" + (f"; body: {body}" if body else ""))
+        raise _http_error(e, payload, "LLM HTTP error") from e
     except json.JSONDecodeError as e:
         raise LLMError("LLM endpoint returned invalid JSON.") from e
 
@@ -248,7 +405,10 @@ def _call_llm(messages: list, model: str, temperature: float, max_tokens: int,
     from src.generation.reasoning import final_text
     choice = response['choices'][0]
     if choice.get('finish_reason') == 'length':
-        raise LLMError('LLM output token budget exhausted before completion; increase the answer output limit.')
+        raise LLMOutputLimitError(
+            f'LLM output token budget exhausted before completion: the model used all {max_tokens} output tokens, '
+            'most likely by thinking too long. Set Thinking level to Low in Settings > Models, choose another '
+            'model, or increase the answer output limit.')
     content = final_text(choice.get('message', {}).get('content'))
     if not content:
         raise LLMError('LLM returned no final answer; reasoning text is not an answer.')
@@ -283,15 +443,14 @@ def generate_stream(system_prompt, user_prompt, temperature=0.1, max_tokens=2048
     else:
         headers = _request_headers()
 
-    resp = requests.post(
+    resp = _send_accepted(payload, lambda accepted: requests.post(
         f'{settings.vllm_base_url}/chat/completions',
-        json=payload,
+        json=accepted,
         headers=headers,
         stream=True,
         timeout=settings.vllm_request_timeout,
         verify=settings.ssl_verify,
-    )
-    resp.raise_for_status()
+    ), deadline=time.monotonic() + settings.vllm_request_timeout)
 
     from src.generation.reasoning import FinalTextFilter
     parser = FinalTextFilter()
@@ -324,7 +483,7 @@ def generate_stream(system_prompt, user_prompt, temperature=0.1, max_tokens=2048
             emitted = emitted or bool(tail.strip())
             yield tail
         if finish_reason == 'length':
-            raise LLMError('LLM output token budget exhausted before completion.')
+            raise LLMOutputLimitError('LLM output token budget exhausted before completion.')
         if not emitted:
             raise LLMError('LLM returned no final answer; reasoning text is not an answer.')
     finally:
@@ -333,19 +492,71 @@ def generate_stream(system_prompt, user_prompt, temperature=0.1, max_tokens=2048
             close()
 
 
-def generate(system_prompt, user_prompt, temperature=0.1, max_tokens=2048, *, thinking=False, reasoning_mode=None):
-    """Generate text using the LLM. ``thinking`` enables model reasoning for this call."""
-    original_content = _call_llm(
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        model=settings.vllm_model_name,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        thinking=thinking,
-        **({"reasoning_mode": reasoning_mode} if reasoning_mode is not None else {}),
-    )
+def generate(system_prompt, user_prompt, temperature=0.1, max_tokens=2048, *, thinking=False, reasoning_mode=None,
+             extend=True, full_first=False, on_text=None):
+    """Generate text using the LLM. ``thinking`` enables model reasoning for this call.
+    ``on_text`` follows the text while it is written; see ``_call_llm``.
+
+    A model that thinks before it replies can pass a short step's ``max_tokens``. It is
+    then asked once more with the full output limit, unless ``extend`` is off. If it fills
+    that too, it is asked a last time to think less: some models now and then think
+    without end, and answer the same question at a low level.
+
+    ``full_first`` is for steps with long results: it starts with the full output limit,
+    and uses ``max_tokens`` only if the model has no room for that much."""
+    full = settings.llm_max_output_tokens
+
+    def call(limit, **changes):
+        return _call_llm(
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            model=settings.vllm_model_name,
+            temperature=temperature,
+            max_tokens=limit,
+            thinking=thinking,
+            **({"reasoning_mode": reasoning_mode} if reasoning_mode is not None else {}),
+            **({"on_text": on_text} if on_text is not None else {}),
+            **changes,
+        )
+
+    def call_in_full():
+        try:
+            return call(max(full, max_tokens))
+        except LLMOutputLimitError as limit:
+            if settings.llm_reasoning_effort == "low" or reasoning_mode == "disabled":
+                raise
+            logger.warning("The model used its full output limit; asking again at a low thinking level")
+            try:
+                return call(max(full, max_tokens), effort="low")
+            except LLMConnectionError:
+                raise
+            except LLMError as e:
+                if isinstance(e.__cause__, requests.HTTPError):
+                    raise limit from e  # it has no thinking levels, which nobody asked for
+                raise
+
+    if not extend:
+        original_content = call(max_tokens)
+    elif max_tokens >= full:
+        original_content = call_in_full()
+    elif full_first:
+        try:
+            original_content = call_in_full()
+        except (LLMConnectionError, LLMOutputLimitError):
+            raise
+        except LLMError as e:
+            if not isinstance(e.__cause__, requests.HTTPError):
+                raise
+            logger.warning("The model refused %s output tokens; asking again with %s", full, max_tokens)
+            original_content = call(max_tokens)
+    else:
+        try:
+            original_content = call(max_tokens)
+        except LLMOutputLimitError:
+            logger.warning("The model needed more than %s output tokens; asking again with %s", max_tokens, full)
+            original_content = call_in_full()
 
     from src.generation.reasoning import final_text
     content = final_text(original_content)
@@ -394,30 +605,24 @@ def generate_vision(
 
     req_timeout = timeout if timeout is not None else settings.vllm_request_timeout
     try:
-        resp = post_json(
+        resp = _send_accepted(payload, lambda accepted: post_json(
             f"{settings.vllm_base_url}/chat/completions",
-            json=payload,
+            json=accepted,
             headers=headers,
             timeout=req_timeout,
             verify=settings.ssl_verify,
-        )
-        resp.raise_for_status()
+        ), deadline=time.monotonic() + req_timeout)
         response = resp.json()
     except requests.Timeout:
         raise LLMTimeoutError(f"Vision LLM request timed out after {req_timeout}s")
     except requests.ConnectionError as e:
         raise LLMConnectionError(f"Vision LLM connection failed: {e}")
     except requests.HTTPError as e:
-        body = ""
-        try:
-            body = e.response.text[:500] if e.response is not None else ""
-        except Exception:
-            pass
-        raise LLMError(f"Vision LLM HTTP error: {e} {body}") from e
+        raise _http_error(e, payload, "Vision LLM HTTP error") from e
 
     try:
         if response["choices"][0].get("finish_reason") == "length":
-            raise LLMError("Vision LLM output token budget exhausted before completion.")
+            raise LLMOutputLimitError("Vision LLM output token budget exhausted before completion.")
         original_content = response["choices"][0]["message"]["content"] or ""
     except (KeyError, IndexError, TypeError) as e:
         raise LLMError("Vision LLM returned an unexpected response structure.") from e

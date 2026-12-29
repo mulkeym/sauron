@@ -54,6 +54,7 @@ def search_documents(
                 "doc_id": chunk.metadata.doc_id,
                 "doc_type": chunk.metadata.doc_type,
                 "page": chunk.metadata.page,
+                "page_end": chunk.metadata.page_end,
                 "relevance": chunk.score,
                 "content_type": chunk.metadata.content_type,
                 "figure_id": chunk.metadata.figure_id,
@@ -66,6 +67,15 @@ def search_documents(
     return results
 
 
+async def _usable_schemas(user_groups, schema_registry, metadata_store):
+    """Tables these groups can use, without those of documents they can't use right now."""
+    from src.retrieval.query_scope import scoped_schemas
+    state = {"user_groups": user_groups}
+    if metadata_store is not None:
+        state["allowed_doc_ids"] = [d.doc_id for d in await metadata_store.list_documents(user_groups)]
+    return scoped_schemas(schema_registry, state)
+
+
 async def query_database(
     question: str,
     user_groups: list[str],
@@ -73,8 +83,8 @@ async def query_database(
     vector_store=None,
     metadata_store=None,
 ) -> dict:
-    schema_prompt = schema_registry.schemas_to_prompt(user_groups)
-    if schema_prompt == "No database schemas available." or not schema_registry.list_for_user(user_groups):
+    schemas = await _usable_schemas(user_groups, schema_registry, metadata_store)
+    if not schemas:
         # No database schemas — fall back to document search via the RAG agent
         if vector_store:
             from src.mcp.tools_high import ask
@@ -95,6 +105,7 @@ async def query_database(
             }
         return {"sql": "", "results": [], "error": "No database schemas available for your groups."}
 
+    schema_prompt = schema_registry.schemas_to_prompt(user_groups, schemas)
     user_prompt = f"Schema:\n{schema_prompt}\n\nQuestion: {question}"
     sql_raw = generate(system_prompt=SQL_SYSTEM_PROMPT, user_prompt=user_prompt)
 
@@ -102,8 +113,7 @@ async def query_database(
     sql = re.sub(r"```(?:sql)?\s*", "", sql_raw, flags=re.IGNORECASE).replace("```", "").strip()
 
     # Determine which database to run against
-    schemas = schema_registry.list_for_user(user_groups)
-    db_name = schemas[0].database if schemas else None
+    db_name = schemas[0].database
     db_registry = settings.database_registry
     database_url = db_registry.get(db_name, "") if db_name else ""
 
@@ -125,7 +135,7 @@ def lookup_document(doc_id: str, user_groups: list[str], vector_store,
         from src.api.routes_ingest import get_metadata_store
         metadata_store = get_metadata_store()
     async def resolve():
-        docs = await metadata_store.list_documents(None if "ALL" in user_groups else user_groups)
+        docs = await metadata_store.list_documents(user_groups)
         # Check again at this boundary so even a stale vector ACL cannot grant access.
         docs = [d for d in docs if "ALL" in user_groups or set(user_groups).intersection(d.acl_groups)]
         exact = [d for d in docs if d.doc_id == doc_id]
@@ -205,13 +215,12 @@ def list_documents_in_category(
     user_groups: list[str],
     metadata_store,
 ) -> list[dict]:
-    filter_groups = None if "ALL" in user_groups else user_groups
     try:
-        docs = asyncio.run(metadata_store.list_documents(filter_groups))
+        docs = asyncio.run(metadata_store.list_documents(user_groups))
     except RuntimeError:
         import concurrent.futures
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(asyncio.run, metadata_store.list_documents(filter_groups))
+            future = executor.submit(asyncio.run, metadata_store.list_documents(user_groups))
             docs = future.result()
 
     matching = [d for d in docs if (d.category or "uncategorized") == category]
@@ -250,15 +259,13 @@ def list_sources(
     user_groups: list[str],
     metadata_store,
 ) -> list[dict]:
-    # Pass None to list_documents when ALL access (skip ACL filtering)
-    filter_groups = None if "ALL" in user_groups else user_groups
     try:
-        docs = asyncio.run(metadata_store.list_documents(filter_groups))
+        docs = asyncio.run(metadata_store.list_documents(user_groups))
     except RuntimeError:
         import concurrent.futures
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
             future = executor.submit(
-                asyncio.run, metadata_store.list_documents(filter_groups)
+                asyncio.run, metadata_store.list_documents(user_groups)
             )
             docs = future.result()
 

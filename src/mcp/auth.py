@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from urllib.parse import unquote
 
 import jwt
 
@@ -32,8 +33,13 @@ def _normalise_headers(headers: dict) -> dict[str, str]:
 
 
 def _parse_groups(value: str) -> list[str]:
-    """Parse OpenWebUI's comma-separated group-name template safely."""
-    return list(dict.fromkeys(group.strip() for group in value.split(",") if group.strip()))
+    """Parse OpenWebUI's comma-separated group-name template safely.
+
+    OpenWebUI joins the names with commas, then percent-encodes non-ASCII
+    characters. Split first so an encoded comma cannot add a group.
+    """
+    names = (unquote(group).strip() for group in value.split(","))
+    return list(dict.fromkeys(name for name in names if name))
 
 
 def _openwebui_groups(headers: dict[str, str]) -> list[str]:

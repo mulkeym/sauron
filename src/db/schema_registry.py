@@ -33,11 +33,16 @@ class SchemaRegistry:
     def get_schema(self, database: str, table: str) -> TableSchema | None:
         return self._schemas.get(f"{database}.{table}")
 
+    def list_all(self) -> list[TableSchema]:
+        return list(self._schemas.values())
+
     def list_for_user(self, user_groups: list[str]) -> list[TableSchema]:
         return [s for s in self._schemas.values() if any(g in s.acl_groups for g in user_groups)]
 
-    def schemas_to_prompt(self, user_groups: list[str]) -> str:
-        schemas = self.list_for_user(user_groups)
+    def schemas_to_prompt(self, user_groups: list[str], schemas: list[TableSchema] | None = None) -> str:
+        """Describe ``schemas``, or every table these groups can use."""
+        if schemas is None:
+            schemas = self.list_for_user(user_groups)
         if not schemas:
             return "No database schemas available."
         parts = []

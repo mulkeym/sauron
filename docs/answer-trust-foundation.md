@@ -85,3 +85,32 @@ a generated description, or a fenced generated code block does not qualify.
 This avoids rejecting a documented filename pattern simply because the model
 formatted it with backticks instead of quotation marks. Literal support and
 citation validation do not certify semantic entailment of every generated step.
+
+Models also put quotation marks around headings, labels and phrases whose capital
+letters or punctuation they changed. Rejecting the whole answer for that lost good
+answers, so such a phrase loses its quotation marks and stays as cited prose, which
+claims no more than the text around it. This applies only when the words, numbers and
+their order match one of these:
+
+- an original passage cited in the same paragraph, or the summary of its document
+- the filename, heading, caption or page of a supplied source
+- the user's question
+- for a label of up to three words, any supplied original passage
+
+Models also name the wrong passage for a quotation that is exact. When another supplied
+passage of the same document holds those words, that passage's citation is added beside
+the quotation, and the answer's own citation stays. A short value such as "60 seconds" is
+left out, so it can't borrow a passage about something else. A quotation in a
+paragraph without citations is looked up in the documents the answer cites. A list takes
+its source from the line that introduces it, such as "The diagram shows [1]:".
+
+Documents are cut into passages by length, so an exact sentence can start in one passage
+and end in the next. A quotation may run over up to three passages in a row, as long as
+the model was given all of them, and the answer then cites each. It may also leave out
+what stands between two pages: the page number, together with titles that the document
+repeats elsewhere. Sentences and list items count as text, even if they are repeated.
+
+Changed words, numbers, signs or direction, quotations found only in generated notes,
+and inline code are still rejected. Procedures, commands and direction questions need
+an exact quotation as before. "How do I add a site?" asks for a procedure. "How do the
+sites connect?" asks for an explanation, just like "How does a site connect?".
