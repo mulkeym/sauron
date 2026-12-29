@@ -27,6 +27,11 @@
             <p class="muted">People in any of these groups get answers from this dataset. This covers its documents, the tables in them, and documents you add later.</p>
             {% include "group_choice.html" %}
         </div>
+        <div class="form-group">
+            <strong>Managed by</strong>
+            <p class="muted">People in any of these groups who can also use the dataset may add, replace and delete its documents from Open WebUI. Leave it empty to keep that to administrators.</p>
+            {% with field="managing", chosen=managing, another="Another managing group" %}{% include "group_choice.html" %}{% endwith %}
+        </div>
         {% if own %}
         <div class="form-group">
             <label class="switch-row"><input type="checkbox" name="include_own" value="on"> <span>Also use these groups for the {{ own | length }} document{{ "" if own | length == 1 else "s" }} that {{ "has its" if own | length == 1 else "have their" }} own.</span></label>

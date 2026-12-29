@@ -79,6 +79,7 @@ class MetadataStore:
                 ("dataset_id", "web_connectors", "INTEGER DEFAULT 0"),
                 ("summary", "documents", 'TEXT DEFAULT ""'),
                 ("metadata_tags", "documents", "TEXT DEFAULT '{}'"),
+                ("managing_groups", "datasets", "TEXT DEFAULT '[]'"),
                 ("own_groups", "documents", "BOOLEAN"),  # empty until it is worked out below
             ]
             for col, table, col_type in migrations:

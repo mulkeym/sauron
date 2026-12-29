@@ -27,7 +27,7 @@ document.body.addEventListener('htmx:sendError', showDatasetError);
 function addGroup(button) {
     const box = button.closest('.group-choice');
     const input = box.querySelector('.new-group'), problem = box.querySelector('.new-group-problem');
-    const name = input.value.trim(), all = [...box.querySelectorAll('input[name="groups"]')];
+    const name = input.value.trim(), all = [...box.querySelectorAll('input[type="checkbox"]')];
     problem.textContent = '';
     if (!name) return;
     if (name.includes(',')) { problem.textContent = "Add one group at a time. Commas can't be part of a name."; return; }
@@ -35,7 +35,7 @@ function addGroup(button) {
     let choice = all.find(c => c.value === name);
     if (!choice) {
         const chip = document.createElement('label');
-        choice = Object.assign(document.createElement('input'), {type: 'checkbox', name: 'groups', value: name});
+        choice = Object.assign(document.createElement('input'), {type: 'checkbox', name: box.dataset.field, value: name});
         chip.className = 'checkbox-chip';
         chip.append(choice, ' ' + name);
         box.querySelector('.checkbox-grid').append(chip);

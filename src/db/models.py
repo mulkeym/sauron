@@ -53,6 +53,7 @@ class Dataset(Base):
     description: Mapped[str] = mapped_column(String, default="")
     owner: Mapped[str] = mapped_column(String, default="admin")
     default_acl_groups: Mapped[list] = mapped_column(JSON, default=list)
+    managing_groups: Mapped[list] = mapped_column(JSON, default=list)  # may change its files, if they can read it too
     allowed_categories: Mapped[list] = mapped_column(JSON, default=list)
     active: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(
