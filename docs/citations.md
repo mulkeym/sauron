@@ -2,7 +2,7 @@
 
 Answers show the filename first, followed by available page, slide, section or diagram details. If these are missing, a document passage uses a one-based passage number (`chunk_index + 1`). Derived summaries and database query results are labelled as such; page/section details are never guessed.
 
-Example: `[sdwan-for-gov.pdf — passage 127]`.
+Example: `[deployment-guide.pdf — passage 127]`.
 
 In the admin playground, the reference links to its citation card and opens the supporting passage, including keyboard activation. Existing HTTP(S) source URLs remain available on the card. Other clients receive a Markdown source link when a source URL exists, or a readable bracketed label otherwise. Direct PDF URLs gain a page fragment only when page metadata exists and the source URL has no fragment. No public file/chunk URLs or download credentials are invented.
 

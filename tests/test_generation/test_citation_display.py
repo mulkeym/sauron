@@ -6,7 +6,7 @@ from src.retrieval.models import Citation
 
 def source(**changes):
     return Citation(**{
-        'doc_id': 'd1', 'filename': 'sdwan-for-gov.pdf', 'doc_type': 'pdf',
+        'doc_id': 'd1', 'filename': 'deployment-guide.pdf', 'doc_type': 'pdf',
         'chunk_index': 12, 'page': 7, 'section_title': 'Security and Compliance',
         'snippet': 'FIPS mode is enabled.', 'relevance': .9,
         'evidence_id': 'E6c6a058d49b3', **changes,
@@ -18,7 +18,7 @@ def test_filename_first_repeated_refs_link_to_exact_local_passage_without_mutati
     original = c.model_dump()
     answer = 'FIPS [E6c6a058d49b3]. Encryption [E6c6a058d49b3].'
     rendered = render_citations(answer, [c], local_links=True)
-    assert rendered.count('[sdwan-for-gov.pdf — page 7, Security and Compliance](#citation-1)') == 2
+    assert rendered.count('[deployment-guide.pdf — page 7, Security and Compliance](#citation-1)') == 2
     assert c.model_dump() == original
     assert '[E6c6a058d49b3]' in answer
     assert render_citations(rendered, [c], local_links=True) == rendered
@@ -26,15 +26,15 @@ def test_filename_first_repeated_refs_link_to_exact_local_passage_without_mutati
 
 def test_no_invented_urls_and_fallback_descriptors():
     assert citation_url(source()) == ''
-    assert citation_label(source(page=None, section_title=None)) == 'sdwan-for-gov.pdf — passage 13'
+    assert citation_label(source(page=None, section_title=None)) == 'deployment-guide.pdf — passage 13'
     assert 'derived summary' in citation_label(source(source_kind='derived'))
     assert 'query result' in citation_label(source(source_kind='query_result', page=None, section_title=None))
     assert 'slide 3, diagram' in citation_label(source(page=None, slide=3, figure_id='hidden-hash', section_title=None))
 
 
 def test_a_passage_across_a_page_break_names_both_pages():
-    assert citation_label(source(page=4, page_end=5, section_title=None)) == 'sdwan-for-gov.pdf — pages 4–5'
-    assert citation_label(source(page=4, page_end=4, section_title=None)) == 'sdwan-for-gov.pdf — page 4'
+    assert citation_label(source(page=4, page_end=5, section_title=None)) == 'deployment-guide.pdf — pages 4–5'
+    assert citation_label(source(page=4, page_end=4, section_title=None)) == 'deployment-guide.pdf — page 4'
     opened = citation_url(source(page=4, page_end=5, source_url='https://docs.test/guide.pdf'))
     assert opened == 'https://docs.test/guide.pdf#page=4'
 
@@ -65,7 +65,7 @@ def test_literal_code_existing_links_unknown_ids_and_ordinals():
     c = source()
     literal = '`[E6c6a058d49b3]`\n```text\n[E6c6a058d49b3]\n```\n[Example](https://example.com) [Eunknown]'
     assert render_citations(literal, [c]) == literal
-    assert render_citations('[1]', [source(evidence_id='')]).startswith('[sdwan-for-gov.pdf')
+    assert render_citations('[1]', [source(evidence_id='')]).startswith('[deployment-guide.pdf')
     assert render_citations('[1]', [c]) == '[1]'  # Never reinterpret arbitrary numbers as canonical IDs.
 
 
