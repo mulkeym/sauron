@@ -335,8 +335,10 @@ async def record_document(store, vectors, registry, *, doc_id: str, dataset_id: 
                 await _write_tables(session, tables, {doc_id: groups})
                 await session.commit()
             _share_live(registry, tables, {doc_id: groups})
-        return await store.add_document(doc_id=doc_id, dataset_id=dataset_id, acl_groups=groups,
-                                        own_groups=dataset is not None and inherited is None, **fields)
+        doc = await store.add_document(doc_id=doc_id, dataset_id=dataset_id, acl_groups=groups,
+                                       own_groups=dataset is not None and inherited is None, **fields)
+        await store.add_activity(doc.uploaded_by, "added", doc_id, doc.filename, dataset_id)
+        return doc
 
 
 class DocumentDeleted(RuntimeError):
@@ -347,14 +349,17 @@ class PartlyReplaced(RuntimeError):
     """Reading a document again stopped after some of its content had been replaced."""
 
 
-async def replace_document(store, vectors, registry, *, doc_id: str, staged_id: str, **fields) -> None:
+async def replace_document(store, vectors, registry, *, doc_id: str, staged_id: str, who: str = "admin",
+                           file=None, **fields) -> None:
     """The last step of reading a document again: it gets the content stored under ``staged_id``.
+    ``file`` is its new version, if there is one. That becomes its original.
 
     Until here, people find what it had before. It stays the same document, with the
     groups, category and dataset it has now, whatever they were when the reading began.
     """
     from src.figures.storage import FigureStore
     from src.ingestion.tabular_ingest import replace_tables
+    from src.sources.storage import OriginalStore
     async with _lock:
         doc = await store.get_document(doc_id)
         if doc is None:
@@ -362,8 +367,15 @@ async def replace_document(store, vectors, registry, *, doc_id: str, staged_id: 
         groups = list(doc.acl_groups or [])
         figures = [{k: v for k, v in f.items() if k != "doc_id"} for f in await store.list_figures([staged_id])]
         # Files first: nothing uses the new ones yet. Then the passages, which change all at once or not at all.
-        await asyncio.to_thread(FigureStore().adopt, doc_id, staged_id)
-        await asyncio.to_thread(vectors.replace_document, doc_id, staged_id, groups, doc.category or "")
+        try:
+            if file is not None:
+                await asyncio.to_thread(OriginalStore().retain, file, doc_id, fields["content_hash"], fields["filename"])
+            await asyncio.to_thread(FigureStore().adopt, doc_id, staged_id)
+            await asyncio.to_thread(vectors.replace_document, doc_id, staged_id, groups, doc.category or "")
+        except Exception:
+            if file is not None:
+                await asyncio.to_thread(OriginalStore().keep_only, doc_id, doc.content_hash)
+            raise
         try:
             await replace_tables(doc_id, staged_id, groups, store, registry)
             await store.put_figures(doc_id, figures)
@@ -371,6 +383,10 @@ async def replace_document(store, vectors, registry, *, doc_id: str, staged_id: 
             await store.update_document(doc_id, **fields)
             await asyncio.to_thread(FigureStore().keep_only, doc_id, {
                 asset["key"] for figure in figures for asset in figure.get("assets", {}).values()})
+            if file is not None:
+                await asyncio.to_thread(OriginalStore().keep_only, doc_id, fields["content_hash"])
+            await store.add_activity(who, "read again" if file is None else "replaced", doc_id,
+                                     fields.get("filename", doc.filename), doc.dataset_id)
         except Exception as error:
             raise PartlyReplaced(str(error)) from error
 

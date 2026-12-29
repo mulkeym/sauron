@@ -39,6 +39,9 @@ _FAILURES = [
     (r"memory limit|result exceeds the configured size", "This file needs more memory than Sauron may use for one file.",
      "Split it into smaller files, or ask an administrator."),
     (r"time limit", "Reading this file took too long, so Sauron stopped.", "Split it into smaller files, or ask an administrator."),
+    (r"No text was found", "No text was found in this file.", "Check that it is the right one. If it is a scan, scan it more sharply."),
+    (r"Original exceeds configured storage limit", "This file is larger than the originals Sauron keeps.",
+     "Split it into smaller files, or ask an administrator to raise the limit."),
     (r"original file is missing or damaged", "Sauron no longer has the original of this file.", "Replace it with the file you have."),
 ]
 
@@ -112,10 +115,10 @@ def facts(prepared) -> dict:
             "tables": len(grids), "missing": missing_pages(prepared), "problems": _problems(prepared)}
 
 
-def explain(error, filename: str) -> dict:
+def explain(error, filename: str, repeat: str = "Upload it again") -> dict:
     """Why a file couldn't be read, and what to do. Details for administrators stay in the log."""
     for pattern, why, fix in _FAILURES:
         if re.search(pattern, str(error)):
             return {"why": why.replace("{type}", Path(filename).suffix.lower() or "such"), "fix": fix}
     return {"why": "Something went wrong while Sauron was reading this file.",
-            "fix": "Upload it again. If that fails too, ask an administrator: Sauron's queue shows the reason."}
+            "fix": f"{repeat}. If that fails too, ask an administrator: Sauron's queue shows the reason."}

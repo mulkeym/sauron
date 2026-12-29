@@ -1,5 +1,5 @@
 from __future__ import annotations
-from sqlalchemy import select, delete
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from sqlalchemy import update
@@ -7,7 +7,7 @@ from src.db.models import (
     Base, DocumentRecord, Category, CategoryProposal, Entity, EntityMention,
     EntityMergeProposal, Relationship, AclGroup, Persona, Dataset, WebConnector,
     RegisteredSchema, SchemaHintRecord, ApiApplication, ApiKeyRecord,
-    QueryActivity, FigureAssetRecord, FigureLinkRecord,
+    QueryActivity, FigureAssetRecord, FigureLinkRecord, UploadRecord, DocumentActivity,
 )
 from src.db.schema_registry import TableSchema, ColumnSchema
 from src.db.hint_store import SchemaHint
@@ -167,13 +167,71 @@ class MetadataStore:
             await session.refresh(record)
         return record
 
-    async def find_by_content_hash(self, content_hash: str):
-        """Find an existing document with the same content hash."""
+    async def find_by_content_hash(self, content_hash: str, user_groups=None, for_groups=()):
+        """Find an existing document with the same content hash. With ``user_groups``, only one
+        that a person in these groups can use now, and that everyone in ``for_groups`` can read."""
         async with self.session_factory() as session:
             result = await session.execute(
-                select(DocumentRecord).where(DocumentRecord.content_hash == content_hash).order_by(DocumentRecord.doc_id).limit(1)
-            )
-            return result.scalar_one_or_none()
+                select(DocumentRecord).where(DocumentRecord.content_hash == content_hash).order_by(DocumentRecord.doc_id))
+            docs = await self._usable(list(result.scalars()), user_groups)
+        return next((d for d in docs if user_groups is None or set(for_groups) <= set(d.acl_groups or [])), None)
+
+    # Uploads that aren't ready, and the record of changes to files
+
+    async def open_upload(self, *, job_id, action, filename, doc_id="", dataset_id=0, **fields):
+        """Earlier failures of the same file are settled by trying again."""
+        async with self.session_factory() as session:
+            await session.execute(delete(UploadRecord).where(
+                UploadRecord.state != "open", UploadRecord.action == action, UploadRecord.filename == filename,
+                UploadRecord.doc_id == doc_id, UploadRecord.dataset_id == dataset_id))
+            session.add(UploadRecord(job_id=job_id, action=action, filename=filename, doc_id=doc_id, dataset_id=dataset_id, **fields))
+            await session.commit()
+
+    async def close_upload(self, job_id: str, doc_id: str = ""):
+        """It is ready, or nobody waits for it. What went wrong with ``doc_id`` before no longer matters."""
+        async with self.session_factory() as session:
+            done = UploadRecord.job_id == job_id
+            await session.execute(delete(UploadRecord).where(
+                or_(done, and_(UploadRecord.doc_id == doc_id, UploadRecord.state != "open")) if doc_id else done))
+            await session.commit()
+
+    async def fail_upload(self, job_id: str, why: str, fix: str):
+        async with self.session_factory() as session:
+            await session.execute(update(UploadRecord).where(UploadRecord.job_id == job_id).values(state="failed", why=why, fix=fix))
+            await session.commit()
+
+    async def interrupt_uploads(self):
+        """At the start of Sauron nothing is being read, so what is still open was broken off."""
+        async with self.session_factory() as session:
+            for action, why, fix in (
+                    ("add", "Sauron was restarted before this file was read.", "Upload it again."),
+                    ("replace", "Sauron was restarted before the new version was read. The earlier one stays in use.", "Replace it again."),
+                    ("read again", "Sauron was restarted before this file was read again. The earlier version stays in use.", "Read it again.")):
+                await session.execute(update(UploadRecord).where(UploadRecord.state == "open", UploadRecord.action == action)
+                                      .values(state="interrupted", why=why, fix=fix))
+            await session.commit()
+
+    async def list_uploads(self, dataset_id: int | None = None):
+        async with self.session_factory() as session:
+            chosen = select(UploadRecord).order_by(UploadRecord.created_at.desc())
+            return list((await session.execute(
+                chosen if dataset_id is None else chosen.where(UploadRecord.dataset_id == dataset_id))).scalars())
+
+    async def get_upload(self, job_id: str):
+        async with self.session_factory() as session:
+            return await session.get(UploadRecord, job_id)
+
+    async def add_activity(self, who: str, action: str, doc_id: str, filename: str, dataset_id: int):
+        async with self.session_factory() as session:
+            session.add(DocumentActivity(who=who, action=action, doc_id=doc_id, filename=filename, dataset_id=dataset_id or 0))
+            await session.commit()
+
+    async def list_activity(self, doc_id: str | None = None, limit: int = 200):
+        """The latest changes first."""
+        async with self.session_factory() as session:
+            chosen = select(DocumentActivity).order_by(DocumentActivity.id.desc()).limit(limit)
+            return list((await session.execute(
+                chosen if doc_id is None else chosen.where(DocumentActivity.doc_id == doc_id))).scalars())
 
     async def get_document(self, doc_id):
         async with self.session_factory() as session:
@@ -196,11 +254,14 @@ class MetadataStore:
         async with self.session_factory() as session:
             result = await session.execute(select(DocumentRecord))
             docs = list(result.scalars().all())
-        if user_groups is not None:
-            off = await self.off_dataset_ids()
-            docs = [d for d in docs if d.dataset_id not in off
-                    and ("ALL" in user_groups or any(g in (d.acl_groups or []) for g in user_groups))]
-        return docs
+        return await self._usable(docs, user_groups)
+
+    async def _usable(self, docs, user_groups):
+        if user_groups is None:
+            return docs
+        off = await self.off_dataset_ids()
+        return [d for d in docs if d.dataset_id not in off
+                and ("ALL" in user_groups or any(g in (d.acl_groups or []) for g in user_groups))]
 
     async def update_document_category(self, doc_id: str, category: str):
         async with self.session_factory() as session:
@@ -240,8 +301,13 @@ class MetadataStore:
             rows = await session.execute(select(FigureAssetRecord).where(FigureAssetRecord.doc_id.in_(doc_ids)))
             return [{**r.details, "doc_id": r.doc_id} for r in rows.scalars()]
 
-    async def delete_document(self, doc_id):
+    async def delete_document(self, doc_id, who: str | None = None):
+        """``who`` deleted it, for the record. Left out when an unfinished file is cleaned up."""
         async with self.session_factory() as session:
+            doc = await session.get(DocumentRecord, doc_id)
+            if doc is not None and who is not None:
+                session.add(DocumentActivity(who=who, action="deleted", doc_id=doc_id, filename=doc.filename, dataset_id=doc.dataset_id or 0))
+                await session.execute(delete(UploadRecord).where(UploadRecord.doc_id == doc_id, UploadRecord.state != "open"))
             await session.execute(delete(FigureAssetRecord).where(FigureAssetRecord.doc_id == doc_id))
             await session.execute(delete(DocumentRecord).where(DocumentRecord.doc_id == doc_id))
             # Also clean up entity mentions and relationships for this doc

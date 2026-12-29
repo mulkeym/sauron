@@ -2,6 +2,21 @@
 {% block title %}Audit Log - SAURON{% endblock %}
 {% block settings_content %}
 <h1>Audit Log</h1>
+<h2>Changes to files</h2>
+{% if changes %}
+<table>
+    <thead><tr><th>When</th><th>Who</th><th>What</th><th>File</th><th>Dataset</th></tr></thead>
+    <tbody>
+        {% for change in changes %}
+        <tr><td>{{ change.at.strftime("%Y-%m-%d %H:%M") }} UTC</td><td>{{ change.who }}</td><td>{{ change.action | capitalize }}</td><td>{{ change.filename }}</td><td>{{ dataset_names.get(change.dataset_id, "None") }}</td></tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% if changes | length == 200 %}<p class="muted">The latest 200 are shown.</p>{% endif %}
+{% else %}
+<p>Nobody has added, replaced or deleted a file since Sauron keeps this record.</p>
+{% endif %}
+<h2 style="margin-top:2rem;">Questions asked by agents</h2>
 <table>
     <thead><tr><th>Timestamp</th><th>Agent</th><th>User</th><th>Tool</th><th>Query</th></tr></thead>
     <tbody>

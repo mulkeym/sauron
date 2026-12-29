@@ -32,6 +32,36 @@ class DocumentRecord(Base):
     )
 
 
+class UploadRecord(Base):
+    """A file that was uploaded, or is to be read again, and isn't ready. Gone once it is."""
+    __tablename__ = "uploads"
+    job_id: Mapped[str] = mapped_column(String, primary_key=True)
+    action: Mapped[str] = mapped_column(String)  # add, replace, read again
+    filename: Mapped[str] = mapped_column(String)
+    doc_id: Mapped[str] = mapped_column(String, default="", index=True)  # what is replaced or read again
+    dataset_id: Mapped[int] = mapped_column(default=0, index=True)
+    acl_groups: Mapped[list] = mapped_column(JSON, default=list)
+    follows: Mapped[bool] = mapped_column(default=False)  # its dataset decides about the groups
+    uploaded_by: Mapped[str] = mapped_column(String, default="")
+    size: Mapped[int] = mapped_column(default=0)
+    state: Mapped[str] = mapped_column(String, default="open")  # open, failed, interrupted
+    why: Mapped[str] = mapped_column(String, default="")
+    fix: Mapped[str] = mapped_column(String, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class DocumentActivity(Base):
+    """Who changed which file. Stays when the file is deleted."""
+    __tablename__ = "document_activity"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    who: Mapped[str] = mapped_column(String, default="")
+    action: Mapped[str] = mapped_column(String)  # added, replaced, read again, deleted
+    doc_id: Mapped[str] = mapped_column(String, index=True)
+    filename: Mapped[str] = mapped_column(String, default="")
+    dataset_id: Mapped[int] = mapped_column(default=0)
+
+
 class FigureAssetRecord(Base):
     __tablename__ = "figure_assets"
     doc_id: Mapped[str] = mapped_column(String, primary_key=True)

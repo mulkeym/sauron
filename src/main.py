@@ -28,6 +28,7 @@ ADMIN_STATIC = Path(__file__).parent / "admin" / "static"
 async def lifespan(app: FastAPI):
     store = get_metadata_store()
     await store.init()
+    await store.interrupt_uploads()
     from src.figures.storage import FigureStore
     await FigureStore().reconcile(store)
     # Restore row ACLs after old admin edits or an interrupted permission update,

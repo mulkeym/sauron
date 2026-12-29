@@ -3,6 +3,19 @@
 {% block content %}
 <h1>Ingestion Queue</h1>
 
+{% if broken_off %}
+<h2>Broken off by a restart</h2>
+<table>
+    <thead><tr><th>File</th><th>Uploaded By</th><th>What to do</th><th>Actions</th></tr></thead>
+    {% for upload in broken_off %}
+    <tbody><tr>
+        <td>{{ upload.filename }}</td><td>{{ upload.uploaded_by }}</td><td>{{ upload.why }} {{ upload.fix }}</td>
+        <td><button class="small" hx-delete="/admin/api/uploads/{{ upload.job_id }}" hx-target="closest tbody" hx-swap="outerHTML">Remove from the list</button></td>
+    </tr></tbody>
+    {% endfor %}
+</table>
+<h2 style="margin-top:2rem;">Since the restart</h2>
+{% endif %}
 <div hx-get="/admin/api/queue/status" hx-trigger="every 2s" hx-target="#queue-table" hx-swap="innerHTML">
 </div>
 

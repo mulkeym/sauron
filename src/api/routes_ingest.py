@@ -117,9 +117,9 @@ async def ingest_file_async(
     groups, inherited = await _resolve_ingest_groups(acl_groups, dataset_id, user)
     tmp_path = await save_upload(file)
     await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
-    job_id = ingest_queue.enqueue(
-        filename=file.filename, file_path=str(tmp_path),
-        acl_groups=groups, uploaded_by=user.username,
+    job_id = await ingest_queue.submit(
+        get_metadata_store(), filename=file.filename, file_path=str(tmp_path), size=tmp_path.stat().st_size,
+        acl_groups=groups, uploaded_by=user.username, reader_groups=list(user.groups),
         category=category, dataset_id=dataset_id or 0,
         auto_categorize=auto_categorize == "true", inherited_groups=inherited,
     )
@@ -221,7 +221,7 @@ async def delete_document(doc_id: str, user: UserContext = Depends(require_auth)
             raise HTTPException(403, "You can read this document, but not delete it. That takes a managing group of its dataset.")
 
     # The graph is cleaned up before a deletion counts as successful.
-    filename = await remove(store, get_vector_store(), get_schema_registry(), doc_id)
+    filename = await remove(store, get_vector_store(), get_schema_registry(), doc_id, user.username)
     return DeleteDocumentResponse(doc_id=doc_id, filename=filename)
 
 

@@ -87,7 +87,7 @@ def test_delete_document_removes_all_artifacts(client, all_groups):
 
     assert resp.status_code == 200
     assert resp.json() == {"doc_id": "d1", "filename": "a.pdf", "status": "deleted"}
-    store.delete_document.assert_awaited_once_with("d1")
+    store.delete_document.assert_awaited_once_with("d1", who="loader")
     store.delete_entities_for_doc.assert_awaited_once_with("d1")
     vector_store.delete_by_doc_id.assert_called_once_with("d1")
     cleanup.assert_awaited_once_with("d1", store, schema_registry)

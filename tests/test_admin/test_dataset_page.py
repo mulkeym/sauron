@@ -286,14 +286,14 @@ async def test_api_uploads_follow_the_dataset_too(page, monkeypatch):
     from src.api import routes_ingest
     from types import SimpleNamespace
     monkeypatch.setattr(routes_ingest, "get_metadata_store", lambda: page.store)
-    user = SimpleNamespace(groups=["mine"])
+    user = SimpleNamespace(groups=["mine", "ALL"])  # others: tests/test_api/test_managing.py
     resolve = routes_ingest._resolve_ingest_groups
     assert await resolve("[]", page.dataset.id, user) == (["ops"], ["ops"])
     assert await resolve('["legal"]', page.dataset.id, user) == (["legal"], None)
     assert await resolve('["ops"]', page.dataset.id, user) == (["ops"], ["ops"])
-    assert await resolve("[]", 0, user) == (["mine"], None)
+    assert await resolve("[]", 0, user) == (["mine", "ALL"], None)
     empty = await page.store.add_dataset("New", "new")
-    assert await resolve("[]", empty.id, user) == (["mine"], [])
+    assert await resolve("[]", empty.id, user) == (["mine", "ALL"], [])
 
 
 async def test_what_is_inside_a_form_does_not_take_over_its_htmx_settings(page):

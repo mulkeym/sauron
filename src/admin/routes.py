@@ -321,7 +321,10 @@ async def audit_page(request: Request):
                 entries.append(json.loads(line))
             except json.JSONDecodeError:
                 continue
-    return templates.TemplateResponse(request, "audit.html", {"entries": entries, "active": "audit"})
+    store = get_metadata_store()
+    return templates.TemplateResponse(request, "audit.html", {
+        "entries": entries, "active": "audit", "changes": await store.list_activity(),
+        "dataset_names": {d.id: d.name for d in await store.list_datasets(active_only=False)}})
 
 async def _recategorize_uncategorized(store):
     """Sweep uncategorized documents and try to assign them to existing categories."""
@@ -594,7 +597,8 @@ async def read_documents_again(doc_ids: list[str] = Form([])):
     if ready:
         await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
     for doc in ready:
-        ingest_queue.enqueue_read_again(doc)
+        if not ingest_queue.changing(doc.doc_id):
+            await ingest_queue.submit(get_metadata_store(), action="read again", doc=doc, uploaded_by="admin")
     parts = []
     if ready:
         what = escape_html(ready[0].filename) + " is" if len(ready) == 1 else f"{len(ready)} documents are"
@@ -652,7 +656,7 @@ async def delete_document(doc_id: str):
     # Do not return success while a background cleanup may still fail silently.
     # The next insertion also reconciles stale IDs if this request is interrupted.
     try:
-        await removal.delete_document(get_metadata_store(), get_vector_store(), get_schema_registry(), doc_id)
+        await removal.delete_document(get_metadata_store(), get_vector_store(), get_schema_registry(), doc_id, "admin")
     except removal.GraphNotCleaned as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     return HTMLResponse("")
@@ -1504,8 +1508,8 @@ async def bulk_upload(
     for file in files:
         tmp_path = await save_upload(file)
 
-        job_id = ingest_queue.enqueue(
-            filename=file.filename, file_path=str(tmp_path),
+        job_id = await ingest_queue.submit(
+            get_metadata_store(), filename=file.filename, file_path=str(tmp_path), size=tmp_path.stat().st_size,
             acl_groups=groups, uploaded_by="admin",
             category=category, dataset_id=dataset_id,
             auto_categorize=do_auto_cat, build_graph=do_build_graph, inherited_groups=inherited,
@@ -1526,7 +1530,14 @@ async def queue_page(request: Request):
     if redirect:
         return redirect
     jobs = ingest_queue.list_jobs()
-    return templates.TemplateResponse(request, "queue.html", {"jobs": jobs})
+    broken_off = [u for u in await get_metadata_store().list_uploads() if u.state == "interrupted"]
+    return templates.TemplateResponse(request, "queue.html", {"jobs": jobs, "broken_off": broken_off})
+
+
+@router.delete("/api/uploads/{job_id}")
+async def dismiss_upload(job_id: str):
+    await get_metadata_store().close_upload(job_id)
+    return HTMLResponse("")
 
 
 @router.get("/api/queue/status")

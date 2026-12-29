@@ -150,6 +150,16 @@ class OriginalStore:
                 temporary.unlink(missing_ok=True)
             os.close(directory_fd)
 
+    def keep_only(self, doc_id, revision):
+        """Remove the originals of other versions of a document."""
+        if not self.root:
+            return
+        directory = self._directory(doc_id, "0" * 64)
+        if directory.is_dir() and not directory.is_symlink():
+            for blob in directory.glob("*.blob"):
+                if blob.stem != revision:
+                    blob.unlink(missing_ok=True)
+
     def delete_document(self, doc_id):
         if not self.root:
             return

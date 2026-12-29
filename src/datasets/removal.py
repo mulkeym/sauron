@@ -13,13 +13,13 @@ class GraphNotCleaned(RuntimeError):
     """The document is gone from every answer, but the knowledge graph still has some of it."""
 
 
-async def delete_document(store, vectors, registry, doc_id: str) -> str:
-    """Returns the file's name. Repeating a deletion that stopped halfway completes it."""
+async def delete_document(store, vectors, registry, doc_id: str, who: str) -> str:
+    """Returns the file's name. ``who`` is put on record. Repeating a deletion that stopped halfway completes it."""
     from src.ingestion.tabular_ingest import cleanup_spreadsheet_tables
     # Not while a new version of it is being put in place.
     async with service._lock:
         doc = await store.get_document(doc_id)
-        await store.delete_document(doc_id)
+        await store.delete_document(doc_id, who=who)
         await store.delete_entities_for_doc(doc_id)
         await asyncio.to_thread(vectors.delete_by_doc_id, doc_id)
         await cleanup_spreadsheet_tables(doc_id, store, registry)
