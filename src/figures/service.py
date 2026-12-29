@@ -16,6 +16,10 @@ logger = logging.getLogger(__name__)
 _FIT_MARGIN = 0.1
 # The title and first labels tell what a picture is about. More words only take longer to compare.
 _FIT_CHARS = 600
+# A picture that only the cited text describes has to fit the question at least this well, from 0 to 1.
+_FIT_DESCRIBED = 0.5
+# Shorter lines, such as "Notes:", can be in any description.
+_LINE_CHARS = 30
 
 
 def visual_question(question):
@@ -160,11 +164,14 @@ def _own_words(ref):
     return "\n".join(filter(None, (ref["caption"], ref["source_text"] or ref["description"])))[:_FIT_CHARS]
 
 
-async def _fits(question, refs, vector_store):
+async def _fits(question, refs, vector_store=None):
     """How well each picture fits the question, from 0 to 1, or None without the reranker."""
     if not settings.rerank_final_enabled:
         return None
     try:
+        if vector_store is None:
+            from src.api.routes_ingest import get_vector_store
+            vector_store = get_vector_store()
         return await asyncio.to_thread(vector_store.fit, question, [f"{r['filename']}\n{_own_words(r)}" for r in refs])
     except Exception as e:
         logger.warning(f"Could not compare the found pictures by their own words: {e}")
@@ -197,19 +204,34 @@ async def search_diagrams(query, groups, vector_store, metadata_store, top_k=5, 
     return result
 
 
-async def _drawn_pages(citation, metadata_store):
+def _drawn_pages(citation, figures):
     """The stored pictures of the drawing pages that a cited text passage was taken from.
 
     A drawing's text and picture show the same page. A PDF page can hold pictures that
-    have nothing to do with the text, so those need to be cited themselves. A passage
+    have nothing to do with the text, so there the text has to describe them. A passage
     from three or more pages doesn't tell which one the answer is about.
     """
     first, last = citation.get("page"), citation.get("page_end") or citation.get("page")
-    if citation.get("figure_id") or citation.get("doc_type") != "vsdx" or first is None or last - first > 1:
+    if citation.get("doc_type") != "vsdx" or first is None or last - first > 1:
         return []
-    drawn = [f for f in await metadata_store.list_figures([citation["doc_id"]])
+    drawn = [f for f in figures
              if f.get("source") == "visio_page_render" and f.get("page") is not None and first <= f["page"] + 1 <= last]
     return [(citation["doc_id"], f["figure_id"]) for f in sorted(drawn, key=lambda f: f["page"])]
+
+
+def _described(citation, figures):
+    """The pictures that a cited text passage describes, in whole or in part.
+
+    A picture's description also stands in the text of its page, where it can be cut into
+    several passages. Only the first of those names the picture, so its lines are compared.
+    """
+    if citation.get("doc_type") == "vsdx":
+        return []  # Its text and pictures belong together by page.
+    first, last = citation.get("page"), citation.get("page_end") or citation.get("page")
+    text = {line.strip() for line in (citation.get("snippet") or "").splitlines() if len(line.strip()) >= _LINE_CHARS}
+    return [(citation["doc_id"], f["figure_id"]) for f in figures
+            if (first is None or f.get("page") is None or first <= f["page"] + 1 <= last)
+            and not text.isdisjoint(line.strip() for line in f.get("description", "").splitlines())]
 
 
 async def _best_fitting(question, images):
@@ -239,22 +261,9 @@ def _cosine(a, b):
     return sum(x * y for x, y in zip(a, b, strict=True)) / size if size else 0.0
 
 
-async def answer_images(question, citations, groups, metadata_store, profile=None):
-    limit = image_policy(question, profile)
-    if not limit:
-        return []
-    images = []
-    records = [c.model_dump() if hasattr(c, "model_dump") else c for c in citations]
-    # The citations that lead to each picture. Pictures cited themselves come first.
-    cited = {}
-    for c in records:
-        if c.get("figure_id"):
-            cited.setdefault((c["doc_id"], c["figure_id"]), []).append(c)
-    for c in records:
-        for key in await _drawn_pages(c, metadata_store):
-            cited.setdefault(key, []).append(c)
-    if len(cited) > limit and every_diagram_question(question):
-        return []  # The answer is a list of all pictures, and each can be opened from there.
+async def _references(cited, groups, metadata_store):
+    """What is needed to show each picture, with the citations that lead to it. Leaves out those not available."""
+    found = []
     for key, by in cited.items():
         try:
             doc, figure = await authorized_figure(*key, groups, metadata_store)
@@ -264,11 +273,40 @@ async def answer_images(question, citations, groups, metadata_store, profile=Non
         if ref:
             ref["evidence_id"] = by[0].get("evidence_id", "")
             ref["evidence_ids"] = list(dict.fromkeys(c.get("evidence_id", "") for c in by))
-            images.append(ref)
+            found.append(ref)
+    return found
+
+
+async def answer_images(question, citations, groups, metadata_store, profile=None):
+    limit = image_policy(question, profile)
+    if not limit:
+        return []
+    records = [c.model_dump() if hasattr(c, "model_dump") else c for c in citations]
+    # The citations that lead to each picture. Pictures cited themselves come first.
+    cited, described, stored = {}, {}, {}
+    for c in records:
+        if c.get("figure_id"):
+            cited.setdefault((c["doc_id"], c["figure_id"]), []).append(c)
+    for c in records:
+        if c.get("figure_id"):
+            continue
+        if c["doc_id"] not in stored:
+            stored[c["doc_id"]] = await metadata_store.list_figures([c["doc_id"]])
+        for key in _drawn_pages(c, stored[c["doc_id"]]):
+            cited.setdefault(key, []).append(c)
+        for key in _described(c, stored[c["doc_id"]]):
+            described.setdefault(key, []).append(c)
+    if len(cited) > limit and every_diagram_question(question):
+        return []  # The answer is a list of all pictures, and each can be opened from there.
+    images = await _references(cited, groups, metadata_store)
+    # The text may have been cited for something else, so a picture it describes has to fit the question.
+    found = await _references({key: by for key, by in described.items() if key not in cited}, groups, metadata_store)
+    if found:
+        fits = await _fits(question, found) or []
+        images += [image for fit, image in zip(fits, found) if fit >= _FIT_DESCRIBED]
     if len(images) > 1 and diagram_discovery_question(question):
         # All that the search found is listed, so the pictures shown are only those that fit about as well as the best.
-        from src.api.routes_ingest import get_vector_store
-        fits = await _fits(question, images, get_vector_store())
+        fits = await _fits(question, images)
         if fits:
             ranked = sorted(zip(fits, images), key=lambda pair: -pair[0])
             return [image for fit, image in ranked if fit >= ranked[0][0] / 2][:limit]
