@@ -64,31 +64,33 @@ Read in the code of Open WebUI 0.14.3, to check when that switch is made:
 
 ## What a manager of documents sees
 
-They type `my documents` to Sauron, or click it as a suggested question, and get a link:
+They type `my documents` to Sauron, or click it as a suggested question, and get a link to the page.
+`2026-12-29-my-documents-mockup.html` shows it, with made-up files, and can be clicked through.
 
-```text
-+------------------------------------------------------------------+
-| My documents                               Signed in as alice    |
-| Dataset: [ Network guides v ]     Can be read by: network, field |
-|                                                                  |
-|   Drop files here or [ Choose files ]                            |
-|                                                                  |
-|  Being read                                                      |
-|   routing-guide.pdf    Reading page pictures, 12 of 40           |
-|   notes.xyz            Failed: this file type isn't supported    |
-|                                                                  |
-|  Documents (42)                               [ Search names   ] |
-|   site-plan.vsdx    Dec 3, alice    Ready   [Read again][Delete] |
-|   runbook.docx      Dec 9, raj      Ready   [Read again][Delete] |
-+------------------------------------------------------------------+
-```
+It works like the file managers people know: datasets on the left, files in a list that can be
+searched, sorted and selected, details of one file on the right.
 
-- "Can be read by" is always visible, so nobody shares a file more widely than they meant to.
-- If a file with the same name is there already, the page asks whether to replace it or keep both.
-  The old one keeps answering until the new one has been read completely.
-- Deleting asks first and names the file. It can't be undone.
-- Warnings about parts of a file that couldn't be read stay visible with the file.
+- **Upload** with the button, or by dropping files anywhere on the list. Uploads appear in the list
+  itself, not in a separate queue.
+- **The page strip is the one thing of its own.** It has a mark for each page, filled once Sauron has
+  read it. In the details it stays, and shows which pages have pictures and which couldn't be read.
+- **"Needs attention"** collects files that failed or were read with gaps, each with what to do next.
+- **Who gets answers from the files** stands under the dataset's name and in every question before a
+  file is deleted, so nobody shares a file more widely than they meant to.
+- **A file with the same name:** skip, keep both, or replace. When replaced, the old one keeps answering
+  until the new one has been read completely.
+- **Deleting** asks first and names the files. It can't be undone.
+- **Read again and Download** need the original file. They are only offered for files whose original
+  Sauron keeps (setting "Private original-document storage").
 - Someone who manages nothing gets a short answer instead of a link: ask an administrator.
+
+**Look:** neutral grays like Open WebUI, light and dark, one blue-green for actions and progress, amber
+and red only for problems. Fonts of the system, and no files from other sites. It works with the
+keyboard, on a phone, and with reduced motion.
+
+**To be recorded for it:** size, number of pages, and the warnings of each file, which are lost after
+reading today. While a PDF is read, Sauron must report each page; for Visio it does already. Files that
+are loaded already show "not known" until they are read again.
 
 Only the whole message counts (`my documents`, `manage my documents`, `upload documents`). "How do I
 upload a document to the controller?" stays a normal question.
