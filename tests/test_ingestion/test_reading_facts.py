@@ -157,6 +157,11 @@ def test_a_remark_that_loses_nothing_is_no_problem():
     ("Plan.xyz", "Document extraction failed: ValueError: source.xyz: appears to be a binary file, not text", ".xyz files", "PDF, Word"),
     ("Plan.pdf", "Extraction exceeded its memory limit; the API remains available", "memory", "smaller files"),
     ("Plan.pdf", "Extraction exceeded its 900-second time limit", "too long", "smaller files"),
+    ("Half.pdf", "Document extraction failed: PDFPageCountError: Unable to get page count.\nSyntax Error: Couldn't read xref table", "damaged", "Open it on your computer"),
+    ("Half.docx", "Document extraction failed: PackageNotFoundError: Package not found at '/app/data/extraction/extract-a/source.docx'", "damaged", "save it again"),
+    ("Half.xlsx", "Document extraction failed: BadZipFile: File is not a zip file", "damaged", "save it again"),
+    ("Text.vsdx", "Document extraction failed: KeyError: \"There is no item named 'visio/document.xml' in the archive\"", "what its name says", "save it again"),
+    ("Plan.emf", "Document extraction failed: ValueError: Invalid EMF header (WMF and other formats are not supported)", "damaged", "save it again"),
     ("Plan.pdf", "KeyError: 'x'\nTraceback (most recent call last): /app/src/secret.py", "went wrong", "administrator"),
 ])
 def test_a_failure_is_told_in_plain_words(name, error, why, fix):

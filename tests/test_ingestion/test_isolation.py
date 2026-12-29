@@ -272,3 +272,21 @@ async def test_large_upload_is_spooled_in_bounded_reads():
         assert path.stat().st_size == 3 * 1024 * 1024 + 17
     finally:
         path.unlink()
+
+
+@pytest.mark.asyncio
+async def test_a_file_waits_for_its_turn_until_the_one_before_it_is_read(tmp_path, monkeypatch):
+    from src.ingestion import isolation
+    said, first_may_end = [], asyncio.Event()
+
+    async def read(path, filename, progress_cb, settings, overrides):
+        progress_cb("opened")
+        await first_may_end.wait()
+
+    monkeypatch.setattr(isolation, "_extract", read)
+    jobs = [asyncio.create_task(extract_in_worker(tmp_path / name, name, lambda text, name=name: said.append((name, text)))) for name in "ab"]
+    await asyncio.sleep(0.05)
+    assert said == [("a", "opened"), ("b", isolation.WAITS)]
+    first_may_end.set()
+    await asyncio.gather(*jobs)
+    assert said[2:] == [("b", "opened")]

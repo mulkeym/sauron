@@ -1,1 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My documents</title>
+<script src="static/theme.js"></script>
+<link rel="stylesheet" href="static/page.css">
+<script src="static/page.js" defer></script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true">
+  <symbol id="set" viewBox="0 0 18 18"><path d="M2.5 5.2c0-.9.7-1.7 1.7-1.7h2.6l1.6 1.9h5.4c1 0 1.7.8 1.7 1.7v5.7c0 .9-.7 1.7-1.7 1.7H4.2c-1 0-1.7-.8-1.7-1.7z"/></symbol>
+  <symbol id="up" viewBox="0 0 18 18"><path d="M9 11.8V3.2M5.6 6.4 9 3l3.4 3.4M3 11.8v1.7c0 .8.7 1.5 1.5 1.5h9c.8 0 1.5-.7 1.5-1.5v-1.7"/></symbol>
+  <symbol id="down" viewBox="0 0 18 18"><path d="M9 3v8.6M5.6 8.4 9 11.8l3.4-3.4M3 11.8v1.7c0 .8.7 1.5 1.5 1.5h9c.8 0 1.5-.7 1.5-1.5v-1.7"/></symbol>
+  <symbol id="look" viewBox="0 0 18 18"><circle cx="8" cy="8" r="4.8"/><path d="m11.6 11.6 3.4 3.4"/></symbol>
+  <symbol id="more" viewBox="0 0 18 18"><path d="M4 9h.01M9 9h.01M14 9h.01" stroke-width="2.4"/></symbol>
+  <symbol id="again" viewBox="0 0 18 18"><path d="M14.8 9A5.8 5.8 0 1 1 13 4.8L15 6.6M15 3v3.6h-3.6"/></symbol>
+  <symbol id="swap" viewBox="0 0 18 18"><path d="M5.5 3 3 5.5 5.500 8M3 5.500h9.500M12.500 10l2.500 2.500-2.500 2.500M15 12.500H5.500"/></symbol>
+  <symbol id="bin" viewBox="0 0 18 18"><path d="M3 5h12M7 5V3.300h4V5M4.600 5l.7 9.300c0 .5.500.9 1 .9h5.400c.5 0 1-.4 1-.9l.7-9.300M7.500 8v4.200M10.500 8v4.200"/></symbol>
+  <symbol id="ok" viewBox="0 0 18 18"><path d="m3.800 9.600 3.300 3.300 7.100-7.600"/></symbol>
+  <symbol id="odd" viewBox="0 0 18 18"><path d="M9 3 2.300 14.600h13.400zM9 7.600v3.200M9 12.700h.01"/></symbol>
+  <symbol id="bad" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.500"/><path d="M9 5.800v3.700M9 12h.01"/></symbol>
+  <symbol id="wait" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.500"/><path d="M9 5.400V9l2.300 1.500"/></symbol>
+  <symbol id="shut" viewBox="0 0 18 18"><path d="m4.500 4.500 9 9M13.500 4.500l-9 9"/></symbol>
+  <symbol id="sort" viewBox="0 0 18 18"><path d="M9 14V4M5 8l4-4 4 4"/></symbol>
+  <symbol id="light" viewBox="0 0 18 18"><path d="M9 2.500a6.500 6.500 0 1 0 0 13z" fill="currentColor"/><circle cx="9" cy="9" r="6.500"/></symbol>
+</svg>
 
+<div class="app" id="app">
+  <aside class="rail">
+    <h1>My documents</h1>
+    <h2 id="sets-title">Datasets you manage</h2>
+    <ul class="sets" id="sets" aria-labelledby="sets-title"></ul>
+    <div class="who">
+      <div><strong id="me"></strong><span id="left"></span></div>
+      <button class="square" id="theme" title="Light or dark" aria-label="Light or dark"><svg class="i" aria-hidden="true"><use href="#light"/></svg></button>
+    </div>
+  </aside>
+
+  <main class="files" id="files">
+    <div class="sets-small"><label class="hide" for="set-choice">Dataset</label><select id="set-choice"></select></div>
+    <p class="note cut" id="cut" role="alert" hidden></p>
+    <div class="head">
+      <div><h2 id="title"></h2><p id="readers"></p></div>
+      <button class="btn main" id="add" data-add hidden><svg class="i" aria-hidden="true"><use href="#up"/></svg>Upload files</button>
+      <input type="file" id="chosen" multiple hidden>
+    </div>
+    <div class="tools" id="tools" hidden>
+      <div class="picked" id="picked" hidden></div>
+      <label class="find" id="find"><svg class="i" aria-hidden="true"><use href="#look"/></svg><span class="hide">Search file names</span><input id="words" type="search" placeholder="Search file names" autocomplete="off"></label>
+      <div class="tabs" id="tabs" role="group" aria-label="Show"></div>
+    </div>
+    <div class="scroll" id="list"></div>
+    <div class="drop"><strong id="drop-title"></strong><span id="drop-readers"></span></div>
+  </main>
+
+  <aside class="details" id="details" aria-label="File details" hidden></aside>
+</div>
+<dialog id="ask" aria-labelledby="ask-title"></dialog>
+<div class="said" id="said" role="status"></div>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

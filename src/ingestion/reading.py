@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+WAITS = "Waiting for its turn"  # reported while another file is being read
 TYPES = "PDF, Word, PowerPoint, Excel, Visio (.vsdx), text or configuration files"
 
 # A warning about something missing: what to say, and what to do. "{0}" is the warning itself.
@@ -36,6 +37,9 @@ _FAILURES = [
     (r"protected with a password", "This PDF is protected with a password.",
      "Save a copy without the password and upload that."),
     (r"appears to be a binary file", "Sauron can't read {type} files.", f"Upload {TYPES}."),
+    (r"PDFPageCountError|PackageNotFoundError|BadZipFile|no item named|Invalid EMF header",
+     "This file is damaged, or isn't what its name says.",
+     "Open it on your computer. If it opens there, save it again and upload that copy."),
     (r"memory limit|result exceeds the configured size", "This file needs more memory than Sauron may use for one file.",
      "Split it into smaller files, or ask an administrator."),
     (r"time limit", "Reading this file took too long, so Sauron stopped.", "Split it into smaller files, or ask an administrator."),

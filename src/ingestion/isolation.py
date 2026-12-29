@@ -13,6 +13,8 @@ import tempfile
 import weakref
 from pathlib import Path
 
+from src.ingestion.reading import WAITS
+
 
 class ExtractionWorkerError(RuntimeError):
     """An isolated extractor failed, exited, or exceeded its limits."""
@@ -47,6 +49,8 @@ async def extract_in_worker(file_path: Path, filename: str = "", progress_cb=Non
     from src.config import settings
     loop = asyncio.get_running_loop()
     slot = _slots.setdefault(loop, asyncio.Semaphore(1))
+    if slot.locked() and progress_cb:
+        progress_cb(WAITS)
     async with slot:
         return await _extract(file_path, filename, progress_cb, settings, overrides)
 

@@ -6,6 +6,7 @@ import pytest
 
 from src.documents_page.view import rows
 from src.ingestion.queue import IngestJob, IngestStep
+from src.ingestion.reading import WAITS
 
 SET = SimpleNamespace(id=1, name="Network guides", active=True, default_acl_groups=["network"], managing_groups=["owners"])
 WHEN = datetime(2026, 12, 14, 9, 30, tzinfo=timezone.utc)
@@ -31,6 +32,12 @@ def job(step=IngestStep.PARSING, progress="", taken=True, **fields):
 
 def see(docs=(), uploads=(), jobs=(), groups=("network", "owners"), kept=("d",)):
     return rows(SET, list(docs), list(uploads), {j.job_id: j for j in jobs}, set(kept), list(groups))
+
+
+def test_a_file_whose_turn_has_not_come_is_not_called_open():
+    """One file is read at a time. The next ones have a worker already, but nobody has opened them."""
+    [row] = see(uploads=[upload()], jobs=[job(progress=WAITS)])
+    assert (row["state"], row["text"], row["actions"]) == ("waiting", "Waiting to be read", [])
 
 
 def test_a_file_that_was_read_completely():

@@ -6,7 +6,7 @@ from datetime import timezone
 
 from src.datasets.access import reads, sees
 from src.ingestion.queue import IngestStep
-from src.ingestion.reading import page_of
+from src.ingestion.reading import WAITS, page_of
 
 _PICTURES = re.compile(r"(?:Extracting figures|Describing drawings) \((\d+)/(\d+)\)")
 
@@ -36,6 +36,8 @@ def _step(job) -> dict:
     """What Sauron is doing with a file now. ``job`` is None if its turn hasn't come."""
     if job is None or not job.taken:
         return {"state": "waiting", "text": "Waiting to be read"}
+    if job.step == IngestStep.PARSING and job.progress == WAITS:
+        return {"state": "waiting", "text": "Waiting to be read"}
     if job.step not in (IngestStep.QUEUED, IngestStep.PARSING):
         return {"state": "preparing", "text": "Preparing it for search"}
     if place := page_of(job.progress):
@@ -57,7 +59,7 @@ def _of_upload(upload, job, replaces="") -> dict:
         return row | {"state": upload.state, "text": "Interrupted" if upload.state == "interrupted" else "Couldn't be read",
                       "problems": [{"why": upload.why, "fix": upload.fix}], "actions": ["dismiss"]}
     row |= _step(job)
-    if row["state"] == "waiting":
+    if job is None or not job.taken:
         row["actions"] = ["cancel"]
     if replaces:
         row |= {"replaces": replaces, "text": "New version, waiting" if row["state"] == "waiting"
