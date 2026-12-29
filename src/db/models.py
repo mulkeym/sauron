@@ -77,6 +77,15 @@ class FigureLinkRecord(Base):
     expires_at: Mapped[int] = mapped_column(index=True)
 
 
+class PageAccess(Base):
+    """A link to the page "My documents", or a session there. Its token is never kept."""
+    __tablename__ = "page_access"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String, default="")
+    groups: Mapped[list] = mapped_column(JSON, default=list)
+    expires_at: Mapped[int] = mapped_column(index=True)
+
+
 class Dataset(Base):
     __tablename__ = "datasets"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)

@@ -14,6 +14,8 @@ from pydantic import BaseModel
 from src.agent.followup import standalone_question
 from src.api import openwebui, openwebui_stream
 from src.api.routes_ingest import get_vector_store, get_schema_registry, get_metadata_store
+from src.documents_page.chat import answer as page_answer
+from src.documents_page.links import without_links
 from src.generation.rag_chain import agent_query
 
 router = APIRouter(prefix="/v1", tags=["openai-compat"])
@@ -123,7 +125,12 @@ async def chat_completions(
         raise HTTPException(status_code=400, detail="No user message found")
     if not question.strip():
         raise HTTPException(status_code=400, detail="Type a question to search the documents. Sauron can't read pictures attached to a chat.")
-    history = [{"role": m.role, "content": openwebui.message_text(m.content)}
+    about_page = await page_answer(question, identity, get_metadata_store())
+    if about_page is not None:
+        if payload.stream:
+            return _event_stream(openwebui_stream.stream_text(payload.model, about_page))
+        return _completion(payload.model, about_page, question=question)
+    history = [{"role": m.role, "content": without_links(openwebui.message_text(m.content))}
                for m in payload.messages[:last_user_index][-8:] if m.role in ("user", "assistant")]
 
     if payload.stream:

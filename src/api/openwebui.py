@@ -13,6 +13,7 @@ import secrets
 
 from src.citations import citation_label, citation_markdown, numbered_citations, render_citations
 from src.config import settings
+from src.documents_page.links import without_links
 from src.figures.presentation import inline_images, present_answer, replaced
 from src.figures.service import image_bytes
 from src.generation import llm_client
@@ -31,6 +32,15 @@ def message_text(content) -> str:
         return ""
     return "\n".join(part["text"] for part in content
                      if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str))
+
+
+def _without_links(content):
+    if isinstance(content, str):
+        return without_links(content)
+    if isinstance(content, list):
+        return [{**part, "text": without_links(part["text"])} if isinstance(part, dict) and isinstance(part.get("text"), str) else part
+                for part in content]
+    return content
 
 
 def is_open_webui(headers) -> bool:
@@ -52,6 +62,7 @@ def task_name(headers) -> str:
 
 async def run_task(messages: list[dict]) -> str:
     """Do Open WebUI's own job (title, tags, suggestions) without searching documents."""
+    messages = [{**m, "content": _without_links(m.get("content"))} for m in messages]
     reply = final_text(await asyncio.to_thread(
         llm_client._call_llm, messages, model=settings.vllm_model_name, temperature=0.1, max_tokens=TASK_MAX_TOKENS))
     if not reply:

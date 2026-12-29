@@ -7,7 +7,7 @@ from src.db.models import (
     Base, DocumentRecord, Category, CategoryProposal, Entity, EntityMention,
     EntityMergeProposal, Relationship, AclGroup, Persona, Dataset, WebConnector,
     RegisteredSchema, SchemaHintRecord, ApiApplication, ApiKeyRecord,
-    QueryActivity, FigureAssetRecord, FigureLinkRecord, UploadRecord, DocumentActivity,
+    QueryActivity, FigureAssetRecord, FigureLinkRecord, UploadRecord, DocumentActivity, PageAccess,
 )
 from src.db.schema_registry import TableSchema, ColumnSchema
 from src.db.hint_store import SchemaHint
@@ -243,6 +243,25 @@ class MetadataStore:
             session.add(FigureLinkRecord(token_hash=token_hash,
                 signed_capability=signed_capability, expires_at=expires_at))
             await session.commit()
+
+    async def add_page_access(self, token_hash: str, username: str, groups: list[str], expires_at: int, now: int):
+        async with self.session_factory() as session:
+            await session.execute(delete(PageAccess).where(PageAccess.expires_at <= now))
+            session.add(PageAccess(token_hash=token_hash, username=username, groups=groups, expires_at=expires_at))
+            await session.commit()
+
+    async def get_page_access(self, token_hash: str, now: int):
+        async with self.session_factory() as session:
+            row = await session.get(PageAccess, token_hash)
+            return row if row is not None and row.expires_at > now else None
+
+    async def exchange_page_access(self, token_hash: str, new_hash: str, expires_at: int, now: int) -> bool:
+        """Turn a link into a session. Of several tries at once, one succeeds."""
+        async with self.session_factory() as session:
+            changed = await session.execute(update(PageAccess).where(
+                PageAccess.token_hash == token_hash, PageAccess.expires_at > now).values(token_hash=new_hash, expires_at=expires_at))
+            await session.commit()
+            return changed.rowcount == 1
 
     async def get_figure_link(self, token_hash):
         async with self.session_factory() as session:
