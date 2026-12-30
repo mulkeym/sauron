@@ -1,6 +1,6 @@
 # Playground answer rendering
 
-The Playground renders answer Markdown during streaming and after completion, including cached answers. Supported formatting includes paragraphs, headings, emphasis, ordered/unordered lists, blockquotes, tables, links, and fenced code blocks. Wide tables and code blocks scroll within the answer card. The completed server response supplies the final answer, citations, evidence warnings, and source diagram cards.
+The Playground renders answer Markdown once the answer is complete and checked, including cached answers. Supported formatting includes paragraphs, headings, emphasis, ordered/unordered lists, blockquotes, tables, links, and fenced code blocks. Wide tables and code blocks scroll within the answer card. The completed server response supplies the final answer, citations, evidence warnings, and source diagram cards.
 
 Markdown parsing and sanitization use pinned browser builds served by Sauron, with no CDN request needed for answer formatting. Licenses, versions, and checksums are recorded in `src/admin/static/vendor/README.md`. These are small static assets, not additional Python services or runtime packages.
 

@@ -17,7 +17,7 @@ SAURON is a self-hosted agentic RAG (Retrieval-Augmented Generation) system with
 - **Dataset Workspaces** -- Organize documents, connectors, and queries by project with filtering across the UI
 - **Native MCP Server** -- Streamable HTTP tools for OpenWebUI and other MCP clients at `/mcp`
 - **Control panel** -- how long answers take, how many are complete, have gaps or fail and why; documents and datasets, reading queue, playground, knowledge graph, web connectors
-- **Streaming Answers** -- SSE-based token streaming in the playground
+- **Progress while you wait** -- Open WebUI shows each step and the draft as it is written, the Playground each step with its time. The answer itself appears once its quotes and sources are checked
 - **OpenAI-Compatible API** -- Drop-in `/v1/chat/completions` endpoint with citations
 - **Application API Keys** -- DB-backed multi-app service credentials (hashed, revocable) for backends that call SAURON
 - **Docker Ready** -- Multi-stage build with health checks; CI publishes to `ghcr.io/mulkeym/sauron`
