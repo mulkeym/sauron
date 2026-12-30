@@ -374,12 +374,20 @@ async def test_pieces_belong_to_the_person_who_sent_them(desk, parts):
 async def test_unfinished_files_do_not_pile_up(desk, parts):
     await parts.piece(0, 100, key="oldoldoldold")
     [old] = parts.kept()
+    os.utime(old, (time.time() - 3500,) * 2)
+    other = await desk.sign_in(name="ben@example.com")
+    await parts.piece(0, 100, client=other)
+    assert old in parts.kept() and len(parts.kept()) == 2
     os.utime(old, (time.time() - 3700,) * 2)
+    await parts.piece(0, 100, key="b2c3d4e5f6a1", client=other)
+    assert old not in parts.kept() and len(parts.kept()) == 2, "nobody goes on with it"
+    for file in parts.kept():
+        file.unlink()
     for number in range(6):
         await parts.piece(0, 100, key=f"newnewnewnew{number}")
         for n, file in enumerate(sorted(parts.kept(), key=lambda f: f.stat().st_mtime_ns)):
             os.utime(file, (time.time() - 100 + n,) * 2)
-    assert len(parts.kept()) == 3 and old not in parts.kept()
+    assert len(parts.kept()) == 3
     assert (await parts.piece(100, 200, key="newnewnewnew5")).json() == {"have": 200}
 
 
