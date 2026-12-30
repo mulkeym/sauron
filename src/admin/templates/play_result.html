@@ -1,6 +1,6 @@
 {# The answer to a question from the Playground, its sources and how it came about. #}
 {% import "macros.html" as ui %}
-{% for warning in warnings %}<p class="status-err">{{ warning }}</p>{% endfor %}
+{% for warning in warnings %}<p class="note">{{ warning }}</p>{% endfor %}
 <article class="result-card">
   <div class="result-answer">{{ answer }}</div>
   {{ figures|safe }}

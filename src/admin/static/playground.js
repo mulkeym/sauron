@@ -2,10 +2,10 @@
 (() => {
   const $ = id => document.getElementById(id);
   const STEPS = {
-    cache_check: 'Look for an earlier answer', classify: 'Choose how to search', structured_lookup: 'Look in tables',
+    cache_check: 'Look for an earlier answer', scope: 'Check which documents count', classify: 'Choose how to search', structured_lookup: 'Look in tables',
     retrieve: 'Find passages', enrich: 'Look in the knowledge graph', synthesize: 'Write and check the answer',
   };
-  // A step begins when these are done. Tables are only searched for some questions, so that step just appears.
+  // A step begins when these are done. The others take no time or only happen for some questions, so they just appear.
   const AFTER = {cache_check: [], classify: ['cache_check'], retrieve: ['classify'], enrich: ['classify'], synthesize: ['retrieve', 'enrich']};
   const seconds = ms => ms < 9950 ? `${(ms / 1000).toFixed(1)} s` : ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60000)} min ${Math.round(ms % 60000 / 1000)} s`;
 
@@ -28,7 +28,7 @@
     const rows = {};
     for (const [step, name] of Object.entries(STEPS)) {
       const time = make('span', {className: 'trace-time'}), label = make('span', {textContent: name}), mark = make('span', {className: 'trace-mark'});
-      rows[step] = {row: make('li', {className: 'idle', hidden: step === 'structured_lookup'}, make('div', {className: 'trace-line'}, mark, label, time)), mark, label, time, name};
+      rows[step] = {row: make('li', {className: 'idle', hidden: !AFTER[step]}, make('div', {className: 'trace-line'}, mark, label, time)), mark, label, time, name};
     }
     place.replaceChildren(make('ol', {className: 'trace'}, ...Object.values(rows).map(r => r.row)));
     place.hidden = false;

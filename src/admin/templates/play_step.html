@@ -1,6 +1,7 @@
 {# What one step of the Playground did: `step` is its name, `output` what it gave. #}
 {% macro passages(items) %}{% for c in items %}<div class="passage"><p class="fine">{% if c.metadata.page %}{{ page_label(c.metadata.page, c.metadata.page_end)|capitalize }}, passage{% else %}Passage{% endif %} {{ c.metadata.chunk_index }}, fits {{ "%.2f"|format(c.score) }}</p><pre>{{ c.text }}</pre></div>{% endfor %}{% endmacro %}
 {% if step == "cache_check" %}<p>No earlier answer fits this question.</p>
+{% elif step == "scope" %}{% set can, old = (output.allowed_doc_ids or [])|length, (output.left_out_doc_ids or [])|length %}<p>{{ can }} document{{ "" if can == 1 else "s" }} can be used for this question{% if old %}. {{ old }} other edition{{ " is" if old == 1 else "s are" }} left out{% endif %}.</p>
 {% elif step == "classify" %}
 {% set memory = output.strategy_memory or {} %}
 <dl class="facts"><dt>Kind of question</dt><dd>{{ output.query_type }}</dd>

@@ -635,7 +635,7 @@ def _record_substep(query_id: str, name: str) -> None:
 
 
 STEPS_OF_ANSWERING = {
-    "cache_check": "Look for an earlier answer", "classify": "Choose how to search", "structured_lookup": "Look in tables",
+    "cache_check": "Look for an earlier answer", "scope": "Check which documents count", "classify": "Choose how to search", "structured_lookup": "Look in tables",
     "retrieve": "Find passages", "enrich": "Look in the knowledge graph", "synthesize": "Write and check the answer"}
 
 
@@ -832,7 +832,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                     output = dict(node_output) if isinstance(node_output, dict) else {}
                     _completed_nodes.add(node_name)
 
-                    # Skip the merge node in UI — it's a no-op
+                    # What was found is only put together here, which has no step of its own.
                     if node_name != "merge":
                         # Structured lookup is computed inside the retrieve node; emit it as
                         # its own step (displayed before Retrieve) when a trace is present.

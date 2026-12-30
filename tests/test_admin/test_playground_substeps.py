@@ -49,3 +49,16 @@ def test_what_worked_before_can_leave_the_choice_as_it_was():
         "strategy_memory": {"overrode": False, "llm_pick": "lookup", "reason": "no record"},
     })
     assert "kept lookup (no record)" in html
+
+
+def test_every_step_has_a_name_people_can_read_also_in_the_browser():
+    import re
+    from pathlib import Path
+    from src.admin.routes import STEPS_OF_ANSWERING
+    root = Path(__file__).resolve().parents[2] / "src"
+    steps = set(re.findall(r'graph\.add_node\("(\w+)"', (root / "agent/graph.py").read_text()))
+    assert "retrieve" in steps and steps - {"merge"} <= set(STEPS_OF_ANSWERING)  # merge isn't shown
+    script = re.search(r"const STEPS = \{(.*?)\};", (root / "admin/static/playground.js").read_text(), re.S)[1]
+    assert dict(re.findall(r"(\w+): '([^']+)'", script)) == STEPS_OF_ANSWERING
+    for step in STEPS_OF_ANSWERING:
+        assert _step_detail(step, {"answer": "", "citations": []}).strip(), step
