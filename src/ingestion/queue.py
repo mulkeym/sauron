@@ -54,6 +54,7 @@ class IngestJob:
     action: str = "add"  # add, replace (file_path is the new version of doc_id), read again
     size: int = 0
     reader_groups: list[str] | None = None  # who uploaded it; None if they may see every document
+    own_file: bool = False  # someone uploaded it, so its original is kept whatever its type
     taken: bool = False  # a worker has it
     stored: bool = False  # answers use it. What follows can't undo that.
     problem: dict = field(default_factory=dict)  # why it failed and what to do, for people who upload
@@ -106,6 +107,7 @@ class IngestQueue:
             if self.changing(doc.doc_id):
                 raise Busy(f"{doc.filename} is being read already. Wait until that is done.")
             job = self._about(doc, action, **fields)
+        job.own_file = True
         self._jobs[job.job_id] = job
         try:
             await store.open_upload(
@@ -804,7 +806,8 @@ class IngestQueue:
                 job.build_graph = await self._is_in_graph(job)
             else:
                 from src.sources.storage import OriginalStore
-                await asyncio.to_thread(OriginalStore().retain, file_path, doc_id, content_hash, parsed.filename)
+                await asyncio.to_thread(OriginalStore().retain, file_path, doc_id, content_hash,
+                                        "" if job.own_file else parsed.filename)
                 await record_document(
                     metadata_store, vector_store, get_schema_registry(), inherited=job.inherited_groups,
                     doc_id=doc_id, filename=parsed.filename, doc_type=parsed.doc_type,

@@ -99,7 +99,8 @@ class OriginalStore:
             shutil.copyfileobj(stream, out)
 
     def retain(self, path, doc_id, revision, filename=""):
-        """Also used for administrator backfill: bytes must match catalog SHA-256."""
+        """Also used for administrator backfill: bytes must match catalog SHA-256.
+        With a ``filename``, only types that can't come from a crawled page are kept."""
         if self.root is None or (
             filename and Path(filename).suffix.lower() not in ORIGINAL_EXTENSIONS
         ):

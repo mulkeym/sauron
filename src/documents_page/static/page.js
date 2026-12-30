@@ -37,10 +37,16 @@ const find = id => all().find(f => f.id === id);
 const readers = files => files.length && files.every(f => f.own_groups && f.own_groups.length) ? [...new Set(files.flatMap(f => f.own_groups))] : set.readers;
 
 /* Talking to Sauron */
+const AWAY = new Set([502, 503, 504]);  // from the server in front of Sauron, while it restarts
 async function ask(method, path, headers = {}) {
   let answer;
   try { answer = await fetch(path, {method, headers, credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(method === "GET" ? 30000 : 90000)}); }
-  catch (e) { cut = cut || Date.now(); clock(); throw new Error("Sauron can't be reached at the moment."); }
+  catch (e) { /* no connection */ }
+  if (!answer || AWAY.has(answer.status)) {
+    cut = cut || Date.now();
+    clock();
+    throw new Error("Sauron can't be reached at the moment.");
+  }
   if (cut) { cut = 0; clock(); }
   const said = await answer.json().catch(() => ({}));
   if (answer.status === 401) finish();
@@ -321,7 +327,7 @@ async function send() {
       if (answer === "keep") { f.keep = true; waiting.unshift(f); } else if (answer === "replace") { f.replaces = said.same.id; waiting.unshift(f); } else local = local.filter(x => x !== f);
       f.sent = 0; f.request = null; f.text = "Waiting to be uploaded";
     }
-    else if (status) fail(f, said.detail || "Sauron didn't take this file.", said.fix || "Try again, or ask an administrator.", status >= 500 || status === 409);
+    else if (status && !AWAY.has(status)) fail(f, said.detail || "Sauron didn't take this file.", said.fix || "Try again, or ask an administrator.", status >= 500 || status === 409);
     else fail(f, "The connection broke off.", "Try again.", true);
     draw();
   }

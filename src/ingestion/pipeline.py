@@ -200,7 +200,7 @@ async def ingest_document(
                 total_chunks += len(figure_entries)
         from src.sources.storage import OriginalStore
         import asyncio
-        await asyncio.to_thread(OriginalStore().retain, file_path, doc_id, content_hash, parsed.filename)
+        await asyncio.to_thread(OriginalStore().retain, file_path, doc_id, content_hash)
         from src.api.routes_ingest import get_schema_registry
         from src.datasets.service import record_document
         from src.ingestion.reading import facts

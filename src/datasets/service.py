@@ -369,7 +369,7 @@ async def replace_document(store, vectors, registry, *, doc_id: str, staged_id: 
         # Files first: nothing uses the new ones yet. Then the passages, which change all at once or not at all.
         try:
             if file is not None:
-                await asyncio.to_thread(OriginalStore().retain, file, doc_id, fields["content_hash"], fields["filename"])
+                await asyncio.to_thread(OriginalStore().retain, file, doc_id, fields["content_hash"])
             await asyncio.to_thread(FigureStore().adopt, doc_id, staged_id)
             await asyncio.to_thread(vectors.replace_document, doc_id, staged_id, groups, doc.category or "")
         except Exception:

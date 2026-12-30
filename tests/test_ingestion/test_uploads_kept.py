@@ -264,3 +264,38 @@ async def test_a_success_clears_earlier_failures_of_the_same_file(desk, monkeypa
 
 async def test_a_new_queue_has_no_uploads(desk):
     assert IngestQueue().list_jobs() == []
+
+
+CONFIG = b"hostname edge-1\ninterface wan0\n description first uplink to the hub site\n"
+
+
+async def test_every_uploaded_file_can_be_downloaded_and_read_again(desk):
+    """Configurations and notes too, not only office files."""
+    job = await desk.submit(name="edge-1.cfg", content=CONFIG)
+    await desk.work()
+    doc = await desk.store.get_document(job.doc_id)
+    assert OriginalStore().kept(doc.doc_id, doc.content_hash)
+    again = desk.queue.get_job(await desk.queue.submit(desk.store, action="read again", doc=doc, uploaded_by="raj"))
+    await desk.work()
+    assert again.step == IngestStep.COMPLETE, again.error
+
+
+async def test_a_new_version_of_a_text_file_is_kept_too(desk):
+    job = await desk.submit(name="edge-1.cfg", content=CONFIG)
+    await desk.work()
+    doc = await desk.store.get_document(job.doc_id)
+    await desk.submit(name="edge-1.cfg", content=CONFIG + b" mtu 1400\n", action="replace", doc=doc)
+    await desk.work()
+    now = await desk.store.get_document(job.doc_id)
+    assert now.content_hash != doc.content_hash and OriginalStore().kept(now.doc_id, now.content_hash)
+
+
+async def test_a_crawled_page_has_no_original(desk):
+    """It is a text that Sauron wrote from a web page."""
+    path = desk.folder / "page.md"
+    path.write_text("# Status\nThe page as text, converted by the crawler.\n")
+    job = desk.queue.get_job(desk.queue.enqueue("page.md", str(path), ["ops"], "crawler", source_url="https://example.com/status",
+                                                auto_categorize=False, build_graph=False))
+    await desk.work()
+    doc = await desk.store.get_document(job.doc_id)
+    assert not OriginalStore().kept(doc.doc_id, doc.content_hash)
