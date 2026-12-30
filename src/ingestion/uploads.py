@@ -37,9 +37,9 @@ async def file_of_form(request, limit: int):
     return file if isinstance(file, UploadFile) else None
 
 
-async def pieces(file):
-    while piece := await file.read(1024 * 1024):
-        yield piece
+async def chunks_of(file):
+    while chunk := await file.read(1024 * 1024):
+        yield chunk
 
 
 async def save_stream(name: str, chunks, limit: int) -> tuple[Path, int]:

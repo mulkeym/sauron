@@ -340,19 +340,45 @@ async function send() {
   sending = false;
   if (sent) say(sent === 1 ? `${last.name} is uploaded. Sauron reads it next.` : `${many(sent, "file")} are uploaded. Sauron reads them one after another.`);
 }
-function post(f) {
+/* A file goes in one request, or in pieces if it is large: servers and filters in front of Sauron
+   limit the size of one request. If they refuse even that, the pieces get smaller. */
+let most = 8 << 20;
+const LEAST = 1 << 19, pause = ms => new Promise(done => setTimeout(done, ms));
+const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map(n => n.toString(16).padStart(2, "0")).join("");
+async function post(f) {
+  const total = f.file.size, away = got => !got.status || AWAY.has(got.status);
+  let tries = 0, got = {status: 0, said: {}};
+  while (!over && local.includes(f)) {
+    if (!f.key && total > most) Object.assign(f, {key: newKey(), at: 0});
+    const next = !!f.key && f.at < total, body = next ? f.file.slice(f.at, f.at + most) : f.key ? null : f.file;
+    got = await request(f, body, next);
+    if (got.status === 413 && got.said.again && body && body.size > LEAST) { most = Math.max(LEAST, Math.floor(Math.min(most, body.size) / 2)); continue; }
+    if (got.said.again && got.status === 409) f.at = 0;  // Sauron no longer has the pieces
+    if (!next || !(got.status === 200 || away(got))) return got;
+    const on = got.status === 200 && got.said.have > f.at;
+    if (got.status === 200) f.at = got.said.have;
+    if (!got.status) most = Math.max(LEAST, Math.floor(most / 2));
+    if (on) tries = 0; else if (++tries > 5) return {status: 0, said: {}}; else await pause(tries * 2000);
+  }
+  return got;
+}
+function request(f, body, piece) {
   return new Promise(done => {
-    const x = f.request = new XMLHttpRequest();
-    x.open("POST", `api/datasets/${f.set}/files`);
-    x.setRequestHeader("X-File-Name", encodeURIComponent(f.name));
-    if (f.keep) x.setRequestHeader("X-If-Exists", "keep");
-    if (f.replaces) x.setRequestHeader("X-Replaces", f.replaces);
-    f.text = "Uploading, 0%";
-    x.upload.onprogress = e => { if (!e.lengthComputable) return; f.sent = e.loaded / e.total; f.text = f.sent < 1 ? `Uploading, ${Math.floor(f.sent * 100)}%` : "Uploading, nearly done"; drawList(); if (open === f.id) drawDetails(); };
-    x.onload = () => { let said = {}; try { said = JSON.parse(x.responseText); } catch (e) { /* not from Sauron */ } if (!said.detail && !said.id) said = between(x.status); done({status: x.status, said}); };
+    const x = f.request = new XMLHttpRequest(), total = f.file.size, before = f.key ? f.at : 0;
+    x.open("POST", piece ? `api/datasets/${f.set}/pieces/${f.key}` : `api/datasets/${f.set}/files`);
+    if (piece) x.setRequestHeader("X-At", f.at);
+    else {
+      x.setRequestHeader("X-File-Name", encodeURIComponent(f.name));
+      if (f.key) { x.setRequestHeader("X-Pieces", f.key); x.setRequestHeader("X-Size", total); }
+      if (f.keep) x.setRequestHeader("X-If-Exists", "keep");
+      if (f.replaces) x.setRequestHeader("X-Replaces", f.replaces);
+    }
+    const show = part => { f.sent = Math.min(1, part / total); f.text = f.sent < 1 ? `Uploading, ${Math.floor(f.sent * 100)}%` : "Uploading, nearly done"; drawList(); if (open === f.id) drawDetails(); };
+    x.upload.onprogress = e => { if (body && e.lengthComputable) show(before + Math.min(1, e.loaded / e.total) * body.size); };
+    x.onload = () => { let said = {}; try { said = JSON.parse(x.responseText); } catch (e) { /* not from Sauron */ } if (x.status >= 400 && !said.detail) said = between(x.status); done({status: x.status, said}); };
     x.onerror = x.onabort = () => done({status: 0, said: {}});
-    const form = new FormData(); form.append("file", f.file, "file");
-    x.send(form); draw();
+    const form = new FormData(); if (body) form.append("file", body, "file");
+    x.send(body ? form : null); show(before);
   });
 }
 let target = null;

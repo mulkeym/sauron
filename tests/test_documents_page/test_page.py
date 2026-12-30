@@ -30,7 +30,7 @@ def test_the_page_sends_only_what_security_filters_let_through():
     """They commonly stop a bare PDF as a body, and every method but GET and POST."""
     script = TEXTS["page.js"]
     assert set(re.findall(r'(?:ask|\.open)\("([A-Z]+)"', script)) == {"GET", "POST"} and "DELETE" not in script
-    assert ".send(form)" in script and ".send(f.file)" not in script
+    assert re.findall(r"\.send\((.*?)\);", script.split("function request(")[1]) == ["body ? form : null"]
 
 
 def test_every_sign_is_drawn():

@@ -20,11 +20,11 @@ from src.api.routes_sources import OriginalFileResponse
 from src.config import settings
 from src.datasets import removal
 from src.datasets.access import managed, manages, sees
-from src.documents_page import links, view
+from src.documents_page import links, pieces, view
 from src.figures.service import image_bytes, reference
 from src.ingestion.queue import Busy, ingest_queue
 from src.ingestion.reading import TYPES as READABLE, explain
-from src.ingestion.uploads import TooLarge, file_of_form, pieces, save_stream
+from src.ingestion.uploads import TooLarge, chunks_of, file_of_form, save_stream
 from src.sources.service import presentation
 from src.sources.storage import CHUNK_SIZE, OriginalStore
 
@@ -237,9 +237,37 @@ def _another_name(name: str, taken: set[str]) -> str:
     return f"{stem} ({number}){dot}{ending}"
 
 
+def _too_large() -> JSONResponse:
+    return _refused(413, f"This file is larger than {_limit_mb()} MB.", "Split it into smaller files, or ask an administrator to raise the limit.")
+
+
+def _number(text: str) -> int:
+    return int(text) if text.isascii() and text.isdigit() and len(text) < 16 else -1
+
+
+@router.post("/api/datasets/{dataset_id}/pieces/{key}")
+async def piece(dataset_id: int, key: str, request: Request, person=Depends(_person)):
+    """A piece of a large file, in a form. Says how much of the file is here."""
+    await _dataset(dataset_id, person)
+    at = _number(request.headers.get("x-at", ""))
+    if not pieces.valid(key) or at < 0:
+        return _refused(400, "This piece of a file has no place.", "Reload the page and upload the file again.")
+    try:
+        file = await file_of_form(request, pieces.MOST_MB * 1024**2)
+        if file is None:
+            return _refused(400, "This piece of a file is broken.", "Reload the page and upload the file again.")
+        try:
+            return {"have": await pieces.add(person.username, key, at, file.file, _limit_mb() * 1024**2)}
+        finally:
+            await file.close()
+    except TooLarge:
+        return _too_large()
+
+
 @router.post("/api/datasets/{dataset_id}/files")
 async def upload(dataset_id: int, request: Request, person=Depends(_person)):
-    """One file in a form, with its name in a header. If that name is there, the person has to say what to do."""
+    """One file, in a form or in the pieces sent before, with its name in a header. If that name is
+    there, the person has to say what to do."""
     dataset = await _dataset(dataset_id, person)
     name = _file_name(request.headers.get("x-file-name", ""))
     ending = Path(name).suffix.lower()
@@ -254,18 +282,23 @@ async def upload(dataset_id: int, request: Request, person=Depends(_person)):
         old, its_dataset = await _document(replaces, person)
         if its_dataset.id != dataset.id:
             raise HTTPException(404, GONE)
-    limit = _limit_mb() * 1024**2
-    too_large = _refused(413, f"This file is larger than {_limit_mb()} MB.", "Split it into smaller files, or ask an administrator to raise the limit.")
+    key, limit = request.headers.get("x-pieces", ""), _limit_mb() * 1024**2
     try:
-        file = await file_of_form(request, limit)
-        if file is None:
-            return _refused(400, "This page has changed since you opened it.", "Reload the page and upload the file again.")
-        try:
-            path, size = await save_stream(name, pieces(file), limit)
-        finally:
-            await file.close()
+        if key:
+            size = _number(request.headers.get("x-size", ""))
+            path = await pieces.take(person.username, key, size, ending)
+            if path is None:
+                return _refused(409, "This file didn't arrive completely.", "Try again.", again=True)
+        else:
+            file = await file_of_form(request, limit)
+            if file is None:
+                return _refused(400, "This page has changed since you opened it.", "Reload the page and upload the file again.")
+            try:
+                path, size = await save_stream(name, chunks_of(file), limit)
+            finally:
+                await file.close()
     except TooLarge:
-        return too_large
+        return _too_large()
     submitted = None
     try:
         if not size:
@@ -282,7 +315,9 @@ async def upload(dataset_id: int, request: Request, person=Depends(_person)):
     except Busy as busy:
         return _refused(409, str(busy))
     finally:
-        if submitted is None:
+        if submitted is None and key:
+            pieces.put_back(person.username, key, path)
+        elif submitted is None:
             path.unlink(missing_ok=True)
     return JSONResponse(await _row(f"upload-{submitted}", dataset, person), 201)
 

@@ -2,7 +2,9 @@
 import asyncio
 import hashlib
 import io
+import os
 import re
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -123,7 +125,7 @@ async def test_another_site_cannot_open_a_session_here(desk):
 async def every_route(client, dataset, doc="guide"):
     """Each route that has data, with its answer."""
     base = f"api/datasets/{dataset}/files"
-    for method, path in (("GET", "api/me"), ("GET", base), ("POST", base), ("GET", f"api/files/{doc}"),
+    for method, path in (("GET", "api/me"), ("GET", base), ("POST", base), ("POST", f"api/datasets/{dataset}/pieces/p"), ("GET", f"api/files/{doc}"),
                          ("GET", f"api/files/{doc}/pictures/p"), ("GET", f"api/files/{doc}/original"),
                          ("POST", f"api/files/{doc}/read-again"), ("POST", f"api/files/{doc}/delete"), ("POST", "api/uploads/u/remove")):
         yield method, path, await client.request(method, path, headers={"X-File-Name": "a.pdf"} if method == "POST" else {})
@@ -300,6 +302,93 @@ async def test_a_file_over_the_limit_is_refused_with_and_without_a_declared_size
     assert list(desk.folder.glob("tmp*")) == []
     assert (await desk.send(content=big[:-1])).status_code == 201
     assert len(list(desk.folder.glob("tmp*"))) == 1
+
+
+# Large files in pieces
+
+BIG = bytes(range(256)) * 40
+
+
+@pytest.fixture
+def parts(desk):
+    class Parts:
+        async def piece(self, start, end, key="a1b2c3d4e5f6", client=None, at=None):
+            return await (client or desk.client).post(f"api/datasets/{desk.guides.id}/pieces/{key}", files={"file": ("file", BIG[start:end])},
+                                                      headers={"X-At": str(start if at is None else at)})
+
+        async def whole(self, name="Big.pdf", key="a1b2c3d4e5f6", size=len(BIG), client=None, **headers):
+            return await (client or desk.client).post(f"api/datasets/{desk.guides.id}/files", headers={
+                "X-File-Name": quote(name), "X-Pieces": key, "X-Size": str(size)} | {k.replace("_", "-"): v for k, v in headers.items()})
+
+        def kept(self):
+            return [f for f in (desk.folder / "sauron-pieces").rglob("*") if f.is_file()]
+    return Parts()
+
+
+async def test_a_file_in_pieces_arrives_as_one(desk, parts):
+    for start in range(0, len(BIG), 4000):
+        got = await parts.piece(start, start + 4000)
+        assert got.status_code == 200 and got.json() == {"have": min(start + 4000, len(BIG))}
+    done = await parts.whole()
+    assert done.status_code == 201 and done.json()["name"] == "Big.pdf" and done.json()["size"] == len(BIG)
+    [job] = desk.queue.list_jobs()
+    assert Path(job.file_path).read_bytes() == BIG and job.file_path.endswith(".pdf") and parts.kept() == []
+
+
+async def test_a_piece_counts_once_and_a_gap_is_noticed(desk, parts):
+    assert (await parts.piece(0, 4000)).json() == {"have": 4000}
+    assert (await parts.piece(0, 4000)).json() == {"have": 4000}, "its answer was lost, so the page sent it again"
+    assert (await parts.piece(8000, 10240)).json() == {"have": 4000}
+    early = await parts.whole()
+    assert early.status_code == 409 and early.json()["again"] and "same" not in early.json() and desk.queue.list_jobs() == []
+    await parts.piece(4000, 10240)
+    assert (await parts.whole()).status_code == 201
+
+
+async def test_after_a_question_the_pieces_are_still_there(desk, parts):
+    await desk.file(name="Big.pdf")
+    await parts.piece(0, len(BIG))
+    asked = await parts.whole()
+    assert asked.status_code == 409 and asked.json()["same"]["id"] == "guide"
+    kept = await parts.whole(X_If_Exists="keep")
+    assert kept.status_code == 201 and kept.json()["name"] == "Big (2).pdf"
+    assert Path(desk.queue.list_jobs()[0].file_path).read_bytes() == BIG
+
+
+async def test_pieces_together_keep_to_the_limit(desk, parts, monkeypatch):
+    monkeypatch.setattr(settings, "documents_page_max_mb", 1)
+    for at in range(0, 1024 * 1024, 10240):
+        last = await parts.piece(0, 10240, at=at)
+    assert last.status_code == 413 and "1 MB" in last.json()["detail"] and parts.kept() == []
+
+
+async def test_pieces_belong_to_the_person_who_sent_them(desk, parts):
+    await parts.piece(0, len(BIG))
+    other = await desk.sign_in(name="ben@example.com")
+    assert (await parts.whole(client=other)).status_code == 409
+    assert (await parts.piece(4000, 8000, client=other)).json() == {"have": 0}
+    again = await desk.sign_in()
+    assert (await parts.whole(client=again)).status_code == 201
+
+
+async def test_unfinished_files_do_not_pile_up(desk, parts):
+    await parts.piece(0, 100, key="oldoldoldold")
+    [old] = parts.kept()
+    os.utime(old, (time.time() - 3700,) * 2)
+    for number in range(6):
+        await parts.piece(0, 100, key=f"newnewnewnew{number}")
+        for n, file in enumerate(sorted(parts.kept(), key=lambda f: f.stat().st_mtime_ns)):
+            os.utime(file, (time.time() - 100 + n,) * 2)
+    assert len(parts.kept()) == 3 and old not in parts.kept()
+    assert (await parts.piece(100, 200, key="newnewnewnew5")).json() == {"have": 200}
+
+
+async def test_a_piece_needs_a_plain_key_and_place(desk, parts):
+    for key in ("..%2F..%2Fx1234567", "short", "x" * 80, "a1b2c3d4 5f6"):
+        assert (await parts.piece(0, 10, key=key)).status_code in (400, 404), key
+    for at in ("-1", "", "x"):
+        assert (await parts.piece(0, 10, at=at)).status_code == 400
+    assert not (desk.folder / "sauron-pieces").exists()
 
 
 async def test_an_empty_file_is_refused(desk):
