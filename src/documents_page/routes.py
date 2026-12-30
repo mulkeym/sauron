@@ -7,7 +7,6 @@ manage doesn't exist for them: the answer is 404, without a name.
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 from pathlib import Path
 from string import Template
@@ -203,13 +202,13 @@ async def original(doc_id: str, person=Depends(_person)):
         stream, size = await asyncio.to_thread(OriginalStore().open_verified, doc.doc_id, doc.content_hash)
     except (OSError, ValueError, TypeError):
         raise HTTPException(404, "Sauron doesn't have the original of this file.") from None
-    _, mime, disposition = presentation(doc.filename, b"")
+    _, mime, disposition = presentation(doc.filename, b"")  # without its first bytes, nothing opens in the browser
 
     async def chunks():
         while chunk := await asyncio.to_thread(stream.read, CHUNK_SIZE):
             yield chunk
     return OriginalFileResponse(chunks(), stream=stream, media_type=mime, headers={
-        "Content-Disposition": re.sub(r"^inline", "attachment", disposition), "Content-Length": str(size)})
+        "Content-Disposition": disposition, "Content-Length": str(size)})
 
 
 # Changes

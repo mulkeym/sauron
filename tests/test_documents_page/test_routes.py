@@ -322,6 +322,13 @@ async def test_replacing_names_the_file_that_is_replaced(desk):
     assert len(desk.queue.list_jobs()) == 1 and len(list(desk.folder.glob("tmp*"))) == 1
 
 
+async def test_a_file_is_only_replaced_in_its_own_dataset(desk):
+    await desk.file("other", "Lab.pdf", desk.lab, groups=["lab"])
+    both = await desk.sign_in(*OWNER, "lab", "lab-owners")
+    assert (await desk.send("x.pdf", client=both, X_Replaces="other")).status_code == 404
+    assert (await desk.send("x.pdf", client=both, dataset=desk.lab, X_Replaces="other")).status_code == 201
+
+
 async def test_two_uploads_of_one_name_at_once_do_not_both_go_through(desk):
     answers = await asyncio.gather(*(desk.send("Same.pdf") for _ in range(4)))
     assert sorted(a.status_code for a in answers) == [201, 409, 409, 409]
@@ -419,6 +426,15 @@ async def test_uploads_can_be_taken_back_while_they_wait_and_dismissed_when_they
     assert (await stranger.delete(f"api/uploads/{row['id'][7:]}")).status_code == 404
     assert (await desk.client.delete(f"api/uploads/{row['id'][7:]}")).status_code == 200
     assert await desk.files() == []
+
+
+async def test_an_upload_with_its_own_groups_is_not_for_other_managers(desk):
+    await desk.store.open_upload(job_id="theirs", action="add", filename="Secret.pdf", dataset_id=desk.guides.id, acl_groups=["legal"],
+                                 follows=False, uploaded_by="raj", size=1)
+    await desk.store.fail_upload("theirs", "why", "fix")
+    assert await desk.files() == [] and (await desk.client.delete("api/uploads/theirs")).status_code == 404
+    legal = await desk.sign_in(*OWNER, "legal")
+    assert len(await desk.files(legal)) == 1 and (await legal.delete("api/uploads/theirs")).status_code == 200
 
 
 async def test_the_address_without_its_last_slash_works_behind_the_proxy(desk):
