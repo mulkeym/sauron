@@ -315,6 +315,7 @@ def synthesize_answer(state: AgentState) -> dict:
         require_quotes = needs_quoted_support(state)
         activity("checking")
         result = finalize_answer(state, answer, pack, aliases=pack.aliases, require_quotes=require_quotes)
+        tries = [(state, answer, pack)]
         reason = result.get("validation_reason")
         if reason in {"invalid_answer_format", "unsupported_quote"}:
             # At most one repair generation. Never override an intentional
@@ -354,14 +355,25 @@ def synthesize_answer(state: AgentState) -> dict:
             activity("checking")
             result = finalize_answer(state, answer, pack, aliases=pack.aliases,
                                      require_quotes=require_quotes)
+            tries.append((state, answer, pack))
     if result.get("validation_reason") == "unsupported_quote":
-        # Never serve rejected model claims. Under the partial-evidence policy,
-        # the already authorized originals remain useful even if generation fails.
-        result = original_evidence_fallback(state, pack) or result
+        # Never serve rejected model claims. What else the answer says stays, with a note
+        # in their place. Under the partial-evidence policy, the already authorized
+        # originals remain useful even if generation fails.
+        result = _without_failed_quotations(tries, require_quotes) or original_evidence_fallback(state, pack) or result
     if state.get("preview"):
         result["preview_evidence"] = [c.model_dump() for c in pack.citations]
     return result
 
+
+def _without_failed_quotations(tries, require_quotes):
+    """The try that loses the fewest quotations and commands when those that fail are left out."""
+    kept = []
+    for state, answer, pack in reversed(tries):
+        result = finalize_answer(state, answer, pack, aliases=pack.aliases, require_quotes=require_quotes, leave_out_failed=True)
+        if result["response_kind"] == "answer":
+            kept.append(result)
+    return min(kept, key=lambda result: result["left_out"], default=None)
 
 
 def original_evidence_fallback(state, pack):
@@ -453,8 +465,25 @@ def _parse_answer_response(answer):
     return None
 
 
-def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=False):
-    """Validate source references; this does not certify semantic entailment."""
+def _refused(pack, failures):
+    if any(failure["quote"] for failure in failures):
+        answer = "I could not verify the answer's quotations against their cited original passages."
+    else:
+        answer = "I found passages about this, but the answer came without a quotation from them, so I could not confirm it."
+    names = list(dict.fromkeys(c.filename for c in pack.citations if c.source_kind == "document"))
+    where = f" The passages are from {', '.join(map(_plain, names[:3]))}." if names else ""
+    return {"answer": f"{answer}{where} Please inspect the source documentation or refine the question.",
+            "citations": [], "warnings": pack.warnings + ["Quoted text was not supported by its cited original passage."],
+            "response_kind": "insufficient_evidence", "validation_reason": "unsupported_quote",
+            "unsupported_quotes": failures}
+
+
+def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=False, leave_out_failed=False):
+    """Validate source references; this does not certify semantic entailment.
+
+    ``leave_out_failed`` puts a note in place of quotations and commands that fail, if
+    enough of the answer holds without them.
+    """
     import re
     pack = pack or build_evidence_pack(state)
     answer = _strip_reasoning_artifacts(answer)
@@ -514,7 +543,8 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
                 "warnings": pack.warnings + ["The generated response had no validated evidence references."],
                 "response_kind": "insufficient_evidence"}
     from src.agent.quote_support import (unsupported_quotes, has_source_quote, repair_quotation_punctuation,
-                                         drop_quotation_marks, credit_quotations, unquote_edition_notes, passage_runs)
+                                         drop_quotation_marks, credit_quotations, unquote_edition_notes, passage_runs,
+                                         correct_quotations, leave_out, about_directions)
     answer = unquote_edition_notes(repair_quotation_punctuation(answer, citations), pack.citations)
     asked = state.get("typed_question") or state.get("question", "")
     # Notes name no passage where the original didn't fit, so a quote cited to them
@@ -529,21 +559,29 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
     if not require_quotes:
         answer = drop_quotation_marks(answer, citations, pack.citations, asked, documents, runs)
     credited = credit_quotations(answer, pack.citations, asked, documents, runs)
+    credited = correct_quotations(credited, pack.citations, asked, documents, runs)
     if credited != answer:
         answer = credited
         ids = set(re.findall(r"\[(E[A-Za-z0-9_-]+)\]", map_prose(answer, lambda text: text, code_replacement="")))
         citations = [c for c in pack.citations if c.evidence_id in ids]
     filenames = {c.filename for c in pack.citations}
     failures = unsupported_quotes(answer, citations, asked, documents, filenames, runs)
+    left_out, warnings = 0, list(pack.warnings)
+    if failures and leave_out_failed and not about_directions(state):
+        shown, left_out, holding = leave_out(answer, citations, asked, documents, filenames, runs)
+        words = len(re.findall(r"\w{2,}", shown)) - 10 * left_out  # without the notes
+        if left_out <= max(2, holding) and words >= max(20, .6 * len(re.findall(r"\w{2,}", answer))):
+            answer, failures = shown, unsupported_quotes(shown, citations, asked, documents, filenames, runs)
+            many = left_out > 1
+            warnings.append(f"{left_out} quotation{'s' if many else ''} or command{'s were' if many else ' was'} left out of this answer, because the "
+                            "documents do not contain " + ("them word for word. The places are marked. Check the sources next to them."
+                                                           if many else "it word for word. The place is marked. Check the source next to it."))
     if require_quotes and not has_source_quote(answer, asked, citations, filenames):
         failures.append({"quote": "", "evidence_ids": sorted(ids)})
     if failures:
-        return {"answer": "I could not verify the answer's quotations against their cited original passages. "
-                "Please inspect the source documentation or refine the question.",
-                "citations": [], "warnings": pack.warnings + ["Quoted text was not supported by its cited original passage."],
-                "response_kind": "insufficient_evidence", "validation_reason": "unsupported_quote",
-                "unsupported_quotes": failures}
-    return {"answer": answer, "citations": citations, "warnings": pack.warnings, "response_kind": "answer"}
+        return _refused(pack, failures)
+    result = {"answer": answer, "citations": citations, "warnings": warnings, "response_kind": "answer"}
+    return {**result, "left_out": left_out} if leave_out_failed else result
 
 
 def _resolve_sql_source_docs(trace: dict) -> list:

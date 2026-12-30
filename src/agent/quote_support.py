@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from difflib import SequenceMatcher
 
 
 def normalize_quote(text: str) -> str:
@@ -288,6 +289,129 @@ def credit_quotations(answer, supplied, question="", documents=None, runs=None):
     return _change_paragraphs(answer, paragraph)
 
 
+# Words that a quotation may add to the document's own without saying anything else.
+_FILLERS = set("a an the of to and that which this these is are then also please your".split())
+# Words that decide what a sentence says. They may be missing from neither side.
+_DECIDING = re.compile(r"no|not|never|none|nor|neither|without|cannot|\w+n['’]t|only|unless|except|until|before|after|if|when|optional|may|can|must|should")
+_JOINT = re.compile(r"\s*(?:\[\s*(?:\.{3}|…)\s*\]|\.{3,}|…)[\s.]*")
+
+
+def _words(text):
+    """(word, start, end) of each word, without the punctuation around it. Signs before a number stay."""
+    found = []
+    for match in re.finditer(r"\S+", text):
+        word = unicodedata.normalize("NFKC", match[0]).casefold().strip(".,:;?!'\"‘’“”()[]{}*_#|•·")
+        if word:
+            found.append((word, match.start(), match.end()))
+    return found
+
+
+def _harmless(extra, missing, length):
+    """Whether words a quotation adds and lacks are only fillers and other forms of a word."""
+    missing = list(missing)
+    for word in extra:
+        form = next((other for other in missing if other != word and min(len(word), len(other)) > 3 and abs(len(word) - len(other)) <= 2
+                     and not re.search(r"\d", word + other) and (word.startswith(other) or other.startswith(word))), None)
+        if form:
+            missing.remove(form)
+        elif word not in _FILLERS:
+            return False
+    lost = [word for word in missing if word not in _FILLERS]
+    return len(lost) <= max(1, length // 8) and not any(_DECIDING.fullmatch(word) or re.search(r"\d", word) for word in lost)
+
+
+def _closest(written, text):
+    """The part of the original that a quotation repeats with harmless changes, or ""."""
+    quoted, words = [word for word, *_ in _words(written)], _words(text)
+    if len(quoted) < 5 or len(words) < 5:
+        return ""
+    original = [word for word, *_ in words]
+    blocks = [m for m in SequenceMatcher(None, original, quoted, autojunk=False).get_matching_blocks() if m.size]
+    if not blocks:
+        return ""
+    longest = max(blocks, key=lambda m: m.size)
+    near = [m for m in blocks if abs((m.a - m.b) - (longest.a - longest.b)) <= 3 + len(quoted) // 8]
+    if sum(m.size for m in near) < .8 * len(quoted):
+        return ""
+    first, last = near[0].a, near[-1].a + near[-1].size
+    # A word that was changed at an end isn't between two that match.
+    before, after = near[0].b, len(quoted) - near[-1].b - near[-1].size
+    for start, end in dict.fromkeys(((first, last), (max(0, first - before), last + after))):
+        matched = {i for m in near for i in range(m.a, m.a + m.size)}
+        extra = [word for i, word in enumerate(quoted) if not any(m.b <= i < m.b + m.size for m in near)]
+        missing = [word for i, word in enumerate(original[start:end], start) if i not in matched]
+        if end <= len(words) and _harmless(extra, missing, end - start):
+            return " ".join(text[words[start][1]:words[end - 1][2]].split())
+    return ""
+
+
+def correct_quotations(answer, supplied, question="", documents=None, runs=None):
+    """Put the document's own words back into a quotation that differs from them harmlessly.
+
+    Models join two sentences with "…", add a full stop or drop an article. A quotation has
+    to be exact, so it gets the original words, each joined part its own marks, and the
+    citation of its passage. Another number, a "not", a "must" for a "can" and any word that
+    the document doesn't use are no harmless changes. Nor is a change in code. Only
+    passages the model was given count, from a document its paragraph or answer cites.
+    """
+    runs = passage_runs(supplied) if runs is None else runs
+    by_id = {c.evidence_id: c for c in supplied}
+    singles = [([c.evidence_id], c.doc_id, primary_text(c.snippet)) for c in supplied if c.source_kind == "document" and not c.figure_id]
+    passages = [(*single, normalize_quote(single[2])) for single in singles] + [run for run in runs if len(run[0]) > 1]
+    everywhere = _cited_ids(answer)
+
+    def paragraph(text, ids):
+        refs = "".join(f"[{eid}]" for eid in ids)
+        cited = {by_id[eid].doc_id for eid in ids or everywhere if eid in by_id}
+        candidates = sorted((run for run in passages if run[1] in cited), key=lambda run: (len(set(run[0]) - ids), len(run[0])))
+
+        def original(part):
+            for exact in (part, part.rstrip(".,")):
+                words = r"(?<!\w)" + r"\s*".join(map(re.escape, exact.split())) + r"(?!\w)"
+                for run, _, whole, plain in candidates:
+                    if not _is_label(exact) and normalize_quote(exact) in plain and re.search(words, whole):
+                        return exact, run
+            for run, _, whole, _ in candidates:
+                exact = _closest(part, whole)
+                if exact and not re.search(r'["“”`|]|\[E', exact):
+                    return exact, run
+            return None
+
+        def replace(match):
+            quote = match[1]
+            if quote is None or not unsupported_quotes(match[0] + refs, supplied, question, documents, runs=runs):
+                return match[0]
+            parts = [original(part) for part in _JOINT.split(quote) if part.strip()]
+            if not parts or None in parts:
+                return match[0]
+            added = "".join(f" [{eid}]" for eid in dict.fromkeys(eid for _, run in parts for eid in run) if eid not in ids)
+            fixed = " … ".join(f"{match[0][0]}{exact}{match[0][-1]}" for exact, _ in parts) + added
+            return match[0] if unsupported_quotes(fixed + refs, supplied, question, documents, runs=runs) else fixed
+        return re.sub(r'`[^`\n]+`|["“]([^"”]+)["”]', replace, text)
+    return _change_paragraphs(answer, paragraph)
+
+
+QUOTE_LEFT_OUT = "*(quotation left out: the documents do not say it in these words)*"
+COMMAND_LEFT_OUT = "*(command left out: it is not in the documents)*"
+
+
+def leave_out(answer, citations, question="", documents=None, filenames=(), runs=None):
+    """The answer with a visible note in place of each quotation and command that fails, how many
+    there were, and how many hold."""
+    count = {True: 0, False: 0}
+
+    def paragraph(text, ids):
+        refs = "".join(f"[{eid}]" for eid in ids)
+
+        def replace(match):
+            fails = bool(unsupported_quotes(match[0] + refs, citations, question, documents, filenames, runs))
+            count[fails] += 1
+            return match[0] if not fails else QUOTE_LEFT_OUT if match[0][0] != "`" else COMMAND_LEFT_OUT
+        return re.sub(r'`[^`\n]+`|["“][^"”]+["”]', replace, text)
+    shown = _change_paragraphs(answer, paragraph)
+    return shown, count[True], count[False]
+
+
 def has_source_quote(answer, question="", citations=None, filenames=()):
     # Inline code is a literal quotation too, provided it matches an original
     # passage cited in its own paragraph. A filename metadata match alone does
@@ -310,14 +434,17 @@ def has_source_quote(answer, question="", citations=None, filenames=()):
     return False
 
 
+def about_directions(state):
+    return bool(re.search(r"\b(?:directions?|upstream|downstream|arrows?)\b|\btwo\s+lines\b", state.get("question", ""), re.I))
+
+
 def needs_quoted_support(state):
     # General troubleshooting can be a cited paraphrase. Literal quotations and
     # commands are still checked independently, whether or not one is required.
     return (state.get("technical_intent") in {"procedure", "command_reference"}
             or (state.get("technical_intent") == "troubleshooting"
                 and bool(re.search(r"\b(?:commands?|syntax|procedure|step[- ]by[- ]step)\b", state.get("question", ""), re.I)))
-            or bool(re.search(r"\b(?:directions?|upstream|downstream|arrows?)\b|\btwo\s+lines\b",
-                              state.get("question", ""), re.I)))
+            or about_directions(state))
 
 
 def retrieve_quote_support(state, pack, failures):

@@ -110,7 +110,18 @@ the model was given all of them, and the answer then cites each. It may also lea
 what stands between two pages: the page number, together with titles that the document
 repeats elsewhere. Sentences and list items count as text, even if they are repeated.
 
+Models also join two sentences with "…", add a full stop or drop an article. Such a
+quotation gets the document's own words back, and each joined part its own quotation
+marks. This takes at least five words in the same order, from a document that is cited.
+Only fillers such as "the" and other forms of a word ("limits" for "limit") may differ.
+
+What still fails sends the answer back to the model once. A quotation or command that
+fails again is replaced by a visible note, and a warning says how many there were. The
+try that loses fewer is shown. The whole answer is refused if more fail than hold (two
+are always tolerated), if too little text would be left, if a procedure or command would
+be left without an exact quotation, or if the question is about directions.
+
 Changed words, numbers, signs or direction, quotations found only in generated notes,
-and inline code are still rejected. Procedures, commands and direction questions need
+and inline code are never corrected. Procedures, commands and direction questions need
 an exact quotation as before. "How do I add a site?" asks for a procedure. "How do the
 sites connect?" asks for an explanation, just like "How does a site connect?".
