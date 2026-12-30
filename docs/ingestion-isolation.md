@@ -51,9 +51,11 @@ failure handler instead of being swallowed by OCR or layout fallbacks.
 | `EXTRACTION_MAX_RESULT_MB` | `32` | Maximum JSON result accepted by the API |
 | `EXTRACTION_WORK_DIR` | `data/extraction` | Private temporary input/result directories |
 
-On Linux, the supervisor watches total memory charged to the container while
-the worker runs. It honors the configured growth limit and also reserves one
-quarter of available memory (at least 512 MiB) for the API. Sauron checks both
+On Linux, the supervisor watches the memory charged to the container while the
+worker runs. Files that Linux keeps in memory after reading them don't count,
+because it gives that memory back when it is needed. The supervisor honors the
+configured growth limit and also reserves one quarter of available memory (at
+least 512 MiB) for the API. Sauron checks both
 the cgroup limit and `/proc/meminfo`; the latter covers Docker running inside a
 memory-limited LXC where the inner cgroup can appear unbounded. The supervisor
 kills the worker process group before it consumes that reserve. This uses

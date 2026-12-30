@@ -95,12 +95,18 @@ def available_memory_bytes() -> int | None:
 
 
 def current_memory_usage() -> int | None:
-    """Return total memory charged to this container's cgroup when available."""
-    for name in ("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory/memory.usage_in_bytes"):
+    """Return the memory this container's cgroup can't do without, when available. Linux also
+    charges it for files it has read, and gives that back before anything runs out."""
+    for folder, usage, prefix in (("", "memory.current", ""), ("memory/", "memory.usage_in_bytes", "total_")):
         try:
-            return int(Path(name).read_text().strip())
+            used = int(Path(f"/sys/fs/cgroup/{folder}{usage}").read_text().strip())
         except (OSError, ValueError):
-            pass
+            continue
+        try:
+            stat = dict(line.split() for line in Path(f"/sys/fs/cgroup/{folder}memory.stat").read_text().splitlines())
+            return max(0, used - int(stat[prefix + "inactive_file"]) - int(stat[prefix + "active_file"]))
+        except (OSError, ValueError, KeyError):
+            return used
     return None
 
 

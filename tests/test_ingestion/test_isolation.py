@@ -225,6 +225,22 @@ def test_nested_lxc_memory_ceiling_reserves_api_headroom(monkeypatch):
     assert extraction_worker.extraction_memory_ceiling(4096, 600 * 1024**2) == 3 * 1024**3
 
 
+@pytest.mark.parametrize("folder, usage, prefix", [("", "memory.current", ""), ("memory/", "memory.usage_in_bytes", "total_")])
+def test_file_cache_that_linux_gives_back_is_not_in_use(monkeypatch, folder, usage, prefix):
+    there = {f"/sys/fs/cgroup/{folder}{usage}": "4000\n",
+             f"/sys/fs/cgroup/{folder}memory.stat": f"anon 900\nfile 3000\ninactive_file 1\nactive_file 1\n{prefix}inactive_file 2000\n{prefix}active_file 950\nshmem 50\n"}
+
+    def content(path):
+        if str(path) not in there:
+            raise FileNotFoundError(path)
+        return there[str(path)]
+
+    monkeypatch.setattr(Path, "read_text", content)
+    assert extraction_worker.current_memory_usage() == 1050
+    del there[f"/sys/fs/cgroup/{folder}memory.stat"]
+    assert extraction_worker.current_memory_usage() == 4000
+
+
 def test_operator_memory_limit_can_be_lower_than_system_ceiling(monkeypatch):
     monkeypatch.setattr(extraction_worker, "available_memory_bytes", lambda: 8 * 1024**3)
     assert extraction_worker.extraction_memory_ceiling(512, 600 * 1024**2) == 1112 * 1024**2
