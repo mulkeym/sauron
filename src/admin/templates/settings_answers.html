@@ -44,7 +44,7 @@
   </div>
   <div class="settings-section" id="inline-diagrams">
     <h3>Inline diagrams</h3>
-    <p class="section-desc">Serve stored source diagrams beside the text that discusses them. Set a browser-facing Sauron URL and a signing secret to enable expiring image links. Nonempty environment values take precedence; otherwise these saved settings apply immediately.</p>
+    <p class="section-desc">Serve stored source diagrams beside the text that discusses them. Set the public address of Sauron and a signing secret to enable expiring image links. The page <a href="/admin/settings/my-documents">My documents</a> uses the same address. Nonempty environment values take precedence; otherwise these saved settings apply immediately.</p>
     {% with fields=diagram_fields %}{% include "settings_fields.html" %}{% endwith %}
     <p class="section-desc">Expired links cannot load again in older chats. Image selection follows the image policy in <a href="/admin/settings/profiles">Answer Profiles</a>.</p>
   </div>

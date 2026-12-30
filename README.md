@@ -454,7 +454,7 @@ cp .env.example .env
 # Edit .env with your LLM and embedding server URLs
 
 # Run
-uvicorn src.main:app --host 0.0.0.0 --port 8080
+uvicorn src.main:app --host 0.0.0.0 --port 8080 --timeout-keep-alive 330
 
 # Native MCP is mounted automatically at http://localhost:8080/mcp
 ```

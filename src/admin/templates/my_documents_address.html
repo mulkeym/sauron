@@ -1,0 +1,16 @@
+{# The address of the page "My documents", to read, copy and open. #}
+<div class="address"><a class="text-link" href="{{ my_documents.url }}" target="_blank" rel="noopener">{{ my_documents.url }}</a>
+<button type="button" class="small secondary" data-copy="{{ my_documents.url }}">Copy</button></div>
+<script>
+// navigator.clipboard only exists on https and localhost, and this panel is often neither.
+document.currentScript.previousElementSibling.querySelector('[data-copy]').addEventListener('click', event => {
+    const button = event.currentTarget, text = Object.assign(document.createElement('textarea'), {value: button.dataset.copy});
+    button.after(text);
+    text.select();
+    const done = document.execCommand('copy');
+    text.remove();
+    button.focus();
+    button.textContent = done ? 'Copied' : 'Select it and copy';
+    setTimeout(() => { button.textContent = 'Copy'; }, 2000);
+});
+</script>

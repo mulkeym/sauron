@@ -65,7 +65,7 @@ def test_names_of_datasets_cannot_format_the_answer(talk):
 def test_without_its_settings_the_page_is_not_offered(talk, monkeypatch):
     monkeypatch.setattr(settings, "figure_link_signing_secret", "")
     answer = talk.say("my documents")
-    assert "isn't set up" in answer and "administrator" in answer and "open/" not in answer
+    assert "isn't set up" in answer and "administrator" in answer and "Settings → My documents" in answer and "open/" not in answer
 
 
 def test_no_link_reaches_a_model(talk):

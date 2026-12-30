@@ -8,7 +8,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from src.auth.api_key import validate_api_key
 
 
-def _same_origin(source: str, target: str) -> bool:
+def same_origin(source: str, target: str) -> bool:
     def origin(url: str):
         parsed = urlsplit(url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
@@ -71,7 +71,7 @@ class EndpointAuthenticationMiddleware:
             source = connection.headers.get("origin")
             if source is None and method not in {"GET", "HEAD", "OPTIONS"}:
                 source = connection.headers.get("referer")
-            if source is not None and not _same_origin(source, str(connection.url)):
+            if source is not None and not same_origin(source, str(connection.url)):
                 await self._reject(scope, receive, send, 403, "Cross-origin admin request denied")
                 return
 

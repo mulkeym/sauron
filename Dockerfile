@@ -615,4 +615,6 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
 USER 65532:65532
 
 ENTRYPOINT ["scripts/entrypoint.sh"]
-CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8080"]
+# Browsers and proxies keep idle connections for up to five minutes. If Sauron closed one first, the
+# next upload, click or question on it would be lost, because a POST isn't sent again.
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8080", "--timeout-keep-alive", "330"]

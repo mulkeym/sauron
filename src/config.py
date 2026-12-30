@@ -271,7 +271,7 @@ class Settings(BaseSettings):
     source_download_jwt_secret: str = Field(default="", title="Original-download signing secret", description="Dedicated secret of at least 32 characters, shared with OpenWebUI original-download settings. Separate from MCP authentication. Leave blank when editing to keep the saved value.")
     source_download_webui_url: str = Field(default="", title="OpenWebUI public URL", description="Browser-facing OpenWebUI URL used in original-document links, including any reverse-proxy prefix.")
 
-    documents_page_max_mb: int = Field(default=100, ge=1, le=102400, title="Largest upload in My documents (MiB)", description="Largest file that managers of a dataset can upload on the page \"My documents\". A reverse proxy in front of Sauron must allow it too.")
+    documents_page_max_mb: int = Field(default=100, ge=1, le=102400, title="Largest upload in My documents (MiB)", description="Largest file that managers of a dataset can upload on the page \"My documents\". The page sends large files in pieces, so a reverse proxy can have a lower limit.")
 
     # Embedded figure / image extraction (PDF vision + OCR)
     figure_store_enabled: bool = Field(default=True, description="Retain extracted PNGs for new ingestions. Existing documents require figure backfill.")
@@ -289,7 +289,7 @@ class Settings(BaseSettings):
         description="When Sauron is used as a model in Open WebUI, send diagrams inside the answer so they are saved with the chat. First set ENABLE_CHAT_RESPONSE_BASE64_IMAGE_URL_CONVERSION=true on Open WebUI; without it, chats store large raw image text. Saved diagrams stay in a chat even if the person later loses access to the document.")
     openwebui_show_draft: bool = Field(default=True, title="Show drafts in Open WebUI",
         description="While Sauron answers in Open WebUI, show the text as the model writes it, inside the \"Thinking\" section above the answer. It is marked as a draft, because it has not been checked against the documents yet. The checked answer always appears separately. Drafts stay in the chat, in that section.")
-    figure_public_base_url: str = Field(default="", title="Diagram public base URL", description="Browser-facing Sauron URL, including any reverse-proxy prefix. Configure this and a diagram signing secret to return expiring inline PNG links to ordinary chat clients. Blank keeps authenticated/native image delivery. It is also the address of the page \"My documents\", which exists only with both settings.")
+    figure_public_base_url: str = Field(default="", title="Public address of Sauron", description="The address where people's browsers reach Sauron: its own address and port, or its address behind a reverse proxy, including the path there. Links to diagrams and the page \"My documents\" use it. Both also need the signing secret. Blank keeps authenticated/native image delivery.")
     figure_link_ttl_seconds: int = Field(default=900, ge=30, le=86400, title="Diagram link lifetime (seconds)", description="Lifetime of a newly issued diagram link (30 seconds to 24 hours). Old chat images cannot be fetched after expiry; previously downloaded copies cannot be revoked.")
     figure_link_signing_secret: str = Field(default="", title="Diagram link signing secret", description="Dedicated random secret of at least 32 characters, shared by all Sauron replicas. Rotating or clearing it revokes existing links. Leave blank when editing to keep the saved value.")
 
@@ -309,13 +309,13 @@ class Settings(BaseSettings):
         if not value:
             return value
         if any(ch.isspace() or ord(ch) < 32 or ch in "\\<>\"'()" for ch in value):
-            raise ValueError("Diagram public base URL must be an absolute HTTP(S) URL without whitespace or Markdown delimiters")
+            raise ValueError("Public address of Sauron must be an absolute HTTP(S) URL without whitespace or Markdown delimiters")
         parsed = urlsplit(value)
         if (parsed.scheme not in {"http", "https"} or not parsed.hostname
                 or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment):
-            raise ValueError("Diagram public base URL must be HTTP(S), without credentials, query or fragment")
+            raise ValueError("Public address of Sauron must be HTTP(S), without credentials, query or fragment")
         parsed.port  # Validate malformed ports as well.
-        return value.rstrip("/")
+        return parsed.scheme + value[len(parsed.scheme):].rstrip("/")  # links are recognized by "http" in small letters
 
     @field_validator("figure_link_signing_secret")
     @classmethod

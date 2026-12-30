@@ -6,6 +6,7 @@ import logging
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from src.admin import my_documents_routes
 from src.datasets import service
 from src.datasets.service import DatasetError, Outdated, clean_groups, version
 
@@ -85,7 +86,7 @@ async def datasets_page(request: Request):
     store, _, _ = _stores()
     docs = await store.list_documents()
     datasets = await store.list_datasets(active_only=False)
-    return _render(request, "datasets.html", datasets=datasets,
+    return _render(request, "datasets.html", datasets=datasets, my_documents=my_documents_routes.shown(),
                    doc_count={ds.id: sum(d.dataset_id == ds.id for d in docs) for ds in datasets})
 
 
@@ -99,7 +100,7 @@ async def dataset_page(request: Request, dataset_id: int, done: str = ""):
     docs = sorted((d for d in await store.list_documents() if d.dataset_id == dataset_id),
                   key=lambda d: d.filename.casefold())
     groups, managing = dataset.default_acl_groups or [], dataset.managing_groups or []
-    return _render(request, "dataset.html", dataset=dataset, documents=docs, version=version(dataset),
+    return _render(request, "dataset.html", dataset=dataset, documents=docs, version=version(dataset), my_documents=my_documents_routes.shown(),
                    kept=await _admin().kept_originals(docs),
                    tables=await service.tables_of(store, [d.doc_id for d in docs]),
                    group_options=await _group_options(store, groups, managing), chosen=groups, managing=managing,

@@ -21,9 +21,9 @@ async def _require_admin_api(request: Request):
     if request.url.path.startswith("/admin/api/"):
         if not _is_authenticated(request):
             raise HTTPException(status_code=401, detail="Admin login required")
-        from src.auth.http import _same_origin
+        from src.auth.http import same_origin
         origin = request.headers.get("origin")
-        if origin and not _same_origin(origin, str(request.url)):
+        if origin and not same_origin(origin, str(request.url)):
             raise HTTPException(status_code=403, detail="Admin requests must use the same origin")
 
 
@@ -2418,9 +2418,12 @@ async def settings_section_page(request: Request, section: str):
     redirect = _require_login(request)
     if redirect:
         return redirect
-    if section not in ("security", "models", "retrieval", "system", "maintenance", "answers", "advanced", "profiles"):
+    if section not in ("security", "models", "retrieval", "system", "maintenance", "answers", "advanced", "profiles", "my-documents"):
         raise HTTPException(status_code=404)
     ctx = {"settings": settings, "active": section}
+    if section == "my-documents":
+        from src.admin import my_documents_routes
+        ctx |= await my_documents_routes.context(get_metadata_store(), saved="saved" in request.query_params)
     if section == "profiles":
         from src.admin.profile_routes import list_profiles
         ctx["profile_book"] = list_profiles()
@@ -2453,7 +2456,7 @@ async def settings_section_page(request: Request, section: str):
             "api_apps": api_apps,
             "api_keys_by_app": api_keys_by_app,
         })
-    return templates.TemplateResponse(request, f"settings_{section}.html", ctx)
+    return templates.TemplateResponse(request, f"settings_{section.replace('-', '_')}.html", ctx)
 
 
 
@@ -3109,6 +3112,8 @@ from src.admin.profile_routes import router as answer_profile_router
 router.include_router(answer_profile_router)
 from src.admin.dataset_routes import router as dataset_router
 router.include_router(dataset_router)
+from src.admin.my_documents_routes import router as my_documents_router
+router.include_router(my_documents_router)
 
 
 @router.get("/diagrams", response_class=HTMLResponse)

@@ -7,6 +7,7 @@ manage doesn't exist for them: the answer is 404, without a name.
 from __future__ import annotations
 
 import asyncio
+import html
 import time
 from pathlib import Path
 from string import Template
@@ -17,6 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from src.api.routes_ingest import get_metadata_store, get_schema_registry, get_vector_store
 from src.api.routes_sources import OriginalFileResponse
+from src.auth.http import same_origin
 from src.config import settings
 from src.datasets import removal
 from src.datasets.access import managed, manages, sees
@@ -45,10 +47,13 @@ async def _guard(request: Request):
     """Off means: there is no such page. Changes only come from the page itself."""
     if not links.enabled():
         raise HTTPException(404)
-    if request.method not in ("GET", "HEAD"):
-        site = urlsplit(links.address())
-        if request.headers.get("origin", "") != f"{site.scheme}://{site.netloc}":
-            raise HTTPException(403, "This request didn't come from the page itself.")
+    # The form that opens the page checks this too, but tells the person what is wrong.
+    if request.method not in ("GET", "HEAD") and request.scope["endpoint"] is not open_page and not _own(request):
+        raise HTTPException(403, "This request didn't come from the page itself.")
+
+
+def _own(request: Request) -> bool:
+    return same_origin(request.headers.get("origin", ""), links.address())
 
 
 async def _person(request: Request) -> links.Person:
@@ -73,6 +78,14 @@ def _used_link():
                     "to Sauron in Open WebUI to get a new one.", 410)
 
 
+def _wrong_address(origin: str):
+    """Mostly a proxy that turns http into https, while Sauron's address still says http."""
+    at = f"at <b>{html.escape(origin[:200])}</b>" if "://" in origin else "from somewhere else"
+    return _message("Sauron's address isn't right", f"This page was opened {at}, but Sauron's address is set to "
+                    f"<b>{html.escape(settings.figure_public_base_url)}</b>. An administrator can correct it in Sauron, under "
+                    "<b>Settings → My documents</b>. Your link still works after that.", 403)
+
+
 @router.get("/open/{token}")
 async def look_at_link(token: str):
     if not await links.exists(get_metadata_store(), token):
@@ -82,7 +95,9 @@ async def look_at_link(token: str):
 
 
 @router.post("/open/{token}")
-async def open_page(token: str):
+async def open_page(token: str, request: Request):
+    if not _own(request):
+        return _wrong_address(request.headers.get("origin", ""))
     session = await links.redeem(get_metadata_store(), token)
     if session is None:
         return _used_link()

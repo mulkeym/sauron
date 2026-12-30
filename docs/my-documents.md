@@ -32,28 +32,51 @@ Groups come from Open WebUI, exactly as they are written there. If Open WebUI ge
 
 You need [Sauron as a model in Open WebUI](openwebui-model.md) first.
 
-1. **Give Sauron an address that people's browsers can reach.** Set `FIGURE_PUBLIC_BASE_URL` to it, and `FIGURE_LINK_SIGNING_SECRET` to a random text of at least 32 characters. They are the same two settings as for [diagram links](inline-diagrams.md#configuration), also under **Settings → Answers & Evidence → Inline diagrams**. Until both are set, the page doesn't exist and answers with "404".
-2. **Let the page through your reverse proxy.** Its address is the one above followed by `/my-documents`. Use HTTPS. Pass on only this path and the diagram links, and keep the rest of Sauron closed from outside. With Open WebUI and Sauron on one name, in Caddy:
-
-   ```caddyfile
-   chat.example.org {
-       @sauron path /sauron/my-documents/* /sauron/api/v1/figure-links/*
-       handle @sauron {
-           uri strip_prefix /sauron
-           reverse_proxy sauron:8080
-       }
-       handle {
-           reverse_proxy open-webui:8080
-       }
-   }
-   ```
-
-   Here `FIGURE_PUBLIC_BASE_URL` is `https://chat.example.org/sauron`. Proxies and security filters, such as nginx, BunkerWeb or ModSecurity, limit the size of one request, but you don't have to raise that. The page sends files over 8 MB in pieces, and smaller pieces if those are refused. Requests of 512 KB must get through. The page only uses GET and POST and sends files as a normal web form, so the usual rules let it through.
-3. **Keep the originals.** Set `SOURCE_ORIGINALS_DIR` to a private folder on storage that lasts. Without it, files can't be downloaded or read again.
+1. **Turn it on.** In Sauron, open **Settings → My documents**, enter the address where people's browsers reach Sauron, and select **Turn on**. Sauron makes the signing secret for the links itself. The page then shows the address of My documents, to copy or open. It is also on the **Datasets** page. Which address to enter depends on what is in front of Sauron: see [below](#the-address).
+2. **Check it.** Open the address shown there. You should see "Open this page from Open WebUI", and the address in the browser should stay the same.
+3. **Keep the originals.** Set **Private original-document storage** under **Settings → All Settings** (`SOURCE_ORIGINALS_DIR`) to a private folder on storage that lasts, with Docker Compose for example `/app/data/originals`. Without it, files can't be downloaded or read again.
 4. **Choose the managing groups** under **Managed by** on the page of each dataset.
 5. **Make it easy to find.** In Open WebUI, **Admin Panel → Settings → Models → sauron**, add `My documents` as a suggested prompt.
 
-The largest file is 100 MB, also if it is sent in pieces. Change it with **Largest upload in My documents** under **Settings → All Settings** (`DOCUMENTS_PAGE_MAX_MB`).
+The largest file is 100 MB, also if it is sent in pieces. Change it under **Settings → My documents**.
+
+## The address
+
+My documents works with or without a reverse proxy. It only has to be an address that people's browsers can reach, not just Open WebUI. The name of a container, such as `http://sauron:8080`, won't do.
+
+| What is in front of Sauron | Address to enter | My documents is then at |
+|---|---|---|
+| Nothing | `http://sauron.example.org:8880` | `http://sauron.example.org:8880/my-documents/` |
+| A reverse proxy with a name for Sauron | `https://sauron.example.org` | `https://sauron.example.org/my-documents/` |
+| A reverse proxy that shares Open WebUI's name | `https://chat.example.org/sauron` | `https://chat.example.org/sauron/my-documents/` |
+
+You can also set the address with `FIGURE_PUBLIC_BASE_URL`, and the secret with `FIGURE_LINK_SIGNING_SECRET` (at least 32 characters). These two win over the control panel, which then shows the address but doesn't let you change it. [Links to diagrams](inline-diagrams.md#configuration) use the same address and secret.
+
+**With nothing in front,** there is nothing else to set up. Two things to know:
+
+- Without HTTPS, others on the same network could intercept links and files. That may be acceptable in a closed network. The control panel reminds you of it.
+- People's browsers then reach all of Sauron, including the sign-in to the control panel. Choose a strong administrator password.
+
+If you start Sauron yourself instead of using the image, add `--timeout-keep-alive 330` to the `uvicorn` command. Without it, Sauron closes idle connections after five seconds, and a click at that moment can fail.
+
+**With a name of its own,** pass everything on, or only `/my-documents` and `/api/v1/figure-links` if the control panel should stay inside. If the proxy adds HTTPS and you use the control panel through it, set `FORWARDED_ALLOW_IPS` in Sauron's environment to the proxy's IP address or network, such as `10.0.0.0/24`. Otherwise Sauron takes the sign-in for one from another site, and answers "Cross-origin admin request denied".
+
+**With a shared name,** pass on only these two paths and keep the rest of Sauron closed from outside. In Caddy:
+
+```caddyfile
+chat.example.org {
+    @sauron path /sauron/my-documents /sauron/my-documents/* /sauron/api/v1/figure-links/*
+    handle @sauron {
+        uri strip_prefix /sauron
+        reverse_proxy sauron:8080
+    }
+    handle {
+        reverse_proxy open-webui:8080
+    }
+}
+```
+
+Proxies and security filters, such as nginx, BunkerWeb or ModSecurity, limit the size of one request, but you don't have to raise that. The page sends files over 8 MB in pieces, and smaller pieces if those are refused. Requests of 512 KB must get through. The page only uses GET and POST and sends files as a normal web form, so the usual rules let it through.
 
 ## Use it
 
@@ -101,13 +124,14 @@ Someone who looks after a dataset sees only the files that they can read. A file
 
 | What you see | Likely cause |
 |---|---|
-| "The page for managing documents isn't set up yet" | The address or the signing secret is missing (step 1) |
+| "The page for managing documents isn't set up yet" | Turn it on under **Settings → My documents** (step 1) |
 | "You don't manage any dataset" | The person is in no managing group, or its name is spelled differently in Open WebUI. Capital letters count |
 | "You are in a group that manages documents, but in none that can read them" | Add the person to a group under **Who can use it** |
-| The link opens Open WebUI, or a page that isn't found | The proxy doesn't pass `/my-documents` to Sauron (step 2) |
+| The link opens nothing | People's browsers can't reach the [address](#the-address), for example because it is `localhost` or the name of a container, or because a firewall blocks the port |
+| The link opens Open WebUI, or a page that isn't found | The proxy doesn't pass `/my-documents` to Sauron |
 | "This link has been used or is too old" | Each link works once, within 10 minutes. Write `my documents` again |
-| **Continue** leads to "This request didn't come from the page itself" | The address in step 1 isn't the one people's browsers use, for example `http` instead of `https` |
-| "The server in front of Sauron doesn't let a file of this size through" | The proxy or security filter refuses even requests of 512 KB. Raise its limit (step 2) |
+| **Continue** leads to "Sauron's address isn't right" | The address in the settings isn't the one people's browsers end up at, for example `http` instead of `https`. The message shows both |
+| "The server in front of Sauron doesn't let a file of this size through" | The proxy or security filter refuses even requests of 512 KB. Raise its limit |
 | "A security filter in front of Sauron refused this" | Look in the filter's log for the rule, and make an exception for `/my-documents` |
 | No connection to Sauron | Sauron is being restarted or the network is down. The page goes on by itself |
 | Sauron answers `my documents` like a question | The message has other words in it, or a system prompt or filter in Open WebUI changes it |

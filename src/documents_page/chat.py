@@ -9,7 +9,7 @@ from src.documents_page import links
 
 WORDS = {"my documents", "manage my documents", "upload documents"}
 
-OFF = "The page for managing documents isn't set up yet. An administrator can turn it on in Sauron's settings."
+OFF = "The page for managing documents isn't set up yet. An administrator can turn it on in Sauron, under Settings → My documents."
 NOTHING = ("You don't manage any dataset, so there is nothing to upload or change here. Ask an administrator if you should "
            "look after one. You can ask questions about all documents that are shared with you.")
 CANNOT_READ = ("You are in a group that manages documents, but in none that can read them, and managing takes both. "

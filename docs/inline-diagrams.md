@@ -33,7 +33,7 @@ environment variables, to enable browser-facing links:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `FIGURE_PUBLIC_BASE_URL` | Empty | Browser-facing Sauron HTTP(S) URL, including any reverse-proxy prefix |
+| `FIGURE_PUBLIC_BASE_URL` | Empty | Browser-facing Sauron HTTP(S) URL, including any reverse-proxy prefix. **Settings → My documents** sets the same address, and makes the secret if there is none |
 | `FIGURE_LINK_TTL_SECONDS` | `900` | New link lifetime, from 30 seconds to 24 hours |
 | `FIGURE_LINK_SIGNING_SECRET` | Empty | Dedicated random secret of at least 32 characters |
 

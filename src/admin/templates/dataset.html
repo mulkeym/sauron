@@ -30,6 +30,7 @@
         <div class="form-group">
             <strong>Managed by</strong>
             <p class="muted">People in any of these groups who can also use the dataset may add, replace and delete its documents from Open WebUI. Leave it empty to keep that to administrators.</p>
+            <p class="muted">{% if my_documents.on %}Their page is <a class="text-link" href="{{ my_documents.url }}" target="_blank" rel="noopener">{{ my_documents.url }}</a> (<a class="text-link" href="{{ my_documents.settings_url }}">settings</a>).{% else %}Their page, My documents, is off. <a class="text-link" href="{{ my_documents.settings_url }}">Turn it on</a>{% endif %}</p>
             {% with field="managing", chosen=managing, another="Another managing group" %}{% include "group_choice.html" %}{% endwith %}
         </div>
         {% if own %}
