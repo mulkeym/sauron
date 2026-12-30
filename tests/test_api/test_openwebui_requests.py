@@ -112,17 +112,12 @@ def follow_up():
             {"role": "user", "content": "explain step 2"}]
 
 
-def test_follow_up_is_searched_as_a_complete_question_and_logged_as_typed(sauron):
-    sauron.reply = "How do I attach the template when adding an edge?"
-    assert ask(sauron, follow_up()).status_code == 200
-    assert sauron.query.await_args.kwargs["question"] == "How do I attach the template when adding an edge?"
-    assert sauron.query.await_args.kwargs["typed_question"] == "explain step 2"
+@pytest.mark.parametrize("app", ["Open WebUI", "another app"])
+def test_follow_up_is_handed_on_with_its_conversation_and_logged_as_typed(sauron, app):
+    """agent_query completes it, for every app. See test_typed_question."""
+    headers = {k: v for k, v in HEADERS.items() if app == "Open WebUI" or k != "X-Sauron-Task"}
+    assert sauron.post("/v1/chat/completions", json={"messages": follow_up()}, headers=headers).status_code == 200
+    asked = sauron.query.await_args.kwargs
+    assert asked["question"] == "explain step 2" and asked["conversation"] == follow_up()[:2]
+    assert "typed_question" not in asked and sauron.sent == []
     assert sauron.activity.await_args.kwargs["query_text"] == "explain step 2"
-
-
-def test_other_apps_keep_their_question_unchanged(sauron):
-    headers = {k: v for k, v in HEADERS.items() if k != "X-Sauron-Task"}
-    response = sauron.post("/v1/chat/completions", json={"messages": follow_up()}, headers=headers)
-    assert response.status_code == 200
-    assert sauron.query.await_args.kwargs["question"] == "explain step 2"
-    assert sauron.sent == []
