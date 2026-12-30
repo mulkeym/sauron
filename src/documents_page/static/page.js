@@ -32,7 +32,8 @@ function holds(f) {
 /* What the page knows */
 let me = {datasets: []}, set = null, rows = [], local = [], ends = 0, over = false, loaded = false, cut = 0;
 let show = "all", words = "", by = ["day", -1], picked = new Set(), open = null, detail = null, page = 0;
-const all = () => [...local.filter(f => f.set === (set && set.id)), ...rows];
+const asking = new Map();  // what Sauron was asked to do with a file and hasn't answered yet
+const all = () => [...local.filter(f => f.set === (set && set.id)), ...rows].map(f => asking.has(f.id) ? {...f, state: "waiting", text: asking.get(f.id), problems: [], asking: true} : f);
 const find = id => all().find(f => f.id === id);
 const readers = files => files.length && files.every(f => f.own_groups && f.own_groups.length) ? [...new Set(files.flatMap(f => f.own_groups))] : set.readers;
 
@@ -203,12 +204,12 @@ function drawDetails() {
   put(box, `<header>${paper(f)}<h3>${esc(f.name)}</h3><button class="square" data-shut aria-label="Close details">${icon("shut")}</button></header>
   ${f.problems.length ? `<div class="notes">${f.problems.map(p => `<div class="note ${isFile ? "" : "bad"}"><strong>${esc(p.why)}</strong>${esc(p.fix)}${p.upload ? `<button data-settle="${esc(p.upload)}">Dismiss</button>` : ""}</div>`).join("")}</div>` : ""}
   ${more.summary ? `<p>${esc(more.summary)}</p>` : ""}
-  ${BUSY.has(f.state) && !f.total ? `<p>${esc(f.text)}.${isFile ? " Its present content keeps answering until then." : f.replaces ? " The earlier version keeps answering until then." : ""}</p>` : ""}
+  ${BUSY.has(f.state) && !f.total ? `<p>${esc(f.text)}.${f.asking ? "" : isFile ? " Its present content keeps answering until then." : f.replaces ? " The earlier version keeps answering until then." : ""}</p>` : ""}
   ${isFile && !f.known ? "<p>Sauron kept no details when it read this file. Read it again to see its pages and what is missing.</p>" : drawPages(f)}
   ${more.shots && more.shots.length ? `<section><h4>Pictures shown with answers</h4><div class="shots">${more.shots.map(s => `<figure><a href="${pic(f, s)}" target="_blank" rel="noopener"><img src="${pic(f, s)}" width="${+s.width}" height="${+s.height}" alt="${esc(s.caption || "Picture")}" loading="lazy"></a><figcaption title="${esc(s.caption)}">${[s.place && `${first(f.unit || "page")} ${+s.place}`, esc(s.caption)].filter(Boolean).join(": ")}</figcaption></figure>`).join("")}</div></section>` : ""}
   ${f.own_groups && f.own_groups.length ? `<p>Only ${both(f.own_groups)} can read this file. An administrator gave it groups of its own.</p>` : ""}
   ${more.history ? `<section><h4>History</h4><ul class="past">${more.history.map(h => `<li><span>${esc(h.text)}</span><span>${day(h.at)}</span></li>`).join("")}</ul></section>` : isFile ? "" : `<dl class="facts"><dt>Uploaded by</dt><dd>${esc(f.by)}</dd><dt>Size</dt><dd>${size(f.size)}</dd></dl>`}
-  ${f.actions.length ? `<div class="acts">${f.actions.map(a => `<button class="btn ${BAD.has(a) ? "bad" : ""}" data-do="${a}">${icon(DOES[a][0])}${DOES[a][1]}</button>`).join("")}</div>` : ""}`);
+  ${f.actions.length ? `<div class="acts">${f.actions.map(a => `<button class="btn ${BAD.has(a) ? "bad" : ""}" data-do="${a}"${f.asking ? " disabled" : ""}>${icon(DOES[a][0])}${DOES[a][1]}</button>`).join("")}</div>` : ""}`);
 }
 const pic = (f, s) => `api/files/${encodeURIComponent(f.id)}/pictures/${encodeURIComponent(s.id)}`;
 function draw() { for (const id of picked) if (!find(id)) picked.delete(id); drawSets(); drawTools(); drawList(); drawDetails(); clock(); loadDetail(); }
@@ -222,6 +223,8 @@ async function loadDetail() {
   try { const got = await ask("GET", `api/files/${encodeURIComponent(f.id)}`); if (open === got.id) { detail = got; drawDetails(); } } catch (e) { if (e.status !== 404) trouble(e); }
 }
 function shut() { open = null; detail = null; page = 0; seen = ""; }
+function look(id) { shut(); open = id; draw(); const b = $("#details").querySelector("[data-shut]"); if (b) b.focus(); }
+function leave() { const id = open; shut(); draw(); const r = document.querySelector(`tr[data-id="${CSS.escape(id)}"] [data-open]`); if (r) r.focus(); }
 
 /* Messages and questions */
 let quiet;
@@ -240,10 +243,12 @@ function question(title, text, buttons, canClose = true) {
 
 /* Deleting, reading again */
 const gone = f => f.actions.includes("delete") ? ask("DELETE", `api/files/${encodeURIComponent(f.id)}`) : ask("DELETE", `api/uploads/${encodeURIComponent(f.id.replace("upload-", ""))}`);
-async function each(files, act) {
+async function each(files, act, doing) {
   let done = 0, note = "";
+  files.forEach(f => asking.set(f.id, doing)); picked.clear(); draw();
   for (const f of files) { try { const said = await act(f); done++; note = said.note || note; } catch (e) { if (over) break; note = `${f.name}: ${[e.message, e.fix].filter(Boolean).join(" ")}`; } }
   await refresh("all");
+  files.forEach(f => asking.delete(f.id)); draw();
   return [done, note];
 }
 async function remove(files) {
@@ -258,14 +263,12 @@ async function remove(files) {
       [["Cancel", "", ""], [one ? "Delete file" : `Delete ${docs.length} files`, "yes", "bad solid"]]);
     if (answer !== "yes") return;
   }
-  const [done, note] = await each(rest, gone);
-  picked.clear(); draw();
+  const [done, note] = await each(rest, gone, docs.length ? "Deleting" : "Removing");
   say([done && docs.length ? (rest.length === 1 ? `${rest[0].name} deleted` : `${many(done, "file")} deleted`) + "." : "", stuck.length ? `${stuck[0].name} is on its way. Delete it once it is ready.` : "", note].filter(Boolean).join(" "));
 }
 async function again(files) {
   const can = files.filter(f => f.actions.includes("again")), left = files.length - can.length;
-  const [done, note] = await each(can, f => ask("POST", `api/files/${encodeURIComponent(f.id)}/read-again`));
-  picked.clear(); draw();
+  const [done, note] = await each(can, f => ask("POST", `api/files/${encodeURIComponent(f.id)}/read-again`), "Asking Sauron");
   say([done ? `${done === 1 && can.length === 1 ? can[0].name : many(done, "file")} will be read again. ${done === 1 ? "Its" : "Their"} present content keeps answering until then.` : "", left ? `${many(left, "file")} can't be read again.` : "", note].filter(Boolean).join(" "));
 }
 
@@ -351,7 +354,7 @@ function post(f) {
 let target = null;
 function act(what, f) {
   if (!f) return;
-  if (what === "details") { open = f.id; page = 0; draw(); }
+  if (what === "details") look(f.id);
   else if (what === "replace") { target = f; $("#chosen").multiple = false; $("#chosen").click(); }
   else if (what === "again") again([f]);
   else if (what === "download") { const a = document.createElement("a"); a.href = `api/files/${encodeURIComponent(f.id)}/original`; a.download = f.name; document.body.append(a); a.click(); a.remove(); }
@@ -366,7 +369,7 @@ const noMenu = back => { if (!menu) return; const from = menu.from; menu.remove(
 function openMenu(button, f) {
   noMenu(); const at = button.getBoundingClientRect();
   menu = document.createElement("div"); menu.className = "menu"; menu.setAttribute("role", "menu"); menu.from = f.id;
-  menu.innerHTML = ["details", ...f.actions].map(a => `<button role="menuitem" data-item="${a}" class="${BAD.has(a) ? "bad" : ""}">${icon(DOES[a][0])}${DOES[a][1]}</button>`).join("");
+  menu.innerHTML = ["details", ...(f.asking ? [] : f.actions)].map(a => `<button role="menuitem" data-item="${a}" class="${BAD.has(a) ? "bad" : ""}">${icon(DOES[a][0])}${DOES[a][1]}</button>`).join("");
   document.body.append(menu);
   menu.style.left = `${Math.max(8, at.right - menu.offsetWidth)}px`; menu.style.top = `${Math.min(at.bottom + 4, innerHeight - menu.offsetHeight - 8)}px`;
   menu.querySelector("button").focus();
@@ -383,20 +386,20 @@ document.addEventListener("click", e => {
   else if (at("[data-sort]")) { const id = at("[data-sort]").dataset.sort; by = [id, by[0] === id ? -by[1] : id === "name" || id === "state" ? 1 : -1]; draw(); }
   else if (at("#every")) { const files = shown(), every = files.every(x => picked.has(x.id)); files.forEach(x => every ? picked.delete(x.id) : picked.add(x.id)); draw(); }
   else if (at("[data-pick]") && f) { if (picked.has(f.id)) picked.delete(f.id); else picked.add(f.id); draw(); }
-  else if (at("[data-all]")) { const files = all().filter(x => picked.has(x.id)), what = at("[data-all]").dataset.all; if (what === "delete") remove(files); else if (what === "again") again(files); else { picked.clear(); draw(); } }
+  else if (at("[data-all]")) { const files = all().filter(x => picked.has(x.id) && !x.asking), what = at("[data-all]").dataset.all; if (what === "delete") remove(files); else if (what === "again") again(files); else { picked.clear(); draw(); } }
   else if (at("[data-more]") && f) { if (menu && menu.from === f.id) noMenu(true); else openMenu(at("[data-more]"), f); }
   else if (at("[data-item]")) { const x = find(menu.from), what = at("[data-item]").dataset.item; noMenu(true); act(what, x); }
   else if (at("[data-do]")) act(at("[data-do]").dataset.do, find(open));
-  else if (at("[data-settle]")) each([{name: "", id: at("[data-settle]").dataset.settle}], u => ask("DELETE", `api/uploads/${encodeURIComponent(u.id)}`));
+  else if (at("[data-settle]")) { at("[data-settle]").disabled = true; each([{name: "", id: at("[data-settle]").dataset.settle}], u => ask("DELETE", `api/uploads/${encodeURIComponent(u.id)}`)); }
   else if (at("[data-page]")) { page = +at("[data-page]").dataset.page; drawDetails(); }
-  else if (at("[data-shut]")) { const id = open; shut(); draw(); const r = document.querySelector(`tr[data-id="${CSS.escape(id)}"] [data-open]`); if (r) r.focus(); }
+  else if (at("[data-shut]")) leave();
   else if (at("#theme")) { const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = next; try { localStorage.setItem("sauron-theme", next); } catch (err) { /* storage is off */ } }
-  else if (f && !at("input")) { const same = open === f.id; shut(); if (!same) open = f.id; draw(); }
+  else if (f && !at("input")) { if (open === f.id) leave(); else look(f.id); }
 });
 document.addEventListener("keydown", e => {
   if (menu && (e.key === "ArrowDown" || e.key === "ArrowUp")) { const b = [...menu.querySelectorAll("button")]; b[(b.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1) + b.length) % b.length].focus(); e.preventDefault(); }
   if (menu && e.key === "Tab") noMenu(true);
-  if (e.key === "Escape" && !$("#ask").open) { if (menu) noMenu(true); else if (open) { shut(); draw(); } else if (picked.size) { picked.clear(); draw(); } }
+  if (e.key === "Escape" && !$("#ask").open) { if (menu) noMenu(true); else if (open) leave(); else if (picked.size) { picked.clear(); draw(); } }
 });
 $("#words").addEventListener("input", e => { words = e.target.value; drawList(); });
 $("#set-choice").addEventListener("change", e => { choose(me.datasets.find(d => d.id === +e.target.value)); refresh("soon"); });
