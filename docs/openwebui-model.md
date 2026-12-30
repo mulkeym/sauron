@@ -12,7 +12,7 @@ Use this instead of the [MCP tool connection](MCP_OPENAPI_SETUP.md) when people 
 
 ## 1. Create a key in Sauron
 
-In **Settings → Security → Applications & API Keys**, add an application such as `openwebui-model`, generate a key and copy it. It is shown once.
+In **Settings → Security → Programs and their API keys**, add a program such as `openwebui-model`, create a key and copy it. It is shown once.
 
 Anyone who has this key can ask as any user, so keep it on the Open WebUI server. Don't reuse it for other apps.
 
@@ -85,10 +85,10 @@ People who look after documents can upload, replace and delete them without Saur
 
 - **The draft is not the answer.** It is what the model is writing, before Sauron has checked its quotes and sources, so parts of it can be wrong. It is marked as a draft and stays in the **Thinking** section, which is closed unless someone opens it. If a quote doesn't match the documents, Sauron writes the answer again and says so. If one still doesn't match, only that quote is left out: a note marks the place, and the end of the answer says how many there were. A person can keep the section open with **Settings → Interface → Always Expand Details** in Open WebUI. To send no drafts, turn off **Show drafts in Open WebUI** (**Settings → All Settings**, or `OPENWEBUI_SHOW_DRAFT=false`).
 - **The answer appears all at once** because Sauron checks it against the sources first. This can take a minute or two with a model that thinks at length. **Settings → Models → Thinking level** can shorten it; see [thinking](thinking.md).
-- **Changing the model Sauron uses:** choose it in **Settings → Models** and select **Test Connection** before you save. That asks the chosen model a short question the way Sauron does. If the model refuses an optional setting, such as a fixed seed, Sauron leaves it out and carries on. Passages from your documents are sent to whichever model you choose, so check where it runs first.
+- **Changing the model Sauron uses:** choose it in **Settings → Models** and select **Test the model** before you save. That asks the chosen model a short question the way Sauron does. If the model refuses an optional setting, such as a fixed seed, Sauron leaves it out and carries on. Passages from your documents are sent to whichever model you choose, so check where it runs first.
 - **Broad questions**, such as "compare every site", make Sauron read each matching document to the end, in sections. It then answers from the passages where it found something. This takes longer than a question about one fact.
 - **Page numbers:** sources from PDFs name the page, such as "page 4", or "pages 4–5" when the passage runs over a page break. Pages are counted from the first page of the file, as a PDF viewer does, so they can differ from the number printed on the page. If a passage's page isn't known for certain, the source gives the passage number instead. For PDFs loaded before this was added, see [adding page numbers](original-downloads.md#adding-page-numbers-to-pdfs-already-loaded).
-- **Evidence limitations** at the end of an answer lists anything that could not be read or included. If the model runs out of room for the answer, you get an error, never half an answer. The room is **Settings → Retrieval & Processing → Max Output Tokens**.
+- **Evidence limitations** at the end of an answer lists anything that could not be read or included. If the model runs out of room for the answer, you get an error, never half an answer. The room is **Settings → Models → Longest answer**.
 - **If the model server is briefly busy or restarting**, Sauron waits a few seconds and asks again, up to three times.
 - **Follow-up questions** such as "explain step 2" are rewritten as complete questions before searching. A question that names its own subject is searched exactly as typed, whatever the chat was about before, so subjects don't mix. Requests such as "list files" are recognized without a model. Earlier answers only help Sauron understand what is being asked. They are never used as evidence. A version, environment or product that someone named earlier still counts.
 - **Suggested questions** under an answer come from the model, on Open WebUI's request. Sauron adds what it can do in a chat, so they stay with the documents and don't offer to delete, open or export a file. Whoever changes the prompt for them in Open WebUI keeps that part. Open WebUI's administrator can turn suggestions off.
@@ -101,7 +101,7 @@ People who look after documents can upload, replace and delete them without Saur
 | What you see | Likely cause |
 |---|---|
 | **sauron** isn't in the list for some people | The model isn't shared with their group (step 3) |
-| Every answer fails after a model change | The model refuses something Sauron needs. **Settings → Models → Test Connection** shows its reason |
+| Every answer fails after a model change | The model refuses something Sauron needs. **Settings → Models → Test the model** shows its reason |
 | "Some documents were not read to the end" | The model failed or was too slow for part of a document. Ask again, or ask about fewer documents |
 | Error 403 | The key is wrong, revoked, or its application is inactive |
 | Error 401 | Auth isn't **None**, or `X-Sauron-Username` is missing |

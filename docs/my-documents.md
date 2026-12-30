@@ -110,7 +110,7 @@ Someone who looks after a dataset sees only the files that they can read. A file
 
 ## Good to know
 
-- **Who did what** is under **Settings → Audit Logs**, "Changes to files", also after a file is deleted.
+- **Who did what** is under **Audit log**, "Changes to files", also after a file is deleted.
 - **Access is checked again at every step.** If you change the managing groups of a dataset, this counts at once for pages that are open. A change of someone's own groups in Open WebUI counts from their next link. The page they have open works for the rest of its hour.
 - **Treat a link like a key** until it has been used. Sauron stores no link that could be read back, and leaves links out when it passes a chat's history to a model.
 - **Programs** can do the same through the API, with the same rules. See [below](#uploading-with-a-program).

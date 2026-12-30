@@ -15,11 +15,11 @@ User identity answers: *“Which OpenWebUI user, which documents?”*
 
 ## Admin UI
 
-**Settings → Security → Applications & API Keys**
+**Settings → Security → Programs and their API keys**
 
-1. **Add application** — slug, display name, description  
-2. **Generate key** — copy the full secret **once** (only a prefix is stored/shown later)  
-3. **Revoke** a key or **deactivate** an entire app without affecting others  
+1. **Add a program** — slug, display name, description  
+2. **Create a key** — copy the full secret **once** (only a prefix is stored/shown later)  
+3. **Revoke** a key or **turn off** an entire program without affecting others  
 
 Keys are stored as **SHA-256 hashes** in SQLite (`api_applications`, `api_key_records`).
 

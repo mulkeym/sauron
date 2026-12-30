@@ -34,7 +34,7 @@ live answer caches; changing the active profile/revision does.
 ## Controls
 
 Answer instructions supplement shared team instructions and fixed grounding and
-citation rules. Shared instructions remain under **Answers & Evidence**.
+citation rules. Shared instructions remain under **Settings → Answers**.
 
 Routing can use automatic classification or a fixed existing strategy. Fixed
 routing bypasses the classifier and learned strategy overrides. Adding executable

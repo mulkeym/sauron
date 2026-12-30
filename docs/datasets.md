@@ -51,8 +51,7 @@ are now really off. Turn on any that you still need.
 **Move** puts a document in another dataset. It gets the groups of that dataset, unless you choose
 to keep the ones it has. The page shows who gains or loses access first.
 
-**Delete** removes a document, its search text and its tables. It can't be undone. **Settings → Audit
-Logs** keeps who added, replaced and deleted which file.
+**Delete** removes a document, its search text and its tables. It can't be undone. **Audit log** keeps who added, replaced and deleted which file.
 
 ## If a save doesn't finish
 

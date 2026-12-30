@@ -4,7 +4,7 @@ This is the first implementation stage of the SD-WAN answer-system review. It pr
 
 ## Admin portal
 
-- **Settings → Answers & Evidence**: edit team/domain instructions, inspect the effective system prompt, and configure cache mode, lifetime, and the applicability threshold. The fixed evidence rules remain visible and apply to all domain instructions.
+- **Settings → Answers**: edit team/domain instructions, inspect the effective system prompt, and configure cache mode, lifetime, and the applicability threshold. The fixed evidence rules remain visible and apply to all domain instructions.
 - **Settings → All Settings**: every field in the application's Settings model is available through a labeled, typed control. This includes extraction worker limits, model settings, integration credentials, and storage configuration. Existing focused settings pages remain available.
 - Secrets are blank/masked in All Settings. Blank means keep the existing secret; optional credentials can be explicitly cleared.
 - Invalid submissions do not mutate live configuration or write the settings file. Successful saves use atomic replacement and owner-only file permissions.

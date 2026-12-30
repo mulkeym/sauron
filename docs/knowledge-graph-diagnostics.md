@@ -95,10 +95,10 @@ protected installation's complete ingestion path.
 After installing the updated build and correcting the model connection:
 
 1. Wait for active ingestion to finish.
-2. Open **Knowledge Graph → Rebuild from uploaded documents**. This queues all
+2. Open **Knowledge graph → Build the graph again**. This queues all
    current catalog documents, across all datasets, using the existing ingestion
    queue. It does not require the original files to be uploaded again.
-3. Expand **Rebuild progress and errors**. Keep Sauron running until completion,
+3. Expand **Each document**. Keep Sauron running until completion,
    then reload the page to view the updated graph. Correct any reported model or
    storage errors and retry. Queue history is in memory; after an application
    restart, explicitly start another rebuild rather than assuming it completed.

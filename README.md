@@ -16,7 +16,7 @@ SAURON is a self-hosted agentic RAG (Retrieval-Augmented Generation) system with
 - **Web Crawler** -- Multi-page crawling with Playwright fallback for bot-protected sites, auto-downloads PDFs/DOCX/PPTX
 - **Dataset Workspaces** -- Organize documents, connectors, and queries by project with filtering across the UI
 - **Native MCP Server** -- Streamable HTTP tools for OpenWebUI and other MCP clients at `/mcp`
-- **Admin Dashboard** -- Document management, ingestion queue, playground, knowledge graph explorer, web connector management
+- **Control panel** -- how long answers take, how many are complete, have gaps or fail and why; documents and datasets, reading queue, playground, knowledge graph, web connectors
 - **Streaming Answers** -- SSE-based token streaming in the playground
 - **OpenAI-Compatible API** -- Drop-in `/v1/chat/completions` endpoint with citations
 - **Application API Keys** -- DB-backed multi-app service credentials (hashed, revocable) for backends that call SAURON
@@ -187,7 +187,7 @@ SAURON learns from past queries to improve future retrieval accuracy:
 - **Pseudo-Relevance Feedback (PRF)** -- expands queries using key terms from top initial results (organizations, identifiers, topics). Improves first-time query recall without needing history
 - **Strategy Memory** -- learns which retrieval strategy (sweep, lookup, etc.) works best for each query pattern. Tracks precision per pattern over time
 - **Decay** -- feedback older than 90 days loses weight, preventing stale patterns from dominating
-- **Metrics Dashboard** -- Settings page shows MAP Precision (% of docs the LLM read that were useful), query timing, and feedback signal counts
+- **Overview and Questions** -- the control panel shows the result, the time of each step and the sources of every question, for the Playground, the API and Open WebUI. **Settings → Maintenance** shows what was learned from questions
 
 ## Web Crawler
 
@@ -264,9 +264,9 @@ Admin **Settings → Security** includes:
 
 - **ACL Groups** — register, edit, and deactivate group names; discover unregistered groups from existing documents
 - **Playground Personas** — create/edit lab test users (Mike, Bob, …) and their group memberships (not production auth)
-- **Applications & API Keys** — named service clients (demo apps, OpenWebUI, MCP gateways). Keys are stored **hashed**; the full secret is shown **once** on create. Revoke or deactivate per app without redeploying.
+- **Programs and their API keys** — named service clients (demo apps, OpenWebUI, MCP gateways). Keys are stored **hashed**; the full secret is shown **once** on create. Revoke or deactivate per app without redeploying.
 
-The Playground and Knowledge Graph “act as / view as” dropdowns load from personas. If imported documents use groups no persona holds, the UI warns and offers to add those groups to Alice (or you can use **Custom groups…** in the Playground).
+The Playground and Knowledge Graph “act as / view as” dropdowns load from personas. If imported documents use groups no persona holds, the UI warns and offers to add those groups to Alice (or you can use **Other groups** in the Playground).
 
 #### API authentication (apps calling SAURON)
 
@@ -281,7 +281,7 @@ grant administrator access. Unauthenticated admin API requests return **401**.
 Only `/admin/login` and read-only `/admin/static/*` assets are public. Browser
 CORS preflight responses do not grant access to the subsequent request.
 
-Create a key under **Settings → Security → Applications & API Keys**, or set a
+Create a key under **Settings → Security → Programs and their API keys**, or set a
 unique `API_KEYS` bootstrap value. New installs have no built-in development
 key. When upgrading, replace any previously configured `dev-key-1` / `dev-key-2`
 values and revoke their imported keys under Security.
@@ -415,7 +415,7 @@ OpenWebUI's login/session token must not be sent as `Authorization: Bearer`.
 connectors remain supported. Supplied JWTs must validate; no shared JWT secret
 is needed when using only the username/group headers.
 
-## Admin Dashboard
+## Control panel
 
 **Settings → Answer Profiles** provides editable answer and routing instructions,
 retrieval depth, clarification/evidence policies, isolated draft previews, and
@@ -424,15 +424,16 @@ See [the answer-profile guide](docs/answer-profiles.md) for the workflow and lim
 
 | Page | Purpose |
 |------|---------|
-| Dashboard | Document/index counters and the 10 most recent queries with identity, strategy, timing, and status |
+| Overview | What happens right now (model server, running questions, files, disk), and for 1 to 90 days: how many questions got an answer, had gaps or failed, why, how long answers take and where the time goes |
+| Questions | Every question with its result, time per step, sources and notes. Questions and user names are deleted after 90 days (**Settings → System**, `QUESTION_HISTORY_DAYS`, 0 keeps them) |
 | Documents | Upload, edit category/ACL, bulk select/delete, sortable columns |
 | Datasets | Choose who can use each dataset, turn it on or off, and upload, move or delete its documents |
 | Connectors | Web crawler configuration with inline editing, additional URLs, crawl-now button |
-| Queue | Live ingestion progress with entity/relationship counts and active crawl status |
+| Reading queue | Live ingestion progress with entity/relationship counts and active crawl status |
 | Categories | Create, edit, manage document categories with NARA GRS mapping |
-| Proposals | Approve/reject auto-categorization and entity merge proposals |
+| Proposed categories | Accept or reject categories that Sauron proposes for new documents |
 | Playground | Query testing with step trace, validated answers, dataset and persona filters |
-| Knowledge Graph | GPU-accelerated (cosmos.gl) or 3D entity visualization with dataset, persona, and type filtering; click-to-highlight connections |
+| Knowledge Graph | GPU-accelerated (cosmos.gl) or 3D entity visualization with dataset, persona, and type filtering; click-to-highlight connections. Decide here on names that may mean the same thing |
 | Settings | LLM/embedding endpoints (incl. ignore SSL cert errors for private CAs), Security (ACL, personas, application API keys), backup & restore |
 | Audit Log | JSONL audit trail of all operations |
 
@@ -933,7 +934,7 @@ MIT
 
 ### Answer trust and admin settings
 
-See [Answer trust foundation](docs/answer-trust-foundation.md) for the new Answers & Evidence and All Settings pages, scoped evidence and cache behavior, and the signed-user-identity requirement for OpenAI-compatible clients.
+See [Answer trust foundation](docs/answer-trust-foundation.md) for the **Answers** and **All settings** pages, scoped evidence and cache behavior, and the signed-user-identity requirement for OpenAI-compatible clients.
 
 ### Source diagram retrieval
 

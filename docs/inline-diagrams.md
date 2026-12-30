@@ -27,7 +27,7 @@ preview retains its source-image gallery.
 
 ## Configuration
 
-Configure **Settings → Answers & Evidence → Inline diagrams** (also available
+Configure **Settings → Answers → Inline diagrams** (also available
 in **All Settings → Inline diagrams**), or the corresponding
 environment variables, to enable browser-facing links:
 
