@@ -482,7 +482,7 @@ def test_a_quotation_with_harmless_changes_gets_the_words_of_the_document(writte
     'the nightly backup of the site controller never stops when disk usage exceeds the designated limit',     # adds a "never"
     'the nightly backup of the site controller starts when disk usage exceeds the designated limit',          # another word
     'The administrator must ensure that usage at /srv/data/ remains below 80%',                               # "can" became "must"
-    'the nightly backup stops… The administrator can ensure that usage at /srv/data/ remains below 90%',      # one part is wrong
+    'From release 4.2, the nightly backup of the site controller stops… The administrator can ensure that usage at /srv/data/ remains below 90%',  # one part is wrong
     'backup of the controller',                                                                               # too short to tell
     'the controller site of backup nightly the stops usage disk when',                                        # another order
     'From release 4.2, the nightly backup of the controller site stops when disk usage exceeds the designated limit', # two words swapped
@@ -562,6 +562,11 @@ def test_an_answer_that_does_not_hold_is_still_refused(monkeypatch, draft):
     result, tries = twice(monkeypatch, draft, draft)
     assert tries == 2 and result['response_kind'] == 'insufficient_evidence' and not result['citations']
     assert 'guide.pdf' in result['answer']  # where to look
+
+
+def test_an_answer_of_gaps_is_no_answer(monkeypatch):
+    draft = 'The archive is made with `erase archive all` [E1].'
+    assert twice(monkeypatch, draft, draft, intent='', question='What is an archive?')[0]['response_kind'] == 'insufficient_evidence'
 
 
 def test_a_question_about_directions_is_never_answered_with_a_gap(monkeypatch):

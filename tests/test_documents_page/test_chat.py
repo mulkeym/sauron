@@ -123,10 +123,12 @@ async def test_the_page_is_no_part_of_the_conversation(store, monkeypatch, strea
     monkeypatch.setattr(settings, "api_keys", "application-key")
     http = Request({"type": "http", "headers": [(k.lower().encode(), v.encode()) for k, v in HEADERS.items()]})
     turns = [("user", "What is BFD?"), ("assistant", "A check."), ("user", " My documents. "), ("assistant", "[Open My documents](x)"),
+             ("user", "What is OMP?"), ("assistant", "A protocol."),
              *[("user", "upload documents"), ("assistant", "[Open My documents](y)")] * 4, ("user", "list files")]
     await compat.chat_completions(compat.ChatCompletionRequest(
         stream=stream, messages=[{"role": r, "content": c} for r, c in turns]), http, "", "")
-    assert [m["content"] for m in seen["conversation"]] == ["What is BFD?", "A check."] and seen["question"] == "list files"
+    assert [m["content"] for m in seen["conversation"]] == ["What is BFD?", "A check.", "What is OMP?", "A protocol."]
+    assert seen["question"] == "list files"
 
 
 @pytest.mark.asyncio
