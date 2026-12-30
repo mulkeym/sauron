@@ -293,6 +293,9 @@ class IngestQueue:
         if elsewhere:
             return {"why": f"{ALREADY}in the dataset {elsewhere.name}, as {existing.filename}.",
                     "fix": "Everyone who can read this dataset can use it there."}
+        if existing.dataset_id != job.dataset_id:
+            return {"why": f"{ALREADY}in Sauron, as {existing.filename}, but in no dataset.",
+                    "fix": "Ask an administrator to move it to this dataset."}
         return {"why": "This is the same file as the one that is here." if existing.doc_id == job.doc_id
                 else f"{ALREADY}here, as {existing.filename}.",
                 "fix": 'To have Sauron read that one once more, choose "Read again" for it.'}

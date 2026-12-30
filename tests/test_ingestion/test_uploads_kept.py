@@ -223,6 +223,17 @@ async def test_a_copy_for_people_who_cannot_read_the_first_one_is_no_duplicate(d
     assert failed.why.startswith(ALREADY + "in the dataset ") and "Everyone who can read this dataset" in failed.fix
 
 
+async def test_a_copy_of_a_file_outside_every_dataset_says_where_that_is(desk):
+    same = make_pdf(GUIDE)
+    first = await desk.submit(content=same, dataset_id=0, inherited_groups=None)
+    await desk.work()
+    assert (await desk.store.get_document(first.doc_id)).dataset_id == 0
+    await desk.submit(name="copy.pdf", content=same, reader_groups=["ops"])
+    await desk.work()
+    [failed] = await desk.store.list_uploads()
+    assert failed.why == "This file is already in Sauron, as guide.pdf, but in no dataset." and "administrator" in failed.fix
+
+
 async def test_replacing_a_file_with_itself_says_so(desk):
     old = await desk.load()
     await desk.submit(content=make_pdf(GUIDE, spaces=False), action="replace", doc=old)
