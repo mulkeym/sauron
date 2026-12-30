@@ -2,6 +2,7 @@
 const el = id => document.getElementById(id);
 const read = JSON.parse(el('graph-data').textContent);
 const own = {nodes: [], links: []};  // what the chosen dataset and persona allow
+const canDraw = !!document.createElement('canvas').getContext('webgl2');  // both views need it
 let cosmosGraph = null, forceGraph = null, shown = null;
 
 // Three colours can be told apart by everyone, so the three most frequent kinds have one. It stays
@@ -52,6 +53,7 @@ function draw() {
   cosmosGraph = forceGraph = null;
   el('graph-container').replaceChildren();
   if (!nodes.length) return;
+  if (!canDraw) { el('graph-status').textContent = "This browser can't draw the graph, because it lacks 3D graphics (WebGL). All names are in the table."; return; }
   if (el('kg-renderer').value === '3d') drawInSpace(shown); else drawFlat(shown);
 }
 

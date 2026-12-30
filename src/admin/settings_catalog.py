@@ -23,6 +23,16 @@ RESTART_FIELDS = {
 }
 
 
+SHORT = {name.lower(): name for name in ("API", "DPI", "DuckDB", "EMF", "HTTP", "ID", "JWT", "KG", "LanceDB", "LDAP", "LLM", "MB", "MCP", "OCR",
+                                              "PRF", "SharePoint", "SQL", "SSL", "TTL", "URL", "Visio", "vLLM")} | {"openwebui": "Open WebUI"}
+
+
+def _label(name: str) -> str:
+    """The name of a setting as people read it."""
+    words = [SHORT.get(word, word) for word in name.split("_")]
+    return " ".join([words[0] if words[0] in SHORT.values() else words[0].capitalize(), *words[1:]])
+
+
 def configured_values():
     values = settings.model_dump()
     # Keep the editable fallback separate from the active environment value;
@@ -112,7 +122,7 @@ def settings_catalog():
         limits = {key: getattr(m, key) for m in info.metadata
                   for key in ("ge", "le") if hasattr(m, key)}
         groups.setdefault(group, []).append({
-            "name": name, "label": info.title or name.replace("_", " ").capitalize(),
+            "name": name, "label": info.title or _label(name),
             "description": info.description or "",
             "value": "" if name in SECRET_FIELDS else values[name],
             "secret": name in SECRET_FIELDS,

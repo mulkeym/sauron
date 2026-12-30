@@ -31,7 +31,7 @@ def open_page():
             "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
         env = Environment(loader=FileSystemLoader(ADMIN / "templates"), autoescape=select_autoescape())
 
-        def open_template(template, answers=None, **context):
+        def open_template(template, answers=None, before="", **context):
             page, blocked, errors = browser.new_page(viewport={"width": 1200, "height": 1000}), [], []
             body = env.get_template(template).render(**context)
 
@@ -52,6 +52,7 @@ def open_page():
             page.set_default_timeout(PATIENCE)
             page.route("**/*", route_request)
             page.on("pageerror", lambda error: errors.append(str(error)))
+            page.add_init_script(before)
             page.goto("http://sauron.test/admin/page")
             return page, blocked, errors
         yield open_template

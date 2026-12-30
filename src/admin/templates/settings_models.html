@@ -22,6 +22,7 @@
   {{ ui.number("llm_max_context", "Longest input (characters)", "How much text the model gets at once. 200,000 characters are about 50,000 tokens. Less for small models.", settings.llm_max_context, 10000, 2000000, 10000) }}
   {{ ui.number("llm_concurrency", "Calls at the same time", "For reading long documents, and for pictures and tables of new files. If your server answers one call at a time, enter 1.", settings.llm_concurrency, 1, 32) }}
   {{ ui.number("vllm_request_timeout", "Time limit for one call (seconds)", "A call that takes longer fails. Large models and models that think need more.", settings.vllm_request_timeout, 1) }}
+  {{ ui.number("async_query_timeout_seconds", "Time limit for a whole answer (seconds)", "In the Playground, in previews and for questions of agents. After a change, restart Sauron.", settings.async_query_timeout_seconds, 1) }}
 </section>
 <section class="part"><h2>Final answer generation</h2><p>For answers, their corrections and previews. It doesn't change how documents are read.</p>
   <div class="set"><label for="llm_answer_temperature">Temperature</label><p class="help" id="temperature-help">Higher values vary the wording more. For Gemma 4 with thinking, start at 1.0 and check the answers. It is left out for models that don't allow it.</p>

@@ -126,3 +126,17 @@ def test_names_in_the_graph_are_text(open_page):
     assert HOSTILE in page.locator("#graph-tip").inner_text()
     assert page.locator("img").count() == 0 and page.title() == "Knowledge graph - Sauron"
     assert errors == []
+
+
+def test_a_browser_without_3d_graphics_still_gets_the_names(open_page):
+    page, _, errors = open_page(
+        "knowledge_graph.html", entities=[{"name": "Router", "type": "device"}], relationships=[], personas=[], datasets=[],
+        before="HTMLCanvasElement.prototype.getContext = () => null; delete navigator.__proto__.gpu;",
+        answers={"/admin/api/knowledge-graph/rebuild": {"json": {"running": True, "jobs": [
+            {"filename": "a.pdf", "status": "queued", "error": "", "progress": "", "warnings": []}]}}})
+    page.get_by_text("0 of 1 documents are done.").wait_for()  # the rest of the page works
+    assert "can't draw" in page.locator("#graph-status").inner_text()
+    page.get_by_text("All names as a table").click()
+    assert page.get_by_role("cell", name="Router").is_visible()
+    page.select_option("#kg-renderer", "3d")
+    assert "can't draw" in page.locator("#graph-status").inner_text() and errors == []

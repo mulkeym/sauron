@@ -647,7 +647,7 @@ async def _run_playground_with_deadline(query_id, coroutine, timeout):
         job = _playground_jobs.get(query_id)
         if job is not None and job.get("step") != "complete":  # What follows an answer can't take it back.
             job.update(step="error", result_html="", active_substep="",
-                       error=f"The time limit of {timeout} seconds was reached at the step “{STEPS_OF_ANSWERING.get(job.get('step'), 'Start')}”. Try again, or raise the limit under Settings, System.")
+                       error=f"The time limit of {timeout} seconds was reached at the step “{STEPS_OF_ANSWERING.get(job.get('step'), 'Start')}”. Try again, or raise the limit under Settings, Models.")
 
 
 @router.post("/api/playground/start")
