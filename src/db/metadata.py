@@ -82,6 +82,12 @@ class MetadataStore:
                 ("managing_groups", "datasets", "TEXT DEFAULT '[]'"),
                 ("reading", "documents", "TEXT"),
                 ("own_groups", "documents", "BOOLEAN"),  # empty until it is worked out below
+                ("result", "query_activity", "TEXT"),
+                ("reason", "query_activity", "TEXT"),
+                ("steps", "query_activity", "TEXT"),
+                ("sources", "query_activity", "TEXT"),
+                ("notes", "query_activity", "TEXT"),
+                ("pictures", "query_activity", "INTEGER"),
             ]
             for col, table, col_type in migrations:
                 try:
@@ -872,7 +878,9 @@ class MetadataStore:
         status: str = "ok",
         cache_hit: bool = False,
         error: str = "",
+        **about_the_answer,
     ):
+        """``about_the_answer``: result, reason, steps, sources, notes and pictures, if they are known."""
         record = QueryActivity(
             source=source,
             tool=tool,
@@ -884,6 +892,7 @@ class MetadataStore:
             status=status or "ok",
             cache_hit=bool(cache_hit),
             error=(error or "")[:200],
+            **about_the_answer,
         )
         async with self.session_factory() as session:
             session.add(record)

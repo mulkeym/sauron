@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 
+from src.audit import answers
 from src.citations import page_label
 from src.ingestion.embedder import embed_query
 from src.generation.llm_client import generate
@@ -113,6 +114,7 @@ async def agent_query_streamed(
         if (image_policy(question, answer_profile) and any(c.figure_id for c in result.citations) and not result.images
                 and not every_diagram_question(question)):  # A list of all of them shows none on purpose.
             result.warnings.append("The cited diagram image is unavailable; its indexed description is included in the evidence.")
+        answers.sent(result.citations, result.warnings, result.images)
         return result
 
 
@@ -134,6 +136,7 @@ async def _agent_query_streamed_bound(
     if decision.accepted:
         cached = decision.cached
         citations = [Citation(**c) for c in cached.get("citations", [])]
+        answers.made({"response_kind": "answer"})  # Only complete answers are kept.
         return RAGResponse(answer=cached["answer"], citations=citations,
                            cached=True, cached_query=cached.get("cached_query"), query_type="cache")
 

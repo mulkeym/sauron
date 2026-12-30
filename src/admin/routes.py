@@ -6,6 +6,7 @@ import logging
 import secrets
 import tempfile
 import time
+from contextlib import AsyncExitStack
 from html import escape as escape_html
 from pathlib import Path
 from typing import List
@@ -735,7 +736,7 @@ async def _run_playground_with_deadline(query_id, coroutine, timeout):
         await asyncio.wait_for(coroutine, timeout=timeout)
     except asyncio.TimeoutError:
         job = _playground_jobs.get(query_id)
-        if job is not None:
+        if job is not None and job.get("step") != "complete":  # What follows an answer can't take it back.
             job.update(step="error", result_html="", active_substep="",
                        error=f"Query exceeded the {timeout}-second overall deadline while waiting for {job.get('step', 'processing')}. Retry or adjust the query/model limits.")
 
@@ -823,13 +824,14 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
     async def run_query():
         from src.generation.llm_client import llm_session
+        from src.audit import answers
         from src.audit.activity import query_activity_span
-        span_cm = query_activity_span(
+        recording = AsyncExitStack()
+        span = await recording.enter_async_context(query_activity_span(
             source="playground", tool="playground",
             username=play_user, user_groups=user_groups,
             query_text=question,
-        )
-        span = await span_cm.__aenter__()
+        ))
         _session_cm = llm_session(session_id=_llm_sid, agent_id=_llm_aid)
         _session_cm.__enter__()
         try:
@@ -926,6 +928,8 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                 _playground_jobs[query_id] = {"step": "complete", "result_html": result_html, "error": ""}
                 span.cache_hit = True
                 span.strategy = "cache"
+                answers.made({"response_kind": "answer"})
+                answers.sent([Citation(**c) for c in citations], [], images)
                 # Log cache hit metric
                 try:
                     from src.retrieval.metrics import QueryMetricsCollector
@@ -959,7 +963,9 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                     if scope.warnings:
                         result['context'] = result.get('context','') + '\n\n' + '\n'.join(scope.warnings)
                 elapsed = round(time.time() - start_time, 1)
-                answer = result.get("context", "No graph data available.")
+                answer = result.get("context") or "No graph data available."
+                answers.made({"response_kind": "clarification" if clarification else "answer" if result.get("context")
+                              else "insufficient_evidence"})
 
                 result_html = f"""<div class="trace-panel">
                     <div class="trace-header">
@@ -969,7 +975,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                 </div>
                 <div class="result-card">
                     <div class="result-meta">Groups: {escape_html(', '.join(user_groups))} | Source: LightRAG</div>
-                    <div class="result-answer">{html_mod.escape(render_citations(answer, citations, local_links=True))}</div>
+                    <div class="result-answer">{html_mod.escape(render_citations(answer, [], local_links=True))}</div>
                 </div>"""
                 _playground_jobs[query_id] = {"step": "complete", "result_html": result_html, "error": ""}
                 return
@@ -1207,6 +1213,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
             from src.figures.service import answer_images, preview_html
             from src.figures.presentation import inline_images
             images = await answer_images(question, citations, user_groups, store, answer_profile)
+            answers.sent(citations, final_state.get("warnings", []), images)
             citations_html += preview_html(images)
             illustrated = inline_images(answer, images, url_field="content_url")
 
@@ -1221,6 +1228,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
             _playground_jobs[query_id] = {"step": "complete", "result_html": result_html, "error": ""}
             span.strategy = query_type or ""
+            await recording.aclose()  # The person has the answer. What follows only helps later ones.
 
             # Cache the result for future queries
             try:
@@ -1325,11 +1333,13 @@ async def playground_start(request: Request, question: str = Form(""), play_user
         except Exception as e:
             import traceback
             _playground_jobs[query_id] = {"step": "error", "result_html": "", "error": f"{e}\n{traceback.format_exc()}"}
-            span.status = "error"
-            span.error = str(e)[:200]
+            span.failed(e)
+        except asyncio.CancelledError:  # Only the overall deadline ends it early.
+            span.failed(TimeoutError(f"Stopped after {settings.async_query_timeout_seconds} seconds"))
+            raise
         finally:
             _session_cm.__exit__(None, None, None)
-            await span_cm.__aexit__(None, None, None)
+            await recording.aclose()
 
     asyncio.create_task(_run_playground_with_deadline(query_id, run_query(), settings.async_query_timeout_seconds))
     return JSONResponse({"query_id": query_id})

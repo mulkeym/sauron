@@ -16,6 +16,7 @@ from src.agent.state import AgentState, chunk_key
 from src.agent.strategies.document_reading import (
     cite_passages, condense, labelled, read_section, sections, unread_warning,
 )
+from src.audit import answers
 from src.citations import page_label
 from src.generation.llm_client import generate, LLMConnectionError
 from src.ingestion.embedder import embed_query
@@ -434,6 +435,7 @@ async def retrieve_map_reduce(
     sections_done = set()
     if texts:
         activity("reading", {"document": "", "done": 0, "total": len(texts)})
+        answers.step("reading")
 
     async def map_section(key) -> dict:
         nonlocal out_of_time
@@ -532,6 +534,7 @@ async def retrieve_map_reduce(
     for c in originals:
         c.score = doc_relevance.get(c.metadata.doc_id, c.score)
 
+    answers.step("searching")
     return {
         "retrieved_chunks": [RetrievedChunk(
             text=labelled(name, text), score=1.0,

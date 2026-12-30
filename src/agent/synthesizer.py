@@ -2,6 +2,7 @@ import json
 import logging
 import re
 from src.agent.state import AgentState
+from src.audit import answers
 from src.citations import page_label
 from src.generation.llm_client import generate
 from src.retrieval.models import Citation
@@ -206,7 +207,8 @@ def diagram_listing_answer(state):
     citations = [c for c in pack.citations if c.figure_id]
     if not citations:
         return {"answer": "No stored figures were found for this request within the selected documents and your access groups.",
-                "citations": [], "warnings": pack.warnings, "response_kind": "insufficient_evidence"}
+                "citations": [], "warnings": pack.warnings, "response_kind": "insufficient_evidence",
+                "validation_reason": "no_figures"}
     rows = []
     for c in citations:
         place = page_label(c.page, c.page_end) or (f"slide {c.slide}" if c.slide is not None else "")
@@ -274,6 +276,12 @@ COMBINED = {"map-reduce", "knowledge-graph", "metadata-context"}
 
 
 def synthesize_answer(state: AgentState) -> dict:
+    result = _synthesized(state)
+    answers.made(result)
+    return result
+
+
+def _synthesized(state: AgentState) -> dict:
     from src.config import settings
     from src.generation.reasoning import answer_generation_kwargs
     from src.agent.profiles import active_snapshot
@@ -305,6 +313,7 @@ def synthesize_answer(state: AgentState) -> dict:
     else:
         activity("found", {"passages": len(pack.citations), "documents": list(dict.fromkeys(
             c.filename for c in pack.citations if c.doc_id not in COMBINED))})
+        answers.step("writing")
         answer = generate(
             system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, question=state["question"], partly_read_table=partly_read,
                                             query_type=state.get("query_type")),
@@ -314,6 +323,7 @@ def synthesize_answer(state: AgentState) -> dict:
         from src.agent.quote_support import needs_quoted_support
         require_quotes = needs_quoted_support(state)
         activity("checking")
+        answers.step("checking")  # Writing it again belongs to this step.
         result = finalize_answer(state, answer, pack, aliases=pack.aliases, require_quotes=require_quotes)
         tries = [(state, answer, pack)]
         reason = result.get("validation_reason")
@@ -531,7 +541,7 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
     if invalid:
         return {"answer": "I could not validate the answer's source references. Please refine the question or inspect the source documents.",
                 "citations": [], "warnings": pack.warnings + ["Invalid evidence reference in generated answer."],
-                "response_kind": "insufficient_evidence"}
+                "response_kind": "insufficient_evidence", "validation_reason": "sources_unverified"}
     if aliases is not None:
         answer = map_prose(answer, lambda prose: re.sub(r"\[(E[A-Za-z0-9_-]+)\]", lambda match: "[" + aliases[match[1]] + "]", prose))
         ids = {aliases[ref] for ref in ids}
@@ -541,7 +551,7 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
         # model response or attach unused sources to make it appear grounded.
         return {"answer": "I could not produce an answer with verifiable source references. Please refine the question or inspect the source documents.", "citations": [],
                 "warnings": pack.warnings + ["The generated response had no validated evidence references."],
-                "response_kind": "insufficient_evidence"}
+                "response_kind": "insufficient_evidence", "validation_reason": "sources_unverified"}
     from src.agent.quote_support import (unsupported_quotes, has_source_quote, repair_quotation_punctuation,
                                          drop_quotation_marks, credit_quotations, unquote_edition_notes, passage_runs,
                                          correct_quotations, leave_out, about_directions, plain_hyphens_in_code,

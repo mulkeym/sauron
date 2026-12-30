@@ -279,6 +279,13 @@ class QueryActivity(Base):
     status: Mapped[str] = mapped_column(String, default="ok")
     cache_hit: Mapped[bool] = mapped_column(default=False)
     error: Mapped[str] = mapped_column(String, default="")
+    # What became of it (see src/audit/answers.py). Empty for questions from before this was recorded.
+    result: Mapped[str | None] = mapped_column(String)
+    reason: Mapped[str | None] = mapped_column(String)
+    steps: Mapped[dict | None] = mapped_column(JSON)
+    sources: Mapped[list | None] = mapped_column(JSON)
+    notes: Mapped[list | None] = mapped_column(JSON)
+    pictures: Mapped[int | None] = mapped_column()
 
 
 class QueryFeedback(Base):
