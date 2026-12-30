@@ -379,6 +379,6 @@ def preview_html(images):
             label += f" (slide {ref['slide']})"
         notices = " ".join(ref.get("render_warnings", []))
         if notices:
-            label += " — " + notices
-        result.append(f'<figure><a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener"><img loading="lazy" style="max-width:100%;max-height:650px" src="{html.escape(url, quote=True)}" alt="{html.escape(label, quote=True)}"></a><figcaption>{html.escape(label)}</figcaption></figure>')
+            label += ". " + notices
+        result.append(f'<figure><a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener"><img loading="lazy" src="{html.escape(url, quote=True)}" alt="{html.escape(label, quote=True)}"></a><figcaption>{html.escape(label)}</figcaption></figure>')
     return "".join(result)

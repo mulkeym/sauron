@@ -1,54 +1,24 @@
 {% extends "base.html" %}
-{% block title %}Datasets - SAURON{% endblock %}
+{% import "macros.html" as ui %}
+{% block title %}Datasets - Sauron{% endblock %}
 {% block content %}
-<h1>Datasets</h1>
-<p style="margin-bottom:1.5rem;">A dataset is a set of documents that the same people can use. Open one to choose who that is, turn it on or off, and manage its documents.</p>
-<div class="settings-section spaced">
-    <h2>My documents <span class="badge {{ 'on' if my_documents.on else 'off' }}">{{ "On" if my_documents.on else "Off" }}</span></h2>
-    {% if my_documents.on %}
-    <p class="muted">Managing groups look after files on this page. They write <strong>my documents</strong> to Sauron in Open WebUI to get in. <a class="text-link" href="{{ my_documents.settings_url }}">Settings</a></p>
-    {% include "my_documents_address.html" %}
-    {% else %}
-    <p class="muted">With this page, managing groups can look after files from Open WebUI, without an account here. <a class="text-link" href="{{ my_documents.settings_url }}">Turn it on</a></p>
-    {% endif %}
-</div>
-
+{% call ui.head("Datasets", "A dataset is a set of documents that the same people can use. Open one to choose who that is, turn it on or off, and manage its documents.") %}<button type="button" class="btn main" data-opens="new-dataset" aria-expanded="{{ 'false' if datasets else 'true' }}">{{ ui.icon("plus") }}New dataset</button>{% endcall %}
+<section class="part" id="new-dataset"{% if datasets %} hidden{% endif %}><h2>New dataset</h2>
+  <form class="stack" hx-post="/admin/api/datasets/create" hx-swap="none"><div class="fields">
+    <div class="f"><label for="dataset-name">Name</label><input type="text" id="dataset-name" name="name" placeholder="SD-WAN deployment" required></div>
+    <div class="f"><label for="dataset-description">Description (optional)</label><input type="text" id="dataset-description" name="description"></div></div>
+    <button type="submit" class="btn main">Create</button><p id="dataset-error" data-shows-errors class="status-err" role="alert"></p></form>
+</section>
 {% if datasets %}
-<table>
-    <thead><tr><th>Name</th><th>Status</th><th>Who can use it</th><th>Managed by</th><th>Documents</th><th>Description</th></tr></thead>
-    <tbody>
-        {% for dataset in datasets %}
-        <tr>
-            <td><a class="text-link" href="/admin/datasets/{{ dataset.id }}"><strong>{{ dataset.name }}</strong></a></td>
-            <td><span class="badge {{ 'on' if dataset.active else 'off' }}">{{ "On" if dataset.active else "Off" }}</span></td>
-            <td>{{ (dataset.default_acl_groups or []) | join(", ") or "Not chosen yet" }}</td>
-            <td>{{ (dataset.managing_groups or []) | join(", ") or "Administrators only" }}</td>
-            <td>{{ doc_count[dataset.id] }}</td>
-            <td>{{ dataset.description }}</td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
-{% else %}
-<p>No datasets yet. Create the first one below.</p>
+<section class="part"><div class="scroll"><table><thead><tr><th>Name</th><th>State</th><th>Who can use it</th><th>Managed by</th><th class="num">Documents</th></tr></thead>
+<tbody>{% for dataset in datasets %}<tr><td class="t"><a href="/admin/datasets/{{ dataset.id }}">{{ dataset.name }}</a>{% if dataset.description %}<br><span class="fine">{{ dataset.description }}</span>{% endif %}</td><td>{{ ui.badge(dataset.active) }}</td>
+  <td>{{ (dataset.default_acl_groups or [])|join(", ") or "Not chosen yet" }}</td><td>{{ (dataset.managing_groups or [])|join(", ") or "Administrators only" }}</td><td class="num">{{ doc_count[dataset.id] }}</td></tr>
+{% endfor %}</tbody></table></div></section>
 {% endif %}
-
-<div class="settings-section" style="margin-top:2rem;">
-    <h2>New dataset</h2>
-    <form hx-post="/admin/api/datasets/create" hx-swap="none">
-        <div class="form-row">
-            <div class="form-group">
-                <label for="dataset-name">Name</label>
-                <input type="text" id="dataset-name" name="name" placeholder="SD-WAN deployment" required>
-            </div>
-            <div class="form-group">
-                <label for="dataset-description">Description (optional)</label>
-                <input type="text" id="dataset-description" name="description">
-            </div>
-        </div>
-        <button type="submit">Create</button>
-        <p id="dataset-error" class="status-err" role="alert"></p>
-    </form>
-</div>
+<section class="part"><h2>My documents {{ ui.badge(my_documents.on) }}</h2>
+{% if my_documents.on %}<p>Managing groups look after files on this page. They write <strong>my documents</strong> to Sauron in Open WebUI to get in. <a href="{{ my_documents.settings_url }}">Settings</a></p>
+{% include "my_documents_address.html" %}
+{% else %}<p>With this page, managing groups can look after files from Open WebUI, without an account here. <a href="{{ my_documents.settings_url }}">Turn it on</a></p>{% endif %}
+</section>
 {% include "dataset_script.html" %}
 {% endblock %}

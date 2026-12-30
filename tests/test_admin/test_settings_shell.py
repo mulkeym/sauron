@@ -1,3 +1,4 @@
+import re
 from src.admin.routes import _apply_settings_update
 from src.config import settings
 
@@ -107,8 +108,7 @@ def test_each_config_section_renders_with_active_marker():
              patch("src.admin.routes.get_metadata_store", return_value=store):
             resp = c.get(f"/admin/settings/{key}")
         assert resp.status_code == 200, key
-        assert 'class="subnav-item active"' in resp.text, key
-        assert f'href="/admin/settings/{key}"' in resp.text, key
+        assert re.search(rf'href="/admin/settings/{key}"\s+aria-current="page"', resp.text), key
 
 
 def test_management_pages_render_in_shell():
@@ -124,27 +124,7 @@ def test_management_pages_render_in_shell():
     assert resp.status_code == 200
     # rendered inside the settings shell -> sub-nav (a link to a settings section) is present
     assert 'href="/admin/settings/security"' in resp.text
-    # Schema Hints is the active sub-nav item
-    assert 'class="subnav-item active"' in resp.text
-
-
-def test_top_nav_drops_moved_links():
-    from unittest.mock import patch, AsyncMock
-    c = _client()
-    with patch("src.admin.routes._is_authenticated", return_value=True), \
-         patch("src.admin.routes.get_metadata_store") as mg:
-        store = AsyncMock()
-        store.list_documents.return_value = []
-        store.list_categories.return_value = []
-        store.list_proposals.return_value = []
-        store.list_recent_query_activity.return_value = []
-        mg.return_value = store
-        resp = c.get("/admin/")  # dashboard extends base.html (no settings sub-nav)
-    assert resp.status_code == 200
-    nav = resp.text.split("<nav>")[1].split("</nav>")[0]
-    for gone in ['/admin/categories', '/admin/proposals', '/admin/connectors', '/admin/hints', '/admin/audit']:
-        assert gone not in nav, gone
-    assert '/admin/settings' in nav  # Settings stays
+    assert re.search(r'href="/admin/hints"\s+aria-current="page"', resp.text)
 
 
 def test_apply_settings_update_partial_other_direction():
@@ -169,4 +149,4 @@ def test_categories_page_renders_in_shell():
         resp = c.get("/admin/categories")
     assert resp.status_code == 200
     assert 'href="/admin/settings/security"' in resp.text   # rendered inside the settings shell
-    assert 'class="subnav-item active"' in resp.text         # an item is active (Categories)
+    assert re.search(r'href="/admin/categories"\s+aria-current="page"', resp.text)

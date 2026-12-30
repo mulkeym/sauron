@@ -65,14 +65,15 @@ def listening():
 
 def _ask() -> None:
     from src.generation import llm_client
-    if _failing_since:
-        # A proxy can list models while the one behind it is off, so ask the model itself.
-        llm_client.check_model(settings.vllm_base_url, settings.vllm_api_key, settings.vllm_model_name)
-        _worked()
-    else:
+    if not _failing_since:
         key = settings.vllm_api_key
-        requests.get(f"{settings.vllm_base_url}/models", timeout=5, verify=settings.ssl_verify,
-                     headers={"Authorization": f"Bearer {key}"} if key else {}).raise_for_status()
+        reply = requests.get(f"{settings.vllm_base_url}/models", timeout=5, verify=settings.ssl_verify,
+                             headers={"Authorization": f"Bearer {key}"} if key else {})
+        if reply.status_code not in (404, 405, 501):  # Not every server can list its models.
+            return reply.raise_for_status()
+    # A proxy can list models while the one behind it is off, so ask the model itself.
+    llm_client.check_model(settings.vllm_base_url, settings.vllm_api_key, settings.vllm_model_name)
+    _worked()
 
 
 async def _look() -> None:

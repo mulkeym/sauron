@@ -1,72 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Ingestion Queue - SAURON{% endblock %}
+{% import "macros.html" as ui %}
+{% block title %}Reading queue - Sauron{% endblock %}
 {% block content %}
-<h1>Ingestion Queue</h1>
-
+{% call ui.head("Reading queue", "New files and files that are read again. The list starts afresh when Sauron is restarted.") %}{% endcall %}
 {% if broken_off %}
-<h2>Broken off by a restart</h2>
-<table>
-    <thead><tr><th>File</th><th>Uploaded By</th><th>What to do</th><th>Actions</th></tr></thead>
-    {% for upload in broken_off %}
-    <tbody><tr>
-        <td>{{ upload.filename }}</td><td>{{ upload.uploaded_by }}</td><td>{{ upload.why }} {{ upload.fix }}</td>
-        <td><button class="small" hx-delete="/admin/api/uploads/{{ upload.job_id }}" hx-target="closest tbody" hx-swap="outerHTML">Remove from the list</button></td>
-    </tr></tbody>
-    {% endfor %}
-</table>
-<h2 style="margin-top:2rem;">Since the restart</h2>
+<section class="part"><h2>Broken off by a restart</h2>
+<div class="scroll"><table><thead><tr><th>File</th><th>Added by</th><th>What to do</th><th><span class="hide">Actions</span></th></tr></thead>
+{% for upload in broken_off %}<tbody><tr><td class="t">{{ upload.filename }}</td><td>{{ upload.uploaded_by }}</td><td>{{ upload.why }} {{ upload.fix }}</td>
+  <td><div class="acts end"><button type="button" class="btn small" hx-delete="/admin/api/uploads/{{ upload.job_id }}" hx-target="closest tbody" hx-swap="outerHTML">Remove from the list</button></div></td></tr></tbody>{% endfor %}</table></div>
+</section>
+<h2 class="below">Since the restart</h2>
 {% endif %}
-<div hx-get="/admin/api/queue/status" hx-trigger="every 2s" hx-target="#queue-table" hx-swap="innerHTML">
-</div>
-
-<div id="queue-table">
-{% if jobs %}
-<table>
-    <thead><tr><th>File</th><th>Status</th><th>Progress</th><th>Uploaded By</th><th>Category</th><th>Chunks</th><th>Entities / Rels</th><th>Time</th></tr></thead>
-    <tbody>
-        {% for job in jobs %}
-        <tr class="{% if job.step == 'complete' %}upload-ok{% elif job.step == 'failed' %}upload-err{% endif %}">
-            <td>{{ job.filename }}</td>
-            <td>
-                {% if job.step == 'complete' %}
-                    <span class="status-ok">Complete</span>
-                {% elif job.step == 'failed' %}
-                    <span class="status-err">Failed</span>
-                {% elif job.step == 'queued' %}
-                    Queued
-                {% else %}
-                    <span style="color: #2563eb; font-weight: 600;">{{ job.step }}</span>
-                {% endif %}
-            </td>
-            <td>{{ job.progress }}</td>
-            <td>{{ job.uploaded_by }}</td>
-            <td>{{ job.category or '-' }}</td>
-            <td>{{ job.chunk_count if job.chunk_count > 0 else '-' }}</td>
-            <td>
-                {% if job.step == 'complete' %}
-                    {{ job.entity_count }} / {{ job.relationship_count }}
-                {% elif job.step == 'extracting_entities' %}
-                    <span style="color: #2563eb;">{{ job.entity_count }} / {{ job.relationship_count }}...</span>
-                {% else %}
-                    -
-                {% endif %}
-            </td>
-            <td>
-                {% if job.completed_at > 0 %}
-                    {{ "%.1f"|format(job.completed_at - job.created_at) }}s
-                {% else %}
-                    ...
-                {% endif %}
-            </td>
-        </tr>
-        {% if job.step == 'failed' %}
-        <tr><td colspan="8" class="status-err" style="font-size:0.85rem;">{{ job.error }}</td></tr>
-        {% endif %}
-        {% endfor %}
-    </tbody>
-</table>
-{% else %}
-<p>No ingestion jobs. Upload documents from the <a href="/admin/documents">Documents</a> page.</p>
-{% endif %}
-</div>
+<div id="queue-table" hx-get="/admin/api/queue/status" hx-trigger="every 2s">{% include "queue_status.html" %}</div>
 {% endblock %}

@@ -1,0 +1,3 @@
+{% if skip %}{% include "question_lines.html" %}
+{% elif rows %}{% include "question_table.html" %}
+{% else %}<p class="stand">{% if words or reason or result %}No question matches.{% else %}No questions in the {{ periods[days]|lower if days == 1 else "last " ~ periods[days] }}.{% endif %}</p>{% endif %}

@@ -127,3 +127,14 @@ async def test_another_server_starts_afresh(server, monkeypatch):
     call(monkeypatch, LLMConnectionError("off"))
     monkeypatch.setattr(settings, "vllm_base_url", "http://other.example.org/v1")
     assert (await model_health.state())["working"] is True and server.asked == 0
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_does_not_list_models_is_asked_for_a_word(server, monkeypatch):
+    monkeypatch.setattr(model_health, "CHECK_AGAIN", 0)
+    monkeypatch.setattr(model_health.requests, "get", lambda *a, **k: MagicMock(status_code=404))
+    for _ in range(2):
+        assert (await model_health.state())["working"] is True
+    assert server.asked == 2
+    server.writes = False
+    assert (await model_health.state())["working"] is False

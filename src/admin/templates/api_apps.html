@@ -1,0 +1,4 @@
+{% if swapped %}<div id="api-apps-panel" class="stack" hx-swap-oob="true">{% endif %}
+{% for app in api_apps %}{% with keys = api_keys_by_app.get(app.id, []) %}{% include "api_app.html" %}{% endwith %}
+{% else %}<p class="muted">No programs yet.</p>{% endfor %}
+{% if swapped %}</div>{% endif %}

@@ -1,0 +1,12 @@
+{% import "macros.html" as ui %}
+<tr id="acl-row-{{ group.name }}"{% if not group.active %} class="idle"{% endif %}>
+{% if editing %}
+  <td class="t"><code>{{ group.name }}</code></td><td colspan="4"><form class="acts" id="acl-form-{{ group.name }}" hx-post="/admin/api/acl-groups/{{ group.name|urlencode }}/update" hx-target="closest tr" hx-swap="outerHTML">
+    <input type="text" name="display_name" value="{{ group.display_name }}" aria-label="Shown as"><input type="text" name="description" value="{{ group.description }}" aria-label="Description" class="grow"></form></td>
+  <td class="num"><div class="acts end"><button type="submit" form="acl-form-{{ group.name }}" class="btn small main">Save</button><button type="button" class="btn small" hx-get="/admin/api/acl-groups/{{ group.name|urlencode }}/row" hx-target="closest tr" hx-swap="outerHTML">Cancel</button></div></td>
+{% else %}
+  <td class="t"><code>{{ group.name }}</code></td><td>{{ group.display_name or group.name }}</td><td>{{ group.description or "" }}</td><td class="num">{{ count }}</td><td>{{ ui.badge(group.active) }}</td>
+  <td class="num"><div class="acts end"><button type="button" class="btn small" hx-get="/admin/api/acl-groups/{{ group.name|urlencode }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
+    <button type="button" class="btn small" hx-post="/admin/api/acl-groups/{{ group.name|urlencode }}/active" hx-vals='{"active": "{{ "false" if group.active else "true" }}"}' hx-target="closest tr" hx-swap="outerHTML">{{ "Turn off" if group.active else "Turn on" }}</button></div></td>
+{% endif %}
+</tr>

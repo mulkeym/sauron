@@ -165,7 +165,7 @@ def _missing(rows, most=6):
     asked: dict[str, dict] = {}
     for r in rows:
         if r.result == NO_ANSWER and r.reason == "nothing_found":
-            topic = asked.setdefault(" ".join(re.findall(r"\w+", r.question.casefold())), {"question": r.question, "count": 0})
+            topic = asked.setdefault(" ".join(re.findall(r"\w+", r.question.casefold())), {"id": r.id, "question": r.question, "count": 0})
             topic["count"] += 1
     return sorted(asked.values(), key=lambda topic: -topic["count"])[:most]
 

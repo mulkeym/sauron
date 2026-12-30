@@ -10,14 +10,15 @@
   async function inventory() {
     const docs = await json('/admin/api/figures/inventory');
     $('diagram-inventory').replaceChildren(...docs.map(doc => {
-      const p = document.createElement('p');
-      p.textContent = `${doc.filename}: ${doc.figures} stored figures, ${doc.analyzed} visually analyzed, ${doc.source_extracted || 0} with native source extraction, ${(doc.bytes / 1048576).toFixed(1)} MiB${doc.warnings.length ? ' — ' + doc.warnings.join(' ') : ''}`;
-      return p;
+      const row = document.createElement('tr'), cells = [doc.filename, doc.figures, doc.analyzed, doc.source_extracted || 0, `${(doc.bytes / 1048576).toFixed(1)} MiB`];
+      row.append(...cells.map((text, i) => Object.assign(document.createElement('td'), {textContent: text, className: i ? 'num' : 't'})));
+      if (doc.warnings.length) row.cells[0].append(Object.assign(document.createElement('p'), {className: 'fine', textContent: doc.warnings.join(' ')}));
+      return row;
     }));
     const pending = docs.filter(doc => doc.can_backfill);
     $('diagram-document').replaceChildren(...pending.map(doc => new Option(doc.filename, doc.doc_id)));
     $('diagram-backfill-button').disabled = !pending.length;
-    if (!pending.length) $('diagram-backfill-status').textContent = 'No documents eligible for backfill. Documents without an original content hash need re-ingestion from the managed source.';
+    if (!pending.length) $('diagram-backfill-status').textContent = 'No document needs this. Documents that Sauron read without keeping a checksum have to be uploaded again instead.';
   }
   $('diagram-search').addEventListener('submit', async event => {
     event.preventDefault();
@@ -32,25 +33,27 @@
         link.href = ref.content_url.replace('/api/v1/documents/', '/admin/api/figure-documents/');
         link.target = '_blank'; link.rel = 'noopener';
         const image = document.createElement('img'); image.src = link.href; image.alt = ref.caption || ref.figure_id;
-        image.loading = 'lazy'; image.style.maxWidth = '100%'; image.style.maxHeight = '650px'; link.append(image);
-        const caption = document.createElement('figcaption');
-        caption.textContent = `${ref.filename} · ${ref.figure_id}${ref.page ? ' · page ' + ref.page : ''}${ref.slide ? ' · slide ' + ref.slide : ''} · ${ref.caption || ref.kind}`;
+        image.loading = 'lazy'; link.append(image);
+        const caption = document.createElement('figcaption'), title = document.createElement('strong'), from = document.createElement('p');
+        title.textContent = ref.caption || ref.kind;
+        from.textContent = `${ref.filename}${ref.page ? ', page ' + ref.page : ''}${ref.slide ? ', slide ' + ref.slide : ''}`; from.title = ref.figure_id;
         const description = document.createElement('p'); description.textContent = ref.description;
         const notices = document.createElement('p'); notices.textContent = (ref.render_warnings || []).join(' ');
-        figure.append(link, caption, description, notices); return figure;
+        caption.append(title, from, description, notices);
+        figure.append(link, caption); return figure;
       }));
-      $('diagram-status').textContent = refs.length ? `${refs.length} candidate diagrams. Check the source and site/version before applying a topology.` : 'No stored diagrams matched in the permitted documents.';
+      $('diagram-status').textContent = refs.length ? refs.length === 1 ? 'One picture fits.' : `${refs.length} pictures fit, the best first.` : 'No picture fits in the documents that these groups can use.';
     } catch (error) { $('diagram-status').textContent = error.message; }
     finally { button.disabled = false; }
   });
   $('diagram-backfill').addEventListener('submit', async event => {
     event.preventDefault(); $('diagram-backfill-button').disabled = true;
-    $('diagram-backfill-status').textContent = 'Verifying source and extracting images…';
+    $('diagram-backfill-status').textContent = 'Checking the file and reading its pictures…';
     try {
       const body = new FormData(); body.append('file', $('diagram-source').files[0]);
       const result = await json(`/admin/api/figure-documents/${encodeURIComponent($('diagram-document').value)}/backfill`, {method: 'POST', body});
       await inventory();
-      $('diagram-backfill-status').textContent = `Stored ${result.stored} figures. ${(result.warnings || []).join(' ')}`;
+      $('diagram-backfill-status').textContent = `${result.stored} pictures added. ${(result.warnings || []).join(' ')}`;
     } catch (error) { $('diagram-backfill-status').textContent = error.message; $('diagram-backfill-button').disabled = false; }
   });
   inventory().catch(error => { $('diagram-backfill-status').textContent = error.message; });

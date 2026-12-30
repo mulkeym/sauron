@@ -32,6 +32,6 @@ async def test_cached_playground_answer_and_groups_are_escaped():
     query_id = json.loads(response.body)['query_id']
     result = routes._playground_jobs.pop(query_id)
     assert result['step'] == 'complete', result
-    assert html.escape(answer) in result['result_html']
-    assert html.escape(group) in result['result_html']
+    assert answer in html.unescape(result['result_html']) and '<img src=x' not in result['result_html']
+    assert group in html.unescape(result['result_html']) and group not in result['result_html']
     assert '<img' not in result['result_html']

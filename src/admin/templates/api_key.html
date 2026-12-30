@@ -1,0 +1,5 @@
+{% import "macros.html" as ui %}
+{% set works = key.active and not key.revoked_at %}
+<tr id="api-key-row-{{ key.id }}"{% if not works %} class="idle"{% endif %}><td><code>{{ key.key_prefix }}</code></td><td>{{ key.label or "" }}</td><td>{{ ui.badge(works, "Works", "Revoked") }}</td>
+  <td>{{ ui.when(key.created_at, "date") }}</td><td>{% if key.last_used_at %}{{ ui.when(key.last_used_at) }}{% else %}Never{% endif %}</td>
+  <td class="num">{% if works %}<button type="button" class="btn small bad" hx-post="/admin/api/api-keys/{{ key.id }}/revoke" hx-confirm="Revoke this key? Programs that use it are refused at once." data-yes="Revoke" hx-target="#api-key-row-{{ key.id }}" hx-swap="outerHTML">Revoke</button>{% endif %}</td></tr>

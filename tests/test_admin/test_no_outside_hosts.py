@@ -115,7 +115,7 @@ def test_html_built_in_python_loads_nothing_from_other_hosts():
 
 def test_static_files_named_in_templates_exist():
     named = {name for path in TEMPLATES.rglob("*.html")
-             for name in re.findall(r'(?:src|href)="/admin/static/([^"?{]+)', path.read_text())}
+             for name in re.findall(r'(?:src|href)="/admin/static/([^"?{#]+)', path.read_text())}
     assert named
     assert sorted(name for name in named if not (STATIC / name).is_file()) == []
 

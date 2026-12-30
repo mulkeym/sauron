@@ -1,0 +1,2 @@
+<p class="status-ok">{% if names|length == 1 %}{{ names[0] }} was uploaded and will now be read.{% else %}{{ names|length }} files were uploaded and will now be read.{% endif %} <a href="/admin/queue">See the progress</a></p>
+{% if names|length > 1 %}<ul class="plain-list">{% for name in names %}<li>{{ name }}</li>{% endfor %}</ul>{% endif %}

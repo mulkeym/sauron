@@ -1,37 +1,15 @@
 {% extends "base.html" %}
+{% import "macros.html" as ui %}
 {% set active = active | default('') %}
+{% set settings_menu = [
+  ("Settings", [("security", "Security", "/admin/settings/security"), ("my-documents", "My documents", "/admin/settings/my-documents"), ("models", "Models", "/admin/settings/models"),
+    ("answers", "Answers", "/admin/settings/answers"), ("profiles", "Answer profiles", "/admin/settings/profiles"), ("retrieval", "Search and reading", "/admin/settings/retrieval"),
+    ("system", "System", "/admin/settings/system"), ("maintenance", "Maintenance", "/admin/settings/maintenance"), ("advanced", "All settings", "/admin/settings/advanced")]),
+  ("Sorting documents", [("categories", "Categories", "/admin/categories"), ("proposals", "Proposed categories", "/admin/proposals"), ("hints", "Table hints", "/admin/hints")]),
+] %}
 {% block content %}
-<div class="settings-shell">
-  <aside class="settings-subnav">
-    {% set groups = [
-      ("Configuration", [
-        ("security","Security","/admin/settings/security"),
-        ("my-documents","My documents","/admin/settings/my-documents"),
-        ("models","Models","/admin/settings/models"),
-        ("answers","Answers & Evidence","/admin/settings/answers"),
-        ("profiles","Answer Profiles","/admin/settings/profiles"),
-        ("retrieval","Retrieval & Processing","/admin/settings/retrieval"),
-        ("system","System","/admin/settings/system"),
-        ("maintenance","Maintenance","/admin/settings/maintenance"),
-        ("advanced","All Settings","/admin/settings/advanced")]),
-      ("Management", [
-        ("categories","Categories","/admin/categories"),
-        ("proposals","Proposals","/admin/proposals"),
-        ("connectors","Connectors","/admin/connectors"),
-        ("hints","Schema Hints","/admin/hints"),
-        ("audit","Audit Logs","/admin/audit")]),
-    ] %}
-    {% for group_name, items in groups %}
-    <div class="subnav-group">
-      <div class="subnav-group-title">{{ group_name }}</div>
-      {% for key, label, href in items %}
-      <a class="subnav-item{% if key == active %} active{% endif %}" href="{{ href }}">{{ label }}</a>
-      {% endfor %}
-    </div>
-    {% endfor %}
-  </aside>
-  <section class="settings-pane">
-    {% block settings_content %}{% endblock %}
-  </section>
+<div class="settings">
+<nav aria-label="Settings">{% for group, items in settings_menu %}<h2>{{ group }}</h2>{% for key, label, href in items %}<a href="{{ href }}"{% if key == active %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}{% endfor %}</nav>
+<div>{% block settings_content %}{% endblock %}</div>
 </div>
 {% endblock %}

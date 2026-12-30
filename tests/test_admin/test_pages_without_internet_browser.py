@@ -45,7 +45,8 @@ def open_page():
                 elif url.path == "/admin/page":
                     route.fulfill(body=body, content_type="text/html")
                 elif url.path in (answers or {}):
-                    route.fulfill(**answers[url.path])
+                    answer = answers[url.path]
+                    route.fulfill(**(answer() if callable(answer) else answer))
                 else:
                     route.fulfill(body="", content_type="text/html")
             page.set_default_timeout(PATIENCE)
@@ -68,7 +69,7 @@ def _drawn_share(page):
 def test_buttons_work_without_internet(open_page):
     page, blocked, errors = open_page("settings_maintenance.html", answers={
         "/admin/api/settings/backfill-metadata": {"body": "<b>7 documents updated</b>", "content_type": "text/html"}})
-    page.get_by_role("button", name="Backfill Document Metadata").click()
+    page.get_by_role("button", name="Find what is missing").click()
     page.wait_for_selector("#metadata-status b")
     assert page.locator("#metadata-status").inner_text() == "7 documents updated"
     assert (blocked, errors) == ([], [])

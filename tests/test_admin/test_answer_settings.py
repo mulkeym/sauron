@@ -280,7 +280,7 @@ def test_embedding_status_requires_admin(client):
     assert client.get('/admin/api/settings/embedding-status').status_code == 401
     login(client)
     response = client.get('/admin/api/settings/embedding-status')
-    assert response.status_code == 200 and 'Worker:' in response.text
+    assert response.status_code == 200 and 'processor thread' in response.text
 
 
 def test_embedding_status_shows_automatic_memory_recovery(client, monkeypatch):
@@ -295,8 +295,8 @@ def test_embedding_status_shows_automatic_memory_recovery(client, monkeypatch):
     login(client)
     response = client.get('/admin/api/settings/embedding-status')
     assert response.status_code == 200
-    assert 'requested batch 32, effective batch 8' in response.text
-    assert 'Recovered after 2 memory retry/retries' in response.text
+    assert '8 at once' in response.text and 'You asked for 32 at once' in response.text
+    assert 'ran out of memory 2 times' in response.text
 
 
 @pytest.mark.parametrize('environment', [None, '', '   '])

@@ -1,0 +1,4 @@
+{% if backups %}<table><thead><tr><th>Backup</th><th class="num">Size</th><th><span class="hide">Actions</span></th></tr></thead>
+<tbody>{% for name, size in backups %}<tr><td class="t">{{ name }}</td><td class="num">{{ size }}</td><td><div class="acts end"><a class="btn small" href="/admin/api/backup/download/{{ name }}">Download</a>
+  <button type="button" class="btn small bad" hx-post="/admin/api/backup/delete/{{ name }}" hx-target="#backup-list" hx-confirm="Delete {{ name }}?" data-yes="Delete">Delete</button></div></td></tr>{% endfor %}</tbody></table>
+{% else %}<p class="muted">No backups yet.</p>{% endif %}

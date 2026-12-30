@@ -321,7 +321,7 @@ async def load_graph_for_ui() -> tuple[list[dict], list[dict]]:
     except Exception as e:
         logger.warning(f"Live graph load failed, falling back to GraphML: {e}")
 
-    # Disk fallback (same shape as admin._load_lightrag_graph)
+    # Disk fallback, in the same shape
     try:
         import re as re_mod
         from pathlib import Path

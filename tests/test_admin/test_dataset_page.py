@@ -170,9 +170,11 @@ async def test_the_documents_page_keeps_tables_and_ownership_right(page):
     # Changing only the category keeps the document following its dataset.
     await page.client.put("/admin/api/documents/a-2", data={"category": "guides", "acl_groups": "ops"})
     assert not (await page.store.get_document("a-2")).own_groups
+    head = re.search(r"<thead>.*?</thead>", (await page.client.get("/admin/documents")).text, re.S)[0]
+    columns = len(re.findall(r"<th[ >]", head))
     for path in ("edit", "row"):
         html = (await page.client.get(f"/admin/api/documents/a-1/{path}")).text
-        assert html.count("<td") == 10, "Rows must line up with the table"
+        assert html.count("<td") == columns, "Rows must line up with the table"
     await page.save(active=False)
     assert re.search(r"a-1\.pdf WAN \(off\)", words((await page.client.get("/admin/documents")).text))
 

@@ -185,5 +185,5 @@ async def test_only_administrators_see_or_change_it(panel):
 
 async def test_the_page_needs_nothing_from_the_internet(panel):
     """The form is a plain one, so it also works where the browser reaches only Sauron."""
-    form = re.search(r"<form[^>]*>", (await panel.shown()).split('class="settings-pane"')[1])[0]
+    form = re.search(r"<form[^>]*>", (await panel.shown()).split('<nav aria-label="Settings">')[1])[0]
     assert 'method="post"' in form and f'action="{SAVE}"' in form and "hx-" not in form

@@ -1,0 +1,12 @@
+{# The answer to a question from the Playground, its sources and how it came about. #}
+{% import "macros.html" as ui %}
+{% for warning in warnings %}<p class="status-err">{{ warning }}</p>{% endfor %}
+<article class="result-card">
+  <div class="result-answer">{{ answer }}</div>
+  {{ figures|safe }}
+  {% if citations is not none %}<h2>Sources</h2>{% for ordinal, card in citations %}{{ card|safe }}{% else %}<p class="muted">None.</p>{% endfor %}{% endif %}
+</article>
+<section class="how"><h2>How this answer came about</h2>
+  <dl class="facts">{% for name, value in facts %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}<dt>Asked with the groups</dt><dd>{{ groups|join(", ") }}</dd></dl>
+  {% if steps %}<ol class="trace">{% for s in steps %}<li><details><summary>{{ ui.icon("ok") }}<span>{{ names.get(s.step, s.step) }}</span><span class="trace-time">{{ duration(s.time) }}</span></summary><div class="trace-detail">{{ s.detail|safe }}</div></details></li>{% endfor %}</ol>{% endif %}
+</section>

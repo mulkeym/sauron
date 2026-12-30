@@ -1,4 +1,5 @@
 """Exercise activity persistence alongside the local evidence/auth additions."""
+import re
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
 
@@ -81,10 +82,13 @@ def test_queries_keep_evidence_and_reappear_on_dashboard_after_restart(tmp_path,
         with TestClient(app) as client:
             assert client.get("/admin/", follow_redirects=False).status_code == 302
             client.cookies.set("sauron_session", token)
-            page = client.get("/admin/")
+            assert client.get("/admin/").status_code == 200
+            page = client.get("/admin/questions")
             assert page.status_code == 200
-            for text in ("Recent queries", "Deploy site A", "Deploy site B", "alice", "bob", "engineering", "lookup"):
+            for text in ("Deploy site A", "Deploy site B", "alice", "bob"):
                 assert text in page.text
+            details = client.get("/admin/api/questions/" + re.search(r'data-question="(\d+)"', page.text)[1])
+            assert "engineering" in details.text
             assert client.get("/admin/settings/profiles").status_code == 200
     finally:
         admin._active_sessions.discard(token)

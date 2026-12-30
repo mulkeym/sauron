@@ -1,182 +1,42 @@
 {% extends "base.html" %}
-{% block title %}Documents - SAURON{% endblock %}
+{% import "macros.html" as ui %}
+{% block title %}Documents - Sauron{% endblock %}
 {% block content %}
-<h1>Documents</h1>
-
-<div class="settings-section">
-    <h2>Upload Documents</h2>
-    <p class="section-desc">Select one or more files (PDF, Word, Excel, TXT). They will be parsed, chunked, embedded, and stored.</p>
-    <form id="upload-form" hx-post="/admin/api/documents/upload" hx-target="#upload-status" hx-swap="innerHTML" hx-encoding="multipart/form-data">
-        <div class="form-group">
-            <label for="files">Files</label>
-            <input type="file" id="files" name="files" multiple accept=".emf,.vsdx,.pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.conf,.cfg,.ini,.yaml,.yml,.json,.xml,.log,.sh,.html,.htm">
-        </div>
-        <div class="form-row">
-            <div class="form-group">
-                <label for="acl_groups">ACL Groups (comma-separated)</label>
-                <input type="text" id="acl_groups" name="acl_groups" value="" placeholder="Leave blank to use the dataset's groups">
-                <span style="font-size:0.8rem; color:#6b7280;">If blank, the document has its dataset's groups and follows them when they change. Without a dataset, or if it has no groups, the category's are used.</span>
-            </div>
-            <div class="form-group">
-                <label for="category">Category (optional, or auto-detect)</label>
-                <input type="text" id="upload_category" name="category" placeholder="Leave blank to auto-categorize">
-            </div>
-        </div>
-        <div class="form-row">
-            <div class="form-group">
-                <label for="dataset_id">Dataset</label>
-                <select id="dataset_id" name="dataset_id">
-                    <option value="0">None (unassigned)</option>
-                    {% for app in datasets %}
-                    <option value="{{ app.id }}">{{ app.name }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-        </div>
-        <div class="form-group">
-            <label><input type="checkbox" name="auto_categorize" value="true" checked> Auto-categorize (use LLM to assign category)</label>
-        </div>
-        <div class="form-group">
-            <label><input type="checkbox" name="build_graph" value="true" checked> Build knowledge graph (extract entities and relationships)</label>
-        </div>
-        <button type="submit">Upload</button>
-        <span id="upload-spinner" class="htmx-indicator">Uploading...</span>
-    </form>
-    <div id="upload-status" style="margin-top: 1rem;"></div>
-</div>
-
-<h2 style="margin-top: 2rem; margin-bottom: 1rem;">Indexed Documents ({{ documents | length }})</h2>
-<div id="bulk-actions" style="display:none; margin-bottom:0.75rem;">
-    <button hx-post="/admin/api/documents/read-again" hx-include=".doc-select:checked" hx-target="#read-again-status">Read Selected Again</button>
-    <button class="danger" onclick="bulkDelete()">Delete Selected (<span id="selected-count">0</span>)</button>
-    <button class="secondary" onclick="clearSelection()" style="margin-left:0.5rem;">Clear Selection</button>
+{% call ui.head("Documents", "Everything Sauron has read, from all datasets.") %}<button type="button" class="btn main" data-opens="upload" aria-expanded="false">{{ ui.icon("up") }}Upload files</button>{% endcall %}
+<section class="part" id="upload" hidden><h2>Upload files</h2>
+  <form class="stack" hx-post="/admin/api/documents/upload" hx-target="#upload-status" hx-encoding="multipart/form-data">
+    {% include "upload_fields.html" %}
+    <div class="fields">
+      <div class="f"><label for="dataset_id">Dataset</label><select id="dataset_id" name="dataset_id"><option value="0">None</option>{% for dataset in datasets %}<option value="{{ dataset.id }}">{{ dataset.name }}</option>{% endfor %}</select></div>
+      <div class="f"><label for="acl_groups">Groups, separated by commas</label><input type="text" id="acl_groups" name="acl_groups" placeholder="Same as the dataset"><small>Leave it empty, and the file follows its dataset, also when that changes. Without a dataset, or if it has no groups, it gets the groups of its category.</small></div>
+      <div class="f"><label for="upload_category">Category</label><input type="text" id="upload_category" name="category" placeholder="Found by itself"></div></div>
+    <label class="tick"><input type="checkbox" name="auto_categorize" value="true" checked><span>Let the model choose the category</span></label>
+    <label class="tick"><input type="checkbox" name="build_graph" value="true" checked><span>Add names and how they are linked to the knowledge graph</span></label>
+    <div class="acts gap"><button type="submit" class="btn main">Upload</button><span class="htmx-indicator" role="status">Uploading…</span></div></form>
+  <div id="upload-status" role="status"></div>
+</section>
+<div class="tools">
+  <label class="find">{{ ui.icon("look") }}<span class="hide">Search documents</span><input type="search" id="doc-find" placeholder="Search {{ documents|length }} documents" autocomplete="off"></label>
+  <div class="acts" id="bulk-actions" hidden><span class="muted"><b id="selected-count">0</b> selected</span>
+    <button type="button" class="btn small" hx-post="/admin/api/documents/read-again" hx-include=".doc-select:checked" hx-target="#read-again-status">Read again</button>
+    <button type="button" class="btn small bad" id="bulk-delete">Delete</button><button type="button" class="btn small quiet" id="clear-selection">Clear</button></div>
 </div>
 <div id="read-again-status" class="sticky-status" aria-live="polite"></div>
-<p id="document-delete-error" role="alert" style="color:var(--danger,#ef4444);"></p>
-<table id="doc-table">
-    <thead><tr>
-        <th><input type="checkbox" id="select-all" onchange="toggleAll(this)"></th>
-        <th onclick="sortTable(1)" style="cursor:pointer;">Filename ⇅</th>
-        <th onclick="sortTable(2)" style="cursor:pointer;">Dataset ⇅</th>
-        <th onclick="sortTable(3)" style="cursor:pointer;">Type ⇅</th>
-        <th onclick="sortTable(4)" style="cursor:pointer;">Category ⇅</th>
-        <th>ACL Groups</th>
-        <th onclick="sortTable(6)" style="cursor:pointer;">Chunks ⇅</th>
-        <th onclick="sortTable(7)" style="cursor:pointer;">Uploaded By ⇅</th>
-        <th onclick="sortTable(8)" style="cursor:pointer;">Added ⇅</th>
-        <th>Actions</th>
-    </tr></thead>
-    <tbody id="doc-table-body">
-        {% for doc in documents %}
-        {% include "document_row.html" %}
-        <tr id="meta-{{ doc.doc_id }}" style="display:none;">
-            <td colspan="10" style="background:var(--bg-card); padding:0.75rem; border-left:3px solid var(--accent); color:var(--text);">
-                {% set meta = doc.metadata_tags or {} %}
-                {% if meta and meta.get('summary') %}
-                <div style="margin-bottom:0.5rem;">
-                    <strong>Summary:</strong> {{ meta.get('summary', '') }}
-                </div>
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; font-size:0.85rem;">
-                    {% for field in ['entities', 'people', 'organizations', 'locations', 'dates', 'amounts', 'identifiers', 'topics', 'procedures', 'action_items', 'key_facts'] %}
-                    {% set vals = meta.get(field, []) %}
-                    {% if vals %}
-                    <div>
-                        <strong>{{ field | replace('_', ' ') | title }}:</strong>
-                        {{ vals | join(', ') }}
-                    </div>
-                    {% endif %}
-                    {% endfor %}
-                </div>
-                {% else %}
-                <span style="color:var(--text-muted);">No metadata extracted. Use Settings → Backfill Document Metadata.</span>
-                {% endif %}
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
-
-<script>
-function toggleMeta(id) {
-    const row = document.getElementById(id);
-    row.style.display = row.style.display === 'none' ? '' : 'none';
-}
-
-let sortDir = {};
-function sortTable(col) {
-    const tbody = document.getElementById('doc-table-body');
-    // Collect document rows paired with their metadata rows
-    const pairs = [];
-    const rows = Array.from(tbody.children);
-    for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        if (row.id && row.id.startsWith('meta-')) continue; // skip, handled by pair
-        const metaRow = rows[i + 1] && rows[i + 1].id && rows[i + 1].id.startsWith('meta-') ? rows[i + 1] : null;
-        pairs.push({ doc: row, meta: metaRow });
-    }
-
-    sortDir[col] = !sortDir[col];
-    const dir = sortDir[col] ? 1 : -1;
-
-    pairs.sort((a, b) => {
-        let aVal = a.doc.cells[col]?.textContent.trim() || '';
-        let bVal = b.doc.cells[col]?.textContent.trim() || '';
-        if (col === 6) return (parseInt(aVal) - parseInt(bVal)) * dir;
-        return aVal.localeCompare(bVal) * dir;
-    });
-
-    pairs.forEach(pair => {
-        tbody.appendChild(pair.doc);
-        if (pair.meta) tbody.appendChild(pair.meta);
-    });
-}
-
-function toggleAll(el) {
-    document.querySelectorAll('.doc-select').forEach(cb => cb.checked = el.checked);
-    updateBulkActions();
-}
-
-function updateBulkActions() {
-    const checked = document.querySelectorAll('.doc-select:checked');
-    const bar = document.getElementById('bulk-actions');
-    document.getElementById('selected-count').textContent = checked.length;
-    bar.style.display = checked.length > 0 ? 'block' : 'none';
-}
-
-function clearSelection() {
-    document.querySelectorAll('.doc-select').forEach(cb => cb.checked = false);
-    document.getElementById('select-all').checked = false;
-    updateBulkActions();
-}
-
-document.body.addEventListener('htmx:responseError', function(event) {
-    const xhr = event.detail.xhr;
-    if (!xhr.responseURL.includes('/admin/api/documents/')) return;
-    let message = 'Document deletion or update failed. Please retry.';
-    try { message = JSON.parse(xhr.responseText).detail || message; } catch (_) {}
-    document.getElementById('document-delete-error').textContent = message;
-});
-
-async function bulkDelete() {
-    const checked = document.querySelectorAll('.doc-select:checked');
-    if (!checked.length) return;
-    if (!confirm(`Delete ${checked.length} document(s)? This cannot be undone.`)) return;
-
-    for (const cb of checked) {
-        try {
-            const response = await fetch(`/admin/api/documents/${cb.value}`, {method: 'DELETE'});
-            if (!response.ok) {
-                const data = await response.json();
-                throw new Error(data.detail || 'Document deletion failed');
-            }
-            cb.closest('tr').remove();
-        } catch (error) {
-            document.getElementById('document-delete-error').textContent = error.message;
-            break;
-        }
-    }
-    updateBulkActions();
-    document.getElementById('select-all').checked = false;
-}
-</script>
+<p id="document-delete-error" data-shows-errors class="note bad" role="alert"></p>
+{% if documents %}
+<div class="scroll"><table id="doc-table"><thead><tr><th><input type="checkbox" id="select-all" aria-label="Select all"></th>
+  {% for name in ["Name", "Dataset", "Category", "Who can use it", "Passages", "Added by", "Added"] %}<th{% if name == "Passages" %} class="num"{% endif %}><button type="button" data-sorts="{{ loop.index }}">{{ name }}{{ ui.icon("down") }}</button></th>{% endfor %}
+  <th><span class="hide">Actions</span></th></tr></thead>
+<tbody id="doc-table-body">
+{% for doc in documents %}
+{% include "document_row.html" %}
+<tr id="meta-{{ doc.doc_id }}" class="more-of" hidden><td></td><td colspan="8">{% set meta = doc.metadata_tags or {} %}
+  {% if meta and meta.get("summary") %}<p>{{ meta.get("summary", "") }}</p>
+  <dl class="facts below"><dt>Type</dt><dd>{{ doc.doc_type }}</dd>{% for field, name in [("entities", "Names"), ("people", "People"), ("organizations", "Organizations"), ("locations", "Places"), ("dates", "Dates"), ("amounts", "Amounts"), ("identifiers", "Numbers and codes"), ("topics", "Subjects"), ("procedures", "Procedures"), ("action_items", "To do"), ("key_facts", "Key facts")] %}{% set found = meta.get(field, []) %}{% if found %}<dt>{{ name }}</dt><dd>{{ found|join(", ") }}</dd>{% endif %}{% endfor %}</dl>
+  {% else %}<p>Type: {{ doc.doc_type }}. Sauron hasn't looked for names, dates and subjects in it. You can start that under <a href="/admin/settings/maintenance">Settings, Maintenance</a>.</p>{% endif %}</td></tr>
+{% endfor %}
+</tbody></table></div>
+<p id="doc-none" class="muted" hidden>No document fits this search.</p>
+{% else %}<div class="stand"><h2>No documents yet</h2><p>Create a dataset first and choose who can use it. Then upload files there.</p><a class="btn main" href="/admin/datasets">Datasets</a></div>{% endif %}
+<script src="/admin/static/documents.js" defer></script>
 {% endblock %}

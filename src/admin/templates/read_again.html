@@ -1,0 +1,3 @@
+{% if ready %}<p>{% if ready|length == 1 %}{{ ready[0].filename }} is{% else %}{{ ready|length }} documents are{% endif %} being read again. Answers use the current version until the new one is complete. <a href="/admin/queue">See the progress</a></p>{% endif %}
+{% if missing %}<p class="status-err">Sauron has no original file for {{ missing|join(", ") }}. Delete and upload again instead.</p>{% endif %}
+{% if not ready and not missing %}<p class="status-err">These documents are no longer there. Reload the page.</p>{% endif %}

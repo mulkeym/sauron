@@ -1,0 +1,31 @@
+{% macro icon(name) %}<svg class="i" aria-hidden="true"><use href="/admin/static/icons.svg#{{ name }}"/></svg>{% endmacro %}
+
+{# The heading of a page. Buttons for the whole page go into the call block. #}
+{% macro head(title, text="") %}
+<div class="head"><div><h1>{{ title }}</h1>{% if text %}<p>{{ text }}</p>{% endif %}</div>{% if caller %}<div class="end">{{ caller() }}</div>{% endif %}</div>
+{% endmacro %}
+
+{# A time in the viewer's own time zone. Without scripts it is shown in UTC. #}
+{% macro when(at, only="") %}{% if at %}{% set iso = at if at is string else at.isoformat() ~ ("" if at.tzinfo else "+00:00") %}<time datetime="{{ iso }}"{% if only %} data-only="{{ only }}"{% endif %}>{{ iso[:10] }} {{ iso[11:16] }} UTC</time>{% endif %}{% endmacro %}
+
+{# Every result has a shape of its own, so that it can be told without colour. #}
+{% macro mark(result) %}<svg class="mark" viewBox="0 0 12 12" aria-hidden="true">
+{%- if result == "answered" %}<circle class="m-ok" cx="6" cy="6" r="4.5"/>
+{%- elif result == "gaps" %}<path class="m-gap" d="M6 .6 11.2 10.2H.8z"/>
+{%- elif result == "failed" %}<path class="m-bad" d="m2.2 2.2 7.6 7.6m0-7.6L2.2 9.8"/>
+{%- elif result == "no_answer" %}<circle class="m-none" cx="6" cy="6" r="3.7"/>
+{%- else %}<circle class="m-old" cx="6" cy="6" r="2.5"/>{% endif %}</svg>{% endmacro %}
+
+{% macro result(kind, names) %}<span class="st">{{ mark(kind) }}{{ names[kind] }}</span>{% endmacro %}
+
+{% macro badge(on, yes="On", no="Off") %}<span class="badge{% if not on %} off{% endif %}"><i></i>{{ yes if on else no }}</span>{% endmacro %}
+
+{# Saves the form it stands in. What came of it appears beside the button. #}
+{% macro save(text="Save changes") %}<div class="savebar"><button type="submit" class="btn main">{{ text }}</button><span id="save-status" role="status" aria-live="polite"></span></div>{% endmacro %}
+
+{# A choice between on and off for a yes or no setting. #}
+{% macro on_off(name, on) %}<select id="{{ name }}" name="{{ name }}"><option value="true"{% if on %} selected{% endif %}>On</option><option value="false"{% if not on %} selected{% endif %}>Off</option></select>{% endmacro %}
+
+{# A number setting with its label and what it means. #}
+{% macro number(name, label, help, value, least=none, most=none, step=none) %}<div class="set"><label for="{{ name }}">{{ label }}</label><p class="help" id="{{ name }}-help">{{ help }}</p>
+<input type="number" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% if least is not none %} min="{{ least }}"{% endif %}{% if most is not none %} max="{{ most }}"{% endif %}{% if step is not none %} step="{{ step }}"{% endif %} required aria-describedby="{{ name }}-help"></div>{% endmacro %}

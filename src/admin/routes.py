@@ -7,16 +7,19 @@ import secrets
 import tempfile
 import time
 from contextlib import AsyncExitStack
-from html import escape as escape_html
 from pathlib import Path
 from typing import List
 from fastapi import APIRouter, Request, Form, UploadFile, File, HTTPException, Depends
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from src.api.routes_ingest import get_metadata_store, get_vector_store, get_schema_registry
+from src.audit.statistics import KINDS, duration
 from src.config import settings
 from src.ingestion.queue import ingest_queue
 from src.ingestion.uploads import save_upload
+
+logger = logging.getLogger(__name__)
+
 
 async def _require_admin_api(request: Request):
     if request.url.path.startswith("/admin/api/"):
@@ -31,6 +34,9 @@ async def _require_admin_api(request: Request):
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(_require_admin_api)])
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+templates.env.globals["admin_name"] = lambda: settings.admin_username
+templates.env.globals["duration"] = duration
+templates.env.globals["page_label"] = page_label
 
 # Session management — simple signed cookie
 _session_secret = secrets.token_hex(32)
@@ -55,54 +61,68 @@ def _require_login(request: Request):
     return None
 
 
+def _escape_html(s: str) -> str:
+    import html as _html
+    return _html.escape(str(s or ""), quote=True)
+
+
+def _part(name: str, /, **context) -> str:
+    """A template that is only a part of a page."""
+    return templates.env.get_template(name).render(**context)
+
+
+def _said(text: str, ok: bool = True) -> str:
+    """What came of a click, shown beside the button."""
+    return f'<span class="status-{"ok" if ok else "err"}">{_escape_html(text)}</span>'
+
+
+def _is_on(value) -> bool:
+    return str(value).strip().lower() in ("true", "1", "on", "yes")
+
+
+def _names(text: str) -> list[str]:
+    """What someone wrote with commas in between."""
+    return [name.strip() for name in text.split(",") if name.strip()]
+
+
+def _count(number: int, one: str) -> str:
+    return f"{number} {one}" if number == 1 else f"{number:,} {one}s"
+
+
 def _citation_html(c, ordinal):
-    from html import escape
     from src.citations import citation_label, citation_url
-    name = escape(citation_label(c))
-    url = citation_url(c)
-    if url:
-        name = f'<a href="{escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">{name}</a>'
-    snippet = escape(c.get("snippet", ""))
-    return (f'<div class="citation-card" id="citation-{ordinal}" tabindex="-1"><span class="filename">{name}</span>'
-            f'<details><summary>View supporting passage</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;">{snippet}</pre></details></div>')
+    return _part("citation.html", ordinal=ordinal, name=citation_label(c), url=citation_url(c), snippet=c.get("snippet", ""))
 
 
-def _format_structured_lookup(trace: dict) -> str:
-    """Render a StructuredLookupTrace dict as playground step-detail HTML.
-    Shared by the live-polling and final-trace render paths."""
-    import html as _h, json as _json
-    if not trace:
-        return "<em>No structured lookup</em>"
-    gate = trace.get("gate")
-    parts = [f"<strong>Decision:</strong> {_h.escape(str(trace.get('query_type', '')))} → "
-             + ("gate ran" if gate else "no gate (analytical)")]
-    if gate:
-        rows = "".join(
-            f"<div>{_h.escape(str(t))} &nbsp; {float(score):.2f} {'&#10003;' if passed else '&#10007;'}</div>"
-            for t, score, passed in gate)
-        parts.append(f"<strong>Tables:</strong>{rows}")
-    sql = trace.get("sql", "")
-    if sql:
-        parts.append("<strong>SQL:</strong><pre style=\"white-space:pre-wrap; background:#0f172a; "
-                     f"padding:0.5rem; border-radius:4px;\">{_h.escape(sql)}</pre>")
-    status = trace.get("status", "ran")
-    if status == "skipped":
-        note = " (used document search instead)" if trace.get("fell_back") else ""
-        parts.append(f"<strong>Result:</strong> skipped — {_h.escape(trace.get('skip_reason', ''))}{note}")
-    elif status == "error":
-        fb = " (fell back to map-reduce)" if trace.get("fell_back") else ""
-        parts.append(f"<strong>Result:</strong> error — {_h.escape(trace.get('error', ''))}{fb}")
-    else:
-        rc = trace.get("row_count", 0)
-        if not rc:
-            parts.append("<strong>Result:</strong> 0 rows (filter matched nothing)")
-        else:
-            sample = _h.escape(_json.dumps(trace.get("sample_rows", []), indent=2, default=str))
-            parts.append(
-                f"<strong>Result:</strong> {rc} rows"
-                "<details style=\"margin-top:0.3rem;\"><summary style=\"cursor:pointer;\">view sample</summary>"
-                f"<pre style=\"white-space:pre-wrap; background:#0f172a; padding:0.5rem; border-radius:4px;\">{sample}</pre></details>")
-    return "<br>".join(parts)
+NOT_FROM_A_FILE = {"map-reduce", "knowledge-graph", "metadata-context"}  # what stands in the place of a document
+
+
+def _step_detail(step: str, output: dict) -> str:
+    """What one step of answering a question found, for the Playground."""
+    more = {}
+    if step == "structured_lookup":
+        more["sample"] = json.dumps((output.get("structured_trace") or {}).get("sample_rows", []), indent=2, default=str)
+    if step in ("retrieve", "enrich"):
+        files: dict[str, list] = {}
+        chunks = output.get("retrieved_chunks") or []
+        for chunk in sorted(chunks, key=lambda c: c.metadata.chunk_index):
+            if chunk.metadata.doc_id not in NOT_FROM_A_FILE:
+                files.setdefault(chunk.metadata.filename, []).append(chunk)
+        more = {"files": sorted(files.items(), key=lambda file: -max(c.score for c in file[1])), "found": sum(map(len, files.values())),
+                "notes": "\n\n".join(c.text for c in chunks if c.metadata.doc_id == "map-reduce"),
+                "graph": "\n\n".join(c.text for c in chunks if c.metadata.filename == "knowledge_graph")}
+    return _part("play_step.html", step=step, output=output, **more)
+
+
+async def _play_result(store, question, answer, citations, user_groups, facts, *, warnings=(), steps=(), profile=None):
+    """The answer as the Playground shows it, and the pictures in it. Without sources, ``citations`` is None."""
+    from src.figures.presentation import inline_images
+    from src.figures.service import answer_images, preview_html
+    images = [] if citations is None else await answer_images(question, citations, user_groups, store, profile)
+    cards = [(i, _citation_html(c if isinstance(c, dict) else c.model_dump(), i)) for i, c in enumerate(citations or [], 1)]
+    text = render_citations(inline_images(answer, images, url_field="content_url"), citations or [], local_links=True)
+    return _part("play_result.html", answer=text, figures=preview_html(images), citations=None if citations is None else cards, warnings=warnings,
+                 groups=user_groups, facts=facts, steps=steps, names=STEPS_OF_ANSWERING), images
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -127,47 +147,6 @@ async def logout(request: Request):
     response = RedirectResponse(url="/admin/login", status_code=302)
     response.delete_cookie("sauron_session")
     return response
-
-@router.get("/", response_class=HTMLResponse)
-async def dashboard(request: Request):
-    redirect = _require_login(request)
-    if redirect:
-        return redirect
-    store = get_metadata_store()
-    docs = await store.list_documents()
-    categories = await store.list_categories()
-    proposals = await store.list_proposals(status="pending")
-    # Quick stats — avoid slow table scans on every page load
-    entity_count = 0
-    vector_count = 0
-    try:
-        from pathlib import Path
-        kg_file = Path("data/lightrag/kv_store_full_entities.json")
-        if kg_file.exists():
-            entity_count = kg_file.stat().st_size // 50  # rough estimate from file size
-    except Exception:
-        pass
-    try:
-        vs = get_vector_store()
-        vector_count = vs.table.count_rows()
-    except Exception:
-        pass
-
-    activity = []
-    activity_error = False
-    try:
-        from src.audit.activity import format_activity_row
-        rows = await store.list_recent_query_activity(10)
-        activity = [format_activity_row(r) for r in rows]
-    except Exception:
-        activity_error = True
-
-    return templates.TemplateResponse(request, "dashboard.html", {
-        "doc_count": len(docs), "category_count": len(categories),
-        "pending_proposals": len(proposals), "entity_count": entity_count,
-        "vector_count": vector_count,
-        "activity": activity, "activity_error": activity_error,
-    })
 
 
 async def kept_originals(docs) -> set[str]:
@@ -217,58 +196,43 @@ async def connectors_page(request: Request):
     return templates.TemplateResponse(request, "connectors.html", {"connectors": connectors, "datasets": apps, "active": "connectors"})
 
 
-@router.post("/api/connectors/create")
-async def create_connector(
+def _connector_form(
     name: str = Form(""), base_url: str = Form(""),
     dataset_id: int = Form(0), category: str = Form(""),
     acl_groups: str = Form(""), crawl_depth: int = Form(1),
     url_pattern: str = Form(""), max_pages: int = Form(100),
     additional_urls: str = Form(""), download_file_types: str = Form(""),
-):
-    if not name.strip() or not base_url.strip():
-        return HTMLResponse('<span class="status-err">Name and URL are required.</span>')
+) -> dict:
+    """The fields of a connector as they are stored, and what is wrong with them."""
+    return {"name": name.strip(), "base_url": base_url.strip(), "dataset_id": dataset_id, "category": category.strip(),
+            "acl_groups": _names(acl_groups), "crawl_depth": crawl_depth, "url_pattern": url_pattern.strip(), "max_pages": max_pages,
+            "additional_urls": [url.strip() for url in additional_urls.splitlines() if url.strip()],
+            "download_file_types": [kind.lstrip(".") for kind in _names(download_file_types)],
+            "problem": "" if name.strip() and base_url.strip() else "Enter a name and the first page."}
 
-    groups = [g.strip() for g in acl_groups.split(",") if g.strip()]
-    extra_urls = [u.strip() for u in additional_urls.split("\n") if u.strip()]
-    dl_types = [t.strip().lstrip(".") for t in download_file_types.split(",") if t.strip()]
+
+async def _connectors_again(done: str) -> HTMLResponse:
+    """The whole list as it is now, whatever button was clicked."""
     store = get_metadata_store()
+    return HTMLResponse(_part("connectors_list.html", connectors=await store.list_web_connectors(active_only=False),
+                              datasets=await store.list_datasets(active_only=False), done=done),
+                        headers={"HX-Retarget": "#connectors", "HX-Reswap": "outerHTML"})
 
-    conn = await store.add_web_connector(
-        name=name.strip(), base_url=base_url.strip(),
-        dataset_id=dataset_id, category=category.strip(),
-        acl_groups=groups, crawl_depth=crawl_depth,
-        url_pattern=url_pattern.strip(), max_pages=max_pages,
-        additional_urls=extra_urls, download_file_types=dl_types,
-    )
-    return HTMLResponse(f'<span class="status-ok">Connector "{name}" created. Reload to see it.</span>')
+
+@router.post("/api/connectors/create")
+async def create_connector(connector: dict = Depends(_connector_form)):
+    if problem := connector.pop("problem"):
+        return HTMLResponse(_said(problem, False))
+    await get_metadata_store().add_web_connector(**connector)
+    return await _connectors_again(f"{connector['name']} was added. Click “Read now” to read it for the first time.")
 
 
 @router.post("/api/connectors/{connector_id}/update")
-async def update_connector(
-    connector_id: int,
-    name: str = Form(""), base_url: str = Form(""),
-    dataset_id: int = Form(0), category: str = Form(""),
-    acl_groups: str = Form(""), crawl_depth: int = Form(1),
-    url_pattern: str = Form(""), max_pages: int = Form(100),
-    additional_urls: str = Form(""), download_file_types: str = Form(""),
-):
-    if not name.strip() or not base_url.strip():
-        return HTMLResponse('<span class="status-err">Name and URL are required.</span>')
-
-    groups = [g.strip() for g in acl_groups.split(",") if g.strip()]
-    extra_urls = [u.strip() for u in additional_urls.split("\n") if u.strip()]
-    dl_types = [t.strip().lstrip(".") for t in download_file_types.split(",") if t.strip()]
-    store = get_metadata_store()
-
-    await store.update_web_connector(
-        connector_id,
-        name=name.strip(), base_url=base_url.strip(),
-        dataset_id=dataset_id, category=category.strip(),
-        acl_groups=groups, crawl_depth=crawl_depth,
-        url_pattern=url_pattern.strip(), max_pages=max_pages,
-        additional_urls=extra_urls, download_file_types=dl_types,
-    )
-    return HTMLResponse(f'<span class="status-ok">Connector "{name}" updated. Reload to see changes.</span>')
+async def update_connector(connector_id: int, connector: dict = Depends(_connector_form)):
+    if problem := connector.pop("problem"):
+        return HTMLResponse(_said(problem, False))
+    await get_metadata_store().update_web_connector(connector_id, **connector)
+    return await _connectors_again(f"{connector['name']} was changed. That counts from the next time it is read.")
 
 
 _active_crawls: dict = {}  # connector_id -> {name, status, pages_found, pages_ingested, errors, started_at}
@@ -280,10 +244,10 @@ async def crawl_connector_now(connector_id: int):
     store = get_metadata_store()
     conn = await store.get_web_connector(connector_id)
     if not conn:
-        return HTMLResponse('<span class="status-err">Connector not found.</span>')
+        return HTMLResponse(_said("This connector is no longer there. Reload the page.", False))
 
     if connector_id in _active_crawls and _active_crawls[connector_id]["status"] == "crawling":
-        return HTMLResponse('<span style="color:#f59e0b;">Already crawling.</span>')
+        return HTMLResponse(_part("crawl_started.html", already=True))
 
     _active_crawls[connector_id] = {
         "name": conn.name, "status": "crawling",
@@ -300,11 +264,10 @@ async def crawl_connector_now(connector_id: int):
         )
         _active_crawls[connector_id]["status"] = "complete"
         _active_crawls[connector_id].update(result)
-        logger_name = logging.getLogger(__name__)
-        logger_name.info(f"Crawl complete: {result}")
+        logger.info(f"Crawl complete: {result}")
 
     asyncio.create_task(_run_crawl())
-    return HTMLResponse('<span style="color:#2563eb;">Crawling... check Queue for progress.</span>')
+    return HTMLResponse(_part("crawl_started.html", already=False))
 
 
 @router.get("/audit", response_class=HTMLResponse)
@@ -358,19 +321,29 @@ async def _recategorize_uncategorized(store):
     return recategorized
 
 
+def _sorted_now(documents: int) -> str:
+    """The end of a sentence about a new category."""
+    return f" {_count(documents, 'document')} without a category now {'has' if documents == 1 else 'have'} one." if documents else ""
+
+
+async def _category_row(name: str, editing: bool = False) -> HTMLResponse:
+    category = await get_metadata_store().get_category(name)
+    if category is None:
+        raise HTTPException(status_code=404, detail="This category is no longer there")
+    return HTMLResponse(_part("category.html", category=category, editing=editing))
+
+
 @router.post("/api/proposals/{proposal_id}/approve")
 async def approve_proposal(proposal_id: int):
     store = get_metadata_store()
     await store.approve_proposal(proposal_id, approved_by="admin")
-    recategorized = await _recategorize_uncategorized(store)
-    extra = f" Re-categorized {recategorized} document(s)." if recategorized else ""
-    return HTMLResponse(f"<tr><td colspan='6'>Approved.{extra}</td></tr>")
+    return HTMLResponse(_part("decided.html", columns=7, text="Accepted." + _sorted_now(await _recategorize_uncategorized(store))))
 
 @router.post("/api/proposals/{proposal_id}/reject")
 async def reject_proposal(proposal_id: int):
     store = get_metadata_store()
     await store.reject_proposal(proposal_id, rejected_by="admin")
-    return HTMLResponse("<tr><td colspan='6'>Rejected</td></tr>")
+    return HTMLResponse(_part("decided.html", columns=7, text="Rejected."))
 
 @router.post("/api/categories/add")
 async def add_category(
@@ -380,42 +353,25 @@ async def add_category(
     routing_keywords: str = Form(""),
     grs_number: str = Form(""),
 ):
-    if not name.strip():
-        return HTMLResponse('<span class="status-err">Category name is required.</span>')
+    name = name.strip()
+    if not name:
+        return HTMLResponse(_said("Enter a name.", False))
     store = get_metadata_store()
-    existing = await store.get_category(name.strip())
-    if existing:
-        return HTMLResponse(f'<span class="status-err">Category "{name}" already exists.</span>')
-    groups = [g.strip() for g in acl_groups.split(",") if g.strip()]
-    keywords = [k.strip() for k in routing_keywords.split(",") if k.strip()]
-    await store.add_category(name=name.strip(), description=description.strip(), acl_groups=groups, routing_keywords=keywords, grs_number=grs_number.strip())
-    recategorized = await _recategorize_uncategorized(store)
-    extra = f" Re-categorized {recategorized} uncategorized document(s)." if recategorized else ""
-    return HTMLResponse(f'<span class="status-ok">Category "{name}" created.{extra} Reload to see it in the table.</span>')
+    if await store.get_category(name):
+        return HTMLResponse(_said(f"There is already a category called {name}.", False))
+    await store.add_category(name=name, description=description.strip(), acl_groups=_names(acl_groups), routing_keywords=_names(routing_keywords), grs_number=grs_number.strip())
+    said = f"{name} was added." + _sorted_now(await _recategorize_uncategorized(store))
+    return HTMLResponse(_said(said) + _part("categories_list.html", categories=await store.list_categories(), swapped=True))
+
+
+@router.get("/api/categories/{name}/row")
+async def category_row(name: str):
+    return await _category_row(name)
 
 
 @router.get("/api/categories/{name}/edit")
 async def edit_category_form(name: str):
-    store = get_metadata_store()
-    cat = await store.get_category(name)
-    if not cat:
-        return HTMLResponse("<tr><td colspan='6'>Category not found</td></tr>")
-    acl = ", ".join(cat.acl_groups) if cat.acl_groups else ""
-    keywords = ", ".join(cat.routing_keywords) if cat.routing_keywords else ""
-    grs = getattr(cat, "grs_number", "") or ""
-    return HTMLResponse(f"""<tr id="cat-row-{name}">
-        <form hx-post="/admin/api/categories/{name}/update" hx-target="#cat-row-{name}" hx-swap="outerHTML">
-        <td><strong>{name}</strong></td>
-        <td><input type="text" name="description" value="{cat.description}" style="width:100%;"></td>
-        <td><input type="text" name="grs_number" value="{grs}" style="width:60px;"></td>
-        <td><input type="text" name="acl_groups" value="{acl}" style="width:100%;"></td>
-        <td><input type="text" name="routing_keywords" value="{keywords}" style="width:100%;"></td>
-        <td>
-            <button type="submit">Save</button>
-            <button type="button" class="secondary" onclick="location.reload()">Cancel</button>
-        </td>
-        </form>
-    </tr>""")
+    return await _category_row(name, editing=True)
 
 
 @router.post("/api/categories/{name}/update")
@@ -426,34 +382,13 @@ async def update_category(
     acl_groups: str = Form(""),
     routing_keywords: str = Form(""),
 ):
-    store = get_metadata_store()
-    from sqlalchemy import select
+    from sqlalchemy import update
     from src.db.models import Category
-    async with store.session_factory() as session:
-        result = await session.execute(select(Category).where(Category.name == name))
-        cat = result.scalar_one_or_none()
-        if not cat:
-            return HTMLResponse(f"<tr><td colspan='6'>Category '{name}' not found</td></tr>")
-        cat.description = description.strip()
-        cat.grs_number = grs_number.strip()
-        cat.acl_groups = [g.strip() for g in acl_groups.split(",") if g.strip()]
-        cat.routing_keywords = [k.strip() for k in routing_keywords.split(",") if k.strip()]
+    async with get_metadata_store().session_factory() as session:
+        await session.execute(update(Category).where(Category.name == name).values(
+            description=description.strip(), grs_number=grs_number.strip(), acl_groups=_names(acl_groups), routing_keywords=_names(routing_keywords)))
         await session.commit()
-
-    # Return the updated read-only row
-    acl_display = ", ".join(cat.acl_groups)
-    kw_display = ", ".join(cat.routing_keywords)
-    return HTMLResponse(f"""<tr id="cat-row-{name}">
-        <td>{name}</td>
-        <td>{cat.description}</td>
-        <td>{cat.grs_number or '-'}</td>
-        <td>{acl_display}</td>
-        <td>{kw_display}</td>
-        <td>
-            <button hx-get="/admin/api/categories/{name}/edit" hx-target="#cat-row-{name}" hx-swap="outerHTML">Edit</button>
-            <button class="danger" hx-delete="/admin/api/categories/{name}" hx-confirm="Delete '{name}'?" hx-target="closest tr" hx-swap="outerHTML">Delete</button>
-        </td>
-    </tr>""")
+    return await _category_row(name)
 
 
 @router.delete("/api/categories/{name}")
@@ -600,15 +535,7 @@ async def read_documents_again(doc_ids: list[str] = Form([])):
     for doc in ready:
         if not ingest_queue.changing(doc.doc_id):
             await ingest_queue.submit(get_metadata_store(), action="read again", doc=doc, uploaded_by="admin")
-    parts = []
-    if ready:
-        what = escape_html(ready[0].filename) + " is" if len(ready) == 1 else f"{len(ready)} documents are"
-        parts.append(f'<p>{what} being read again. Answers use the current version until the new one is complete. '
-                     '<a class="text-link" href="/admin/queue">See the progress</a></p>')
-    if missing := [escape_html(d.filename) for d in docs if d.doc_id not in kept]:
-        parts.append(f'<p class="status-err">Sauron has no original file for {", ".join(missing)}. '
-                     'Delete and upload again instead.</p>')
-    return HTMLResponse("".join(parts) or '<p class="status-err">These documents are no longer there. Reload the page.</p>')
+    return HTMLResponse(_part("read_again.html", ready=ready, missing=[d.filename for d in docs if d.doc_id not in kept]))
 
 
 async def _document_row(request: Request, doc_id: str, editing: bool = False, saved: bool = False):
@@ -707,27 +634,9 @@ def _record_substep(query_id: str, name: str) -> None:
             job["active_substep"] = label
 
 
-def _format_classify_detail(output: dict) -> str:
-    """Drill-down HTML for the completed Classify Query step: query type +
-    reason, sub-tasks, and the strategy-memory decision."""
-    import html as _h
-    qt = output.get("query_type", "")
-    detail = f"<strong>Type:</strong> {_h.escape(str(qt))}"
-    reason = output.get("reason") or ""
-    if reason:
-        detail += f"<br><strong>Reason:</strong> {_h.escape(str(reason))}"
-    subs = output.get("sub_tasks") or []
-    if subs:
-        detail += "<br><strong>Sub-tasks:</strong> " + _h.escape(", ".join(str(s) for s in subs[:5]))
-    sm = output.get("strategy_memory") or {}
-    if sm.get("overrode"):
-        detail += (f"<br><strong>Strategy memory:</strong> override {_h.escape(str(sm.get('llm_pick')))} "
-                   f"&rarr; {_h.escape(str(sm.get('memory_best')))} (n={sm.get('count')}, "
-                   f"margin={sm.get('margin')})")
-    elif sm and sm.get("reason") not in (None, "disabled"):
-        detail += (f"<br><strong>Strategy memory:</strong> kept {_h.escape(str(sm.get('llm_pick')))} "
-                   f"({_h.escape(str(sm.get('reason')))})")
-    return detail
+STEPS_OF_ANSWERING = {
+    "cache_check": "Look for an earlier answer", "classify": "Choose how to search", "structured_lookup": "Look in tables",
+    "retrieve": "Find passages", "enrich": "Look in the knowledge graph", "synthesize": "Write and check the answer"}
 
 
 async def _run_playground_with_deadline(query_id, coroutine, timeout):
@@ -738,7 +647,7 @@ async def _run_playground_with_deadline(query_id, coroutine, timeout):
         job = _playground_jobs.get(query_id)
         if job is not None and job.get("step") != "complete":  # What follows an answer can't take it back.
             job.update(step="error", result_html="", active_substep="",
-                       error=f"Query exceeded the {timeout}-second overall deadline while waiting for {job.get('step', 'processing')}. Retry or adjust the query/model limits.")
+                       error=f"The time limit of {timeout} seconds was reached at the step “{STEPS_OF_ANSWERING.get(job.get('step'), 'Start')}”. Try again, or raise the limit under Settings, System.")
 
 
 @router.post("/api/playground/start")
@@ -761,61 +670,6 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
     _playground_jobs[query_id] = {"step": "classify", "result_html": "", "error": "", "step_detail": "", "completed_steps": [], "active_substep": ""}
 
-    def _format_live_step(node_name, node_output, current_state):
-        """Generate live step detail HTML for the polling UI."""
-        import html as _h
-        output = dict(node_output) if isinstance(node_output, dict) else {}
-
-        if node_name == "classify":
-            return _format_classify_detail(output)
-        elif node_name == "retrieve":
-            rc = output.get("retrieved_chunks", [])
-            SYNTHETIC = {"map-reduce", "knowledge-graph", "metadata-context"}
-            regular = [c for c in rc if hasattr(c, 'metadata') and c.metadata.doc_id not in SYNTHETIC]
-            synthetic = [c for c in rc if hasattr(c, 'metadata') and c.metadata.doc_id in SYNTHETIC]
-
-            # Group regular chunks by document
-            from collections import OrderedDict
-            docs = OrderedDict()
-            for c in regular:
-                fn = c.metadata.filename
-                if fn not in docs:
-                    docs[fn] = []
-                docs[fn].append(c)
-
-            detail = f"<strong>Chunks retrieved:</strong> {len(regular)} from {len(docs)} documents"
-
-            # Each document as a collapsible section with its chunks
-            for fn, chunks_list in docs.items():
-                chunks_list.sort(key=lambda c: c.metadata.chunk_index)
-                top_score = max(c.score for c in chunks_list) if chunks_list else 0
-                tier = getattr(chunks_list[0].metadata, 'chunk_size_tier', '')
-                tier_label = f" [{tier}]" if tier else ''
-                header = f"{fn}{tier_label} — {len(chunks_list)} chunks, relevance: {top_score:.2f}"
-                chunks_html = ""
-                for c in chunks_list:
-                    snippet = _h.escape(c.text)
-                    page = f" ({page_label(c.metadata.page, c.metadata.page_end)})" if c.metadata.page else ""
-                    chunks_html += f'<div style="margin:0.3rem 0; padding:0.4rem 0.6rem; background:#1e293b; border-radius:4px; font-size:0.8rem;"><strong>Chunk {c.metadata.chunk_index}{page}</strong> <span style="opacity:0.6;">score: {c.score:.3f}</span><pre style="white-space:pre-wrap; margin:0.2rem 0 0 0; color:#e2e8f0;">{snippet}</pre></div>'
-                detail += f'<details style="margin-top:0.4rem;"><summary style="cursor:pointer; font-weight:600; font-size:0.9rem;">{_h.escape(header)}</summary>{chunks_html}</details>'
-
-            # Show map-reduce synthesis if present
-            mr_chunks = [c for c in synthetic if c.metadata.doc_id == "map-reduce"]
-            if mr_chunks:
-                mr_text = "\n\n".join(c.text for c in mr_chunks)
-                detail += f'<br><details open><summary style="cursor:pointer; font-weight:600;">Map-Reduce Extraction ({len(mr_text):,} chars)</summary><pre style="font-size:0.8rem; white-space:pre-wrap; max-height:500px; overflow-y:auto; background:#1e293b; color:#e2e8f0; padding:0.5rem; border-radius:4px;">{_h.escape(mr_text)}</pre></details>'
-            return detail
-        elif node_name == "enrich":
-            rc = output.get("retrieved_chunks", [])
-            kg = [c for c in rc if hasattr(c, 'metadata') and c.metadata.filename == 'knowledge_graph']
-            if kg:
-                kg_text = kg[0].text
-                return f'<details open><summary style="cursor:pointer; font-weight:600;">Knowledge Graph Context ({len(kg_text):,} chars)</summary><pre style="font-size:0.8rem; white-space:pre-wrap; max-height:500px; overflow-y:auto; background:#1e293b; color:#e2e8f0; padding:0.5rem; border-radius:4px;">{_h.escape(kg_text)}</pre></details>'
-            return "<em>No graph enrichment</em>"
-        elif node_name == "synthesize":
-            return "<strong>Generating answer...</strong>"
-        return ""
-
     inbound_headers = request.headers
     from src.generation.llm_client import resolve_llm_identity
     _llm_sid, _llm_aid = resolve_llm_identity(headers=inbound_headers, agent_id=play_user)
@@ -835,8 +689,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
         _session_cm = llm_session(session_id=_llm_sid, agent_id=_llm_aid)
         _session_cm.__enter__()
         try:
-            import time, html as html_mod
-            import asyncio as _asyncio
+            asked = time.time()
 
             # Check query cache first (unless skip_cache is set) — shared decision
             # (same embed -> lookup -> judge path the public query API uses).
@@ -862,68 +715,17 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                 from src.retrieval.models import Citation
                 cached_age = time.time() - cached.get("cached_at", 0)
                 if cached_age < 3600:
-                    age_str = f"{int(cached_age)}s ago"
+                    age_str = f"{int(cached_age)} seconds ago"
                 elif cached_age < 86400:
-                    age_str = f"{int(cached_age/3600)}h ago"
+                    age_str = f"{_count(int(cached_age / 3600), 'hour')} ago"
                 else:
-                    age_str = f"{int(cached_age/86400)}d ago"
-
-                confidence_pct = int(judgment.get("confidence", 0) * 100)
-                judge_reason = html_mod.escape(judgment.get("reason", ""))
+                    age_str = f"{_count(int(cached_age / 86400), 'day')} ago"
 
                 citations = cached.get("citations", [])
-                citations_html = "".join(_citation_html(c, i) for i, c in enumerate(citations, 1))
-                from src.figures.service import answer_images, preview_html
-                from src.figures.presentation import inline_images
-                images = await answer_images(question, citations, user_groups, store, answer_profile)
-                citations_html += preview_html(images)
-                illustrated = inline_images(cached['answer'], images, url_field="content_url")
-
-                result_html = f"""<div class="trace-panel">
-                <div class="trace-header">
-                    <span style="color:#16a34a; font-weight:600;">&#9889; Cache Hit</span>
-                    <span>Original query: <strong>{html_mod.escape(cached.get('cached_query', ''))}</strong></span>
-                    <span>Cached: <strong>{age_str}</strong></span>
-                    <span>Lookup: <strong>{cache_time}s</strong></span>
-                </div>
-                <div class="trace-step-wrap">
-                    <div class="trace-step" style="background:#16a34a; color:white;">
-                        <span>&#9889; Step 1 of 5: Check Cache — <strong>HIT</strong> (similarity ≥ 92%)</span>
-                        <span class="trace-time">{cache_time}s</span>
-                    </div>
-                    <div class="trace-detail expanded" style="padding:0.5rem 1rem; font-size:0.85rem; background:#f0fdf4; border-left:3px solid #16a34a;">
-                        <strong>LLM Judge:</strong> Applicable ({confidence_pct}% confidence)<br>
-                        <strong>Reason:</strong> {judge_reason}<br>
-                        <strong>Judge time:</strong> {judge_time}s
-                    </div>
-                </div>
-                <div class="trace-step-wrap">
-                    <div class="trace-step" style="opacity:0.4;">
-                        <span>&#9898; Step 2 of 5: Classify Query — skipped</span>
-                    </div>
-                </div>
-                <div class="trace-step-wrap">
-                    <div class="trace-step" style="opacity:0.4;">
-                        <span>&#9898; Step 3 of 5: Retrieve Documents — skipped</span>
-                    </div>
-                </div>
-                <div class="trace-step-wrap">
-                    <div class="trace-step" style="opacity:0.4;">
-                        <span>&#9898; Step 4 of 5: Knowledge Graph Enrichment — skipped</span>
-                    </div>
-                </div>
-                <div class="trace-step-wrap">
-                    <div class="trace-step" style="opacity:0.4;">
-                        <span>&#9898; Step 5 of 5: Generate Answer — skipped</span>
-                    </div>
-                </div>
-                </div>
-                <div class="result-card">
-                    <div class="result-meta">Groups: {escape_html(', '.join(user_groups))} | Source: Cache</div>
-                    <div class="result-answer">{escape_html(render_citations(illustrated, citations, local_links=True))}</div>
-                    <h3 style="margin-bottom:0.5rem; font-size:0.95rem;">Citations ({len(citations)})</h3>
-                    {citations_html or '<p>No citations.</p>'}
-                </div>"""
+                result_html, images = await _play_result(store, question, cached["answer"], citations, user_groups, [
+                    ("Taken from", f"an earlier answer, {age_str}"), ("That question was", cached.get("cached_query", "")),
+                    ("Why it fits", f"{judgment.get('reason') or 'It asks for the same'} ({int(judgment.get('confidence', 0) * 100)}% sure)"),
+                    ("Time", duration(cache_time + judge_time))], profile=answer_profile)
 
                 _playground_jobs[query_id] = {"step": "complete", "result_html": result_html, "error": ""}
                 span.cache_hit = True
@@ -963,20 +765,12 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                     if scope.warnings:
                         result['context'] = result.get('context','') + '\n\n' + '\n'.join(scope.warnings)
                 elapsed = round(time.time() - start_time, 1)
-                answer = result.get("context") or "No graph data available."
+                answer = result.get("context") or "The knowledge graph has nothing about this."
                 answers.made({"response_kind": "clarification" if clarification else "answer" if result.get("context")
                               else "insufficient_evidence"})
 
-                result_html = f"""<div class="trace-panel">
-                    <div class="trace-header">
-                        <span>Mode: <strong>Knowledge Graph Only</strong></span>
-                        <span>Total: <strong>{elapsed}s</strong></span>
-                    </div>
-                </div>
-                <div class="result-card">
-                    <div class="result-meta">Groups: {escape_html(', '.join(user_groups))} | Source: LightRAG</div>
-                    <div class="result-answer">{html_mod.escape(render_citations(answer, [], local_links=True))}</div>
-                </div>"""
+                result_html, _ = await _play_result(store, question, answer, None, user_groups,
+                                                    [("Taken from", "the knowledge graph"), ("Time", duration(elapsed))])
                 _playground_jobs[query_id] = {"step": "complete", "result_html": result_html, "error": ""}
                 return
 
@@ -1017,7 +811,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
             _STEP_ORDER = ["classify", "retrieve", "enrich", "merge", "synthesize"]
 
             steps_data = [{"step": "cache_check", "time": cache_time, "output": {"result": "miss"}}]
-            _playground_jobs[query_id]["completed_steps"].append({"step": "cache_check", "time": cache_time, "detail": f"<strong>Result:</strong> miss ({cache_time}s)"})
+            _playground_jobs[query_id]["completed_steps"].append({"step": "cache_check", "time": cache_time, "detail": _step_detail("cache_check", {})})
             step_start = time.time()
             # Seed from initial_state so base keys (question, user_groups, ...) are
             # present: astream(stream_mode="updates") only emits per-node output
@@ -1044,14 +838,10 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                         # its own step (displayed before Retrieve) when a trace is present.
                         if node_name == "retrieve" and output.get("structured_trace"):
                             st = output["structured_trace"]
-                            try:
-                                sl_detail = _format_structured_lookup(st)
-                            except Exception:
-                                sl_detail = "<em>(structured lookup render error)</em>"
                             steps_data.append({"step": "structured_lookup", "time": 0.0, "output": {"structured_trace": st}})
                             _playground_jobs[query_id]["completed_steps"].append(
-                                {"step": "structured_lookup", "time": 0.0, "detail": sl_detail})
-                        step_entry = {"step": node_name, "time": node_elapsed, "detail": _format_live_step(node_name, node_output, final_state)}
+                                {"step": "structured_lookup", "time": 0.0, "detail": _step_detail("structured_lookup", output)})
+                        step_entry = {"step": node_name, "time": node_elapsed, "detail": _step_detail(node_name, output)}
                         steps_data.append({"step": node_name, "time": node_elapsed, "output": output})
                         _playground_jobs[query_id]["completed_steps"].append(step_entry)
 
@@ -1077,7 +867,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                         _playground_jobs[query_id]["step"] = "synthesize"
                         _playground_jobs[query_id]["step_detail"] = ""
                     else:
-                        _playground_jobs[query_id]["step_detail"] = _format_live_step(node_name, node_output, final_state)
+                        _playground_jobs[query_id]["step_detail"] = _step_detail(node_name, output)
 
                     step_start = now
                     if isinstance(node_output, dict):
@@ -1089,7 +879,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
             from src.agent.synthesizer import synthesize_answer
             _playground_jobs[query_id]["step"] = "synthesize"
             synth_start = time.time()
-            _playground_jobs[query_id]["active_substep"] = f"Waiting for the model; each response has a {settings.vllm_request_timeout}-second total deadline."
+            _playground_jobs[query_id]["active_substep"] = f"waiting for the model, at most {duration(settings.vllm_request_timeout)} for each call"
             checked = await asyncio.to_thread(synthesize_answer, final_state)
             _playground_jobs[query_id]["active_substep"] = ""
             final_state.update(checked)
@@ -1099,108 +889,11 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                                "output": {"answer": answer, "citations": final_state["citations"]}})
             _playground_jobs[query_id]["completed_steps"].append(
                 {"step": "synthesize", "time": synth_elapsed,
-                 "detail": f"<strong>Answer length:</strong> {len(answer)} chars<br><strong>Citations:</strong> {len(final_state['citations'])}"})
+                 "detail": _step_detail("synthesize", {"answer": answer, "citations": final_state["citations"]})})
 
-            total_time = sum(s["time"] for s in steps_data)
+            total_time = time.time() - asked  # Some steps run side by side, so their sum is more.
             chunks = final_state.get("retrieved_chunks", [])
             query_type = str(final_state.get("query_type", "lookup"))
-
-            # Build trace with expandable step details
-            step_labels = {"cache_check": "Check Cache", "classify": "Classify Query", "structured_lookup": "Structured Lookup", "retrieve": "Retrieve Documents", "enrich": "Knowledge Graph", "synthesize": "Generate Answer"}
-
-            def format_step_detail(step_name, output):
-                """Format step output for display."""
-                if step_name == "cache_check":
-                    result = output.get("result", "miss")
-                    if result == "miss":
-                        return "<strong>Cache:</strong> No match found — running full pipeline"
-                    return f"<strong>Cache:</strong> {result}"
-                elif step_name == "structured_lookup":
-                    try:
-                        return _format_structured_lookup(output.get("structured_trace", {}))
-                    except Exception:
-                        return "<em>(structured lookup render error)</em>"
-                elif step_name == "classify":
-                    qt = output.get("query_type", "")
-                    subs = output.get("sub_tasks", [])
-                    detail = f"<strong>Query Type:</strong> {qt}<br>"
-                    if subs:
-                        detail += "<strong>Sub-tasks:</strong><ul>" + "".join(f"<li>{s}</li>" for s in subs) + "</ul>"
-                    sm = output.get("strategy_memory") or {}
-                    if sm.get("overrode"):
-                        detail += f"<br><strong>Strategy memory override:</strong> {sm.get('llm_pick')} &rarr; {sm.get('memory_best')} (n={sm.get('count')}, margin={sm.get('margin')})"
-                    return detail
-                elif step_name == "retrieve":
-                    rc = output.get("retrieved_chunks", [])
-                    SYNTHETIC = {"map-reduce", "knowledge-graph", "metadata-context"}
-                    regular = [c for c in rc if hasattr(c, 'metadata') and c.metadata.doc_id not in SYNTHETIC]
-                    synthetic = [c for c in rc if hasattr(c, 'metadata') and c.metadata.doc_id in SYNTHETIC]
-
-                    from collections import OrderedDict
-                    docs = OrderedDict()
-                    for c in regular:
-                        fn = c.metadata.filename
-                        if fn not in docs:
-                            docs[fn] = []
-                        docs[fn].append(c)
-
-                    detail = f"<strong>Chunks retrieved:</strong> {len(regular)} from {len(docs)} documents"
-
-                    for fn, chunks_list in docs.items():
-                        chunks_list.sort(key=lambda c: c.metadata.chunk_index)
-                        top_score = max(c.score for c in chunks_list) if chunks_list else 0
-                        tier = getattr(chunks_list[0].metadata, 'chunk_size_tier', '')
-                        tier_label = f" [{tier}]" if tier else ''
-                        header = f"{fn}{tier_label} — {len(chunks_list)} chunks, relevance: {top_score:.2f}"
-                        chunks_html = ""
-                        for c in chunks_list:
-                            snippet = html_mod.escape(c.text)
-                            page = f" ({page_label(c.metadata.page, c.metadata.page_end)})" if c.metadata.page else ""
-                            chunks_html += f'<div style="margin:0.3rem 0; padding:0.4rem 0.6rem; background:#1e293b; border-radius:4px; font-size:0.8rem;"><strong>Chunk {c.metadata.chunk_index}{page}</strong> <span style="opacity:0.6;">score: {c.score:.3f}</span><pre style="white-space:pre-wrap; margin:0.2rem 0 0 0; color:#e2e8f0;">{snippet}</pre></div>'
-                        detail += f'<details style="margin-top:0.4rem;"><summary style="cursor:pointer; font-weight:600; font-size:0.9rem;">{html_mod.escape(header)}</summary>{chunks_html}</details>'
-
-                    mr_chunks = [c for c in synthetic if c.metadata.doc_id == "map-reduce"]
-                    if mr_chunks:
-                        mr_text = "\n\n".join(c.text for c in mr_chunks)
-                        detail += f'<br><details open><summary style="cursor:pointer; font-weight:600;">Map-Reduce Extraction ({len(mr_text):,} chars)</summary><pre style="font-size:0.8rem; white-space:pre-wrap; max-height:500px; overflow-y:auto; background:#1e293b; color:#e2e8f0; padding:0.5rem; border-radius:4px;">{html_mod.escape(mr_text)}</pre></details>'
-                    return detail
-                elif step_name == "enrich":
-                    rc = output.get("retrieved_chunks", [])
-                    kg_chunks = [c for c in rc if (c.metadata.filename if hasattr(c, 'metadata') else '') == 'knowledge_graph']
-                    if kg_chunks:
-                        text = kg_chunks[0].text if hasattr(kg_chunks[0], 'text') else ''
-                        return f"<strong>Knowledge graph context added:</strong><pre style='font-size:0.8rem; white-space:pre-wrap;'>{html_mod.escape(text)}</pre>"
-                    return "<em>No knowledge graph enrichment applied</em>"
-                elif step_name == "evaluate":
-                    needs = output.get("needs_reretrieval", False)
-                    return f"<strong>Sufficient context:</strong> {'No — re-retrieving' if needs else 'Yes'}"
-                elif step_name == "synthesize":
-                    ans = output.get("answer", "")
-                    cits = output.get("citations", [])
-                    return f"<strong>Answer length:</strong> {len(ans)} chars<br><strong>Citations:</strong> {len(cits)}"
-                return f"<pre style='font-size:0.75rem;'>{html_mod.escape(str(output)[:500])}</pre>"
-
-            steps_html = ""
-            for i, s in enumerate(steps_data):
-                label = step_labels.get(s["step"], s["step"])
-                detail = format_step_detail(s["step"], s["output"])
-                step_id = f"step-detail-{query_id}-{i}"
-                steps_html += f"""<div class="trace-step-wrap">
-                    <div class="trace-step" onclick="document.getElementById('{step_id}').classList.toggle('expanded')" style="cursor:pointer;">
-                        <span>&#9989; Step {i+1} of {len(steps_data)}: {label} &#9660;</span>
-                        <span class="trace-time">{s['time']}s</span>
-                    </div>
-                    <div id="{step_id}" class="trace-detail">{detail}</div>
-                </div>"""
-
-            trace_html = f"""<div class="trace-panel">
-                <div class="trace-header">
-                    <span>Query Type: <strong>{query_type}</strong></span>
-                    <span>Chunks: <strong>{len(chunks)}</strong></span>
-                    <span>Total: <strong>{round(total_time, 1)}s</strong></span>
-                </div>
-                {steps_html}
-            </div>"""
 
             # Citations: use the synthesizer's list (final_state["citations"]) as the
             # single source of truth — it already dedupes by doc, looks up source_url,
@@ -1209,22 +902,10 @@ async def playground_start(request: Request, question: str = Form(""), play_user
             # `chunks` here (as this handler used to) dropped those SQL citations.
             citations = final_state.get("citations", [])
 
-            citations_html = "".join(_citation_html(c.model_dump(), i) for i, c in enumerate(citations, 1))
-            from src.figures.service import answer_images, preview_html
-            from src.figures.presentation import inline_images
-            images = await answer_images(question, citations, user_groups, store, answer_profile)
+            result_html, images = await _play_result(store, question, answer, citations, user_groups, [
+                ("Kind of question", KINDS.get(query_type, query_type)), ("Passages used", len(chunks)), ("Time", duration(total_time))],
+                warnings=final_state.get("warnings", []), steps=_playground_jobs[query_id]["completed_steps"], profile=answer_profile)
             answers.sent(citations, final_state.get("warnings", []), images)
-            citations_html += preview_html(images)
-            illustrated = inline_images(answer, images, url_field="content_url")
-
-            evidence_warnings = "".join(f'<p class="status-err">{html_mod.escape(w)}</p>' for w in final_state.get("warnings", []))
-            result_html = f"""{trace_html}{evidence_warnings}
-            <div class="result-card">
-                <div class="result-meta">Groups: {escape_html(', '.join(user_groups))}</div>
-                <div class="result-answer">{html_mod.escape(render_citations(illustrated, citations, local_links=True))}</div>
-                <h3 style="margin-bottom:0.5rem; font-size:0.95rem;">Citations ({len(citations)})</h3>
-                {citations_html or '<p>No citations.</p>'}
-            </div>"""
 
             _playground_jobs[query_id] = {"step": "complete", "result_html": result_html, "error": ""}
             span.strategy = query_type or ""
@@ -1447,49 +1128,16 @@ async def playground_query(question: str = Form(""), play_user: str = Form("mike
             )
             span.strategy = trace.query_type or result.query_type or ""
 
-            # Build trace timeline
-            step_labels = {
-                "classify": "Classify Query",
-                "retrieve": "Retrieve Documents",
-                "enrich": "Knowledge Graph",
-                "synthesize": "Generate Answer",
-            }
-            steps_html = ""
-            for s in trace.steps:
-                label = step_labels.get(s["step"], s["step"])
-                status_icon = "&#9989;" if s["status"] == "done" else "&#x1F504;"
-                steps_html += f'<div class="trace-step"><span>{status_icon} {label}</span><span class="trace-time">{s["time"]}s</span></div>'
-
-            trace_html = f"""
-            <div class="trace-panel">
-                <div class="trace-header">
-                    <span>Query Type: <strong>{trace.query_type or 'lookup'}</strong></span>
-                    <span>Chunks: <strong>{trace.chunks_retrieved}</strong></span>
-                    <span>Total: <strong>{trace.total_time}s</strong></span>
-                </div>
-                <div class="trace-steps">{steps_html}</div>
-            </div>"""
-
-            citations_html = "".join(_citation_html(c.model_dump(), i) for i, c in enumerate(result.citations, 1))
-            from src.figures.service import answer_images, preview_html
-            from src.figures.presentation import inline_images
-            images = await answer_images(question, result.citations, user_groups, store)
-            citations_html += preview_html(images)
-            illustrated = inline_images(result.answer, images, url_field="content_url")
-
-            return HTMLResponse(f"""
-            {trace_html}
-            <div class="result-card">
-                <div class="result-meta">Groups: {escape_html(', '.join(user_groups))}</div>
-                <div class="result-answer">{escape_html(render_citations(illustrated, result.citations, local_links=True))}</div>
-                <h3 style="margin-bottom:0.5rem; font-size:0.95rem;">Citations ({len(result.citations)})</h3>
-                {citations_html or '<p>No citations.</p>'}
-            </div>""")
+            shown, _ = await _play_result(store, question, result.answer, result.citations, user_groups, [
+                ("Kind of question", KINDS.get(span.strategy, span.strategy)), ("Passages used", trace.chunks_retrieved), ("Time", duration(trace.total_time))],
+                steps=[{"step": s["step"], "time": s["time"], "detail": ""} for s in trace.steps])
+            return HTMLResponse(shown)
         except Exception as e:
             span.status = "error"
             span.error = str(e)[:200]
             import traceback
-            return HTMLResponse(f'<div class="status-err">Error: {e}<br><pre style="font-size:0.75rem;">{traceback.format_exc()}</pre></div>')
+            logging.getLogger(__name__).exception("Playground question failed")
+            return HTMLResponse(_said(f"This went wrong: {e}", False))
 
 
 @router.post("/api/documents/upload")
@@ -1501,7 +1149,7 @@ async def bulk_upload(
     auto_categorize: str = Form(""),
     build_graph: str = Form(""),
 ):
-    groups = [g.strip() for g in acl_groups.split(",") if g.strip()]
+    groups = _names(acl_groups)
     do_auto_cat = auto_categorize == "true"
     do_build_graph = build_graph == "true"
 
@@ -1514,24 +1162,30 @@ async def bulk_upload(
     # Start the queue worker if not running
     await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
 
-    job_ids = []
+    names = []
     for file in files:
         tmp_path = await save_upload(file)
-
-        job_id = await ingest_queue.submit(
+        await ingest_queue.submit(
             get_metadata_store(), filename=file.filename, file_path=str(tmp_path), size=tmp_path.stat().st_size,
             acl_groups=groups, uploaded_by="admin",
             category=category, dataset_id=dataset_id,
             auto_categorize=do_auto_cat, build_graph=do_build_graph, inherited_groups=inherited,
         )
-        job_ids.append((file.filename, job_id))
+        names.append(file.filename or "")
+    return HTMLResponse(_part("uploaded.html", names=names))
 
-    results = "".join(
-        f'<div class="upload-result upload-ok">{escape_html(fname or "")} — queued (job {jid})</div>'
-        for fname, jid in job_ids
-    )
-    results += '<div style="margin-top:0.5rem;"><a href="/admin/queue">View Queue Status</a></div>'
-    return HTMLResponse(results)
+
+STEPS_OF_READING = {
+    "parsing": "Reading the file", "categorizing": "Finding a category", "extracting_metadata": "Finding dates, names and subjects",
+    "chunking": "Splitting into passages", "embedding": "Preparing the search", "storing": "Saving",
+    "extracting_entities": "Adding to the knowledge graph"}
+
+
+def _queue_context() -> dict:
+    # A website that is finished leaves the list after five minutes.
+    for done in [key for key, crawl in _active_crawls.items() if crawl["status"] == "complete" and time.time() - crawl["started_at"] > 300]:
+        del _active_crawls[done]
+    return {"jobs": ingest_queue.list_jobs(), "crawls": list(_active_crawls.values()), "steps": STEPS_OF_READING, "now": time.time()}
 
 
 @router.get("/queue", response_class=HTMLResponse)
@@ -1539,9 +1193,8 @@ async def queue_page(request: Request):
     redirect = _require_login(request)
     if redirect:
         return redirect
-    jobs = ingest_queue.list_jobs()
     broken_off = [u for u in await get_metadata_store().list_uploads() if u.state == "interrupted"]
-    return templates.TemplateResponse(request, "queue.html", {"jobs": jobs, "broken_off": broken_off})
+    return templates.TemplateResponse(request, "queue.html", {"broken_off": broken_off, **_queue_context()})
 
 
 @router.delete("/api/uploads/{job_id}")
@@ -1552,88 +1205,7 @@ async def dismiss_upload(job_id: str):
 
 @router.get("/api/queue/status")
 async def queue_status():
-    import time as _time
-
-    # Clean up completed crawls older than 5 minutes
-    stale = [cid for cid, c in _active_crawls.items()
-             if c["status"] == "complete" and _time.time() - c["started_at"] > 300]
-    for cid in stale:
-        del _active_crawls[cid]
-
-    # Active crawls section
-    crawl_html = ""
-    for cid, crawl in _active_crawls.items():
-        elapsed = int(_time.time() - crawl["started_at"])
-        if crawl["status"] == "crawling":
-            status = '<span style="color:#2563eb; font-weight:600;">Crawling</span>'
-            current = f' — {crawl.get("current_url", "")}'
-        elif crawl["status"] == "complete":
-            status = '<span class="status-ok">Complete</span>'
-            current = ""
-        else:
-            status = crawl["status"]
-            current = ""
-        crawl_html += f"""<tr>
-            <td><strong>{crawl['name']}</strong></td>
-            <td>{status}</td>
-            <td>{crawl['pages_found']} found / {crawl['pages_ingested']} ingested</td>
-            <td>{elapsed}s</td>
-        </tr>"""
-
-    if crawl_html:
-        crawl_html = f"""<h3 style="margin-bottom:0.5rem;">Active Crawls</h3>
-        <table style="margin-bottom:1.5rem;">
-            <thead><tr><th>Connector</th><th>Status</th><th>Progress</th><th>Time</th></tr></thead>
-            <tbody>{crawl_html}</tbody>
-        </table>"""
-
-    jobs = ingest_queue.list_jobs()
-    if not jobs and not crawl_html:
-        return HTMLResponse('<p>No ingestion jobs.</p>')
-    if not jobs:
-        return HTMLResponse(crawl_html + '<p>No ingestion jobs.</p>')
-
-    rows = ""
-    for job in jobs:
-        if job.step == "complete":
-            status = '<span class="status-ok">Complete</span>'
-        elif job.step == "failed":
-            status = '<span class="status-err">Failed</span>'
-        elif job.step == "queued":
-            status = "Queued"
-        else:
-            status = f'<span style="color: #2563eb; font-weight: 600;">{job.step}</span>'
-
-        elapsed = ""
-        if job.completed_at > 0:
-            elapsed = f"{job.completed_at - job.created_at:.1f}s"
-        elif job.step != "queued":
-            import time
-            elapsed = f"{time.time() - job.created_at:.0f}s..."
-
-        error_row = ""
-        if job.step == "failed":
-            error_row = f'<tr><td colspan="7" class="status-err" style="font-size:0.85rem;">{escape_html(job.error)}</td></tr>'
-
-        if job.step == 'complete':
-            kg_info = f"{job.entity_count} / {job.relationship_count}"
-        elif job.step == 'extracting_entities':
-            kg_info = f'<span style="color: #2563eb;">{job.entity_count} / {job.relationship_count}...</span>'
-        else:
-            kg_info = '-'
-
-        rows += f"""<tr>
-            <td>{escape_html(job.filename)}</td><td>{status}</td><td>{escape_html(job.progress)}</td>
-            <td>{escape_html(job.uploaded_by)}</td><td>{escape_html(job.category or '-')}</td>
-            <td>{job.chunk_count if job.chunk_count > 0 else '-'}</td>
-            <td>{kg_info}</td>
-            <td>{elapsed}</td>
-        </tr>{error_row}"""
-
-    return HTMLResponse(crawl_html + f"""<table>
-        <thead><tr><th>File</th><th>Status</th><th>Progress</th><th>Uploaded By</th><th>Category</th><th>Chunks</th><th>Entities / Rels</th><th>Time</th></tr></thead>
-        <tbody>{rows}</tbody>
-    </table>""")
+    return HTMLResponse(_part("queue_status.html", **_queue_context()))
 
 
 @router.get("/knowledge-graph", response_class=HTMLResponse)
@@ -1641,16 +1213,12 @@ async def knowledge_graph_page(request: Request):
     redirect = _require_login(request)
     if redirect:
         return redirect
-    # Load full graph for initial render (admin view) — prefer live in-memory graph
     store = get_metadata_store()
     from src.knowledge.graph_rag import load_graph_for_ui
     entities, relationships = await load_graph_for_ui()
-    apps = await store.list_datasets()
-    personas = await store.list_personas(active_only=True)
     return templates.TemplateResponse(request, "knowledge_graph.html", {
-        "entities": entities, "relationships": relationships, "datasets": apps,
-        "personas": personas,
-    })
+        "entities": entities, "relationships": relationships, "datasets": await store.list_datasets(),
+        "personas": await store.list_personas(active_only=True), "same": await store.list_merge_proposals()})
 
 
 @router.post("/api/knowledge-graph/rebuild")
@@ -1732,261 +1300,40 @@ async def knowledge_graph_filtered(groups: str = "", app_id: int = 0):
     return JSONResponse({"entities": filtered_entities, "relationships": filtered_rels})
 
 
-def _load_lightrag_graph():
-    """Load LightRAG graph data from GraphML file (runs in thread)."""
-    import re as re_mod
-    from pathlib import Path
-
-    entities = []
-    relationships = []
-    junk = {"entity_name", "source_entity", "target_entity", "entity_type"}
-
-    try:
-        graphml = Path("data/lightrag/graph_chunk_entity_relation.graphml")
-        if not graphml.exists():
-            return entities, relationships
-
-        content = graphml.read_text()
-
-        # Parse nodes: <node id="NAME">...<data key="d1">TYPE</data>...</node>
-        for match in re_mod.finditer(
-            r'<node id="([^"]+)"[^>]*>.*?<data key="d1">(.*?)</data>',
-            content, re_mod.DOTALL
-        ):
-            name = match.group(1)
-            etype = match.group(2).strip()
-            if name.lower() not in junk and etype not in ("UNKNOWN", "entity_type"):
-                entities.append({"name": name, "type": etype})
-
-        # Parse edges: <edge source="SRC" target="TGT">...<data key="d8">DESC</data>...</edge>
-        for match in re_mod.finditer(
-            r'<edge source="([^"]+)" target="([^"]+)"[^>]*>(.*?)</edge>',
-            content, re_mod.DOTALL
-        ):
-            src = match.group(1)
-            tgt = match.group(2)
-            desc_match = re_mod.search(r'<data key="d8">(.*?)</data>', match.group(3), re_mod.DOTALL)
-            desc = ""
-            if desc_match:
-                desc = desc_match.group(1).split("&lt;SEP&gt;")[0].split("<SEP>")[0].strip()[:120]
-            if src.lower() not in junk and tgt.lower() not in junk:
-                relationships.append({"source": src, "target": tgt, "label": desc})
-    except Exception:
-        pass
-    return entities, relationships
-
-
 @router.post("/api/knowledge-graph/merge/{proposal_id}/approve")
 async def approve_merge(proposal_id: int):
-    store = get_metadata_store()
-    await store.approve_merge(proposal_id)
-    return HTMLResponse('<td colspan="5" class="status-ok">Merged</td>')
+    await get_metadata_store().approve_merge(proposal_id)
+    return HTMLResponse(_part("decided.html", columns=5, text="Joined."))
 
 
 @router.post("/api/knowledge-graph/merge/{proposal_id}/reject")
 async def reject_merge(proposal_id: int):
-    store = get_metadata_store()
-    await store.reject_merge(proposal_id)
-    return HTMLResponse('<td colspan="5">Rejected</td>')
-
-
-@router.get("/api/knowledge-graph/graph-data")
-async def knowledge_graph_data(query: str = "", entity_type: str = "", entity_id: int = 0):
-    """Return graph data in Cytoscape.js format."""
-    from fastapi.responses import JSONResponse
-    store = get_metadata_store()
-
-    TYPE_COLORS = {
-        "person": "#2563eb", "organization": "#16a34a", "policy": "#dc2626",
-        "project": "#ea580c", "system": "#9333ea", "date": "#6b7280",
-        "location": "#0891b2", "document_section": "#ca8a04", "unknown": "#9ca3af",
-    }
-
-    nodes = {}
-    edges = []
-
-    if entity_id:
-        # Show focused entity + its neighbors
-        details = await store.get_entity_details(entity_id)
-        if details["entity"]:
-            ent = details["entity"]
-            nodes[ent["id"]] = {"name": ent["name"], "type": ent["type"], "mentions": len(details["mentions"])}
-            for r in details["relationships"]:
-                # Add related entity as node
-                related_entities = await store.search_entities(r["related_entity"], entity_type=r["entity_type"] or None)
-                if related_entities:
-                    rel_ent = related_entities[0]
-                    rel_details = await store.get_entity_details(rel_ent.id)
-                    nodes[rel_ent.id] = {"name": rel_ent.name, "type": rel_ent.entity_type, "mentions": len(rel_details["mentions"])}
-                    if r["direction"] == "outgoing":
-                        edges.append({"source": ent["id"], "target": rel_ent.id, "label": r["relationship_type"]})
-                    else:
-                        edges.append({"source": rel_ent.id, "target": ent["id"], "label": r["relationship_type"]})
-    elif query:
-        entities = await store.search_entities(query, entity_type=entity_type or None)
-        for ent in entities[:20]:
-            details = await store.get_entity_details(ent.id)
-            nodes[ent.id] = {"name": ent.name, "type": ent.entity_type, "mentions": len(details["mentions"])}
-            for r in details["relationships"]:
-                related = await store.search_entities(r["related_entity"], entity_type=r["entity_type"] or None)
-                if related:
-                    rel = related[0]
-                    rel_d = await store.get_entity_details(rel.id)
-                    nodes[rel.id] = {"name": rel.name, "type": rel.entity_type, "mentions": len(rel_d["mentions"])}
-                    if r["direction"] == "outgoing":
-                        edges.append({"source": ent.id, "target": rel.id, "label": r["relationship_type"]})
-                    else:
-                        edges.append({"source": rel.id, "target": ent.id, "label": r["relationship_type"]})
-    else:
-        # Show all entities
-        entities = await store.list_entities(entity_type=entity_type or None, limit=100)
-        for ent in entities:
-            details = await store.get_entity_details(ent.id)
-            nodes[ent.id] = {"name": ent.name, "type": ent.entity_type, "mentions": len(details["mentions"])}
-            for r in details["relationships"]:
-                related = await store.search_entities(r["related_entity"], entity_type=r["entity_type"] or None)
-                if related:
-                    rel = related[0]
-                    nodes[rel.id] = {"name": rel.name, "type": rel.entity_type, "mentions": 0}
-                    if r["direction"] == "outgoing":
-                        edges.append({"source": ent.id, "target": rel.id, "label": r["relationship_type"]})
-                    else:
-                        edges.append({"source": rel.id, "target": ent.id, "label": r["relationship_type"]})
-
-    # Build Cytoscape elements
-    elements = []
-    for nid, data in nodes.items():
-        size = max(20, min(60, 20 + data["mentions"] * 5))
-        elements.append({
-            "data": {
-                "id": str(nid), "entityId": nid, "label": data["name"],
-                "color": TYPE_COLORS.get(data["type"], "#9ca3af"), "size": size,
-            }
-        })
-
-    seen_edges = set()
-    for e in edges:
-        key = (e["source"], e["target"], e["label"])
-        if key not in seen_edges:
-            seen_edges.add(key)
-            elements.append({
-                "data": {"source": str(e["source"]), "target": str(e["target"]), "label": e["label"]}
-            })
-
-    return JSONResponse({"elements": elements})
-
-
-@router.get("/api/knowledge-graph/detail-json")
-async def knowledge_graph_detail_json(entity_id: int = 0):
-    from fastapi.responses import JSONResponse
-    store = get_metadata_store()
-    details = await store.get_entity_details(entity_id)
-    return JSONResponse(details)
-
-
-@router.post("/api/knowledge-graph/search")
-async def search_knowledge_graph_api(query: str = Form(""), entity_type: str = Form("")):
-    store = get_metadata_store()
-    entities = await store.search_entities(query, entity_type=entity_type or None)
-    rows = ""
-    for e in entities:
-        rows += f'<tr><td>{e.name}</td><td>{e.entity_type}</td><td>{e.first_seen_doc_id}</td><td><button hx-post="/admin/api/knowledge-graph/details" hx-vals=\'{{"entity_id": "{e.id}"}}\' hx-target="#kg-results" hx-swap="innerHTML">View</button></td></tr>'
-    if not rows:
-        return HTMLResponse(f'<p>No entities found matching "{query}".</p>')
-    return HTMLResponse(f'<table><thead><tr><th>Name</th><th>Type</th><th>First Seen In</th><th>Actions</th></tr></thead><tbody>{rows}</tbody></table>')
-
-
-@router.post("/api/knowledge-graph/details")
-async def knowledge_graph_details(entity_id: int = Form(0)):
-    store = get_metadata_store()
-    details = await store.get_entity_details(entity_id)
-    if not details["entity"]:
-        return HTMLResponse("<p>Entity not found.</p>")
-    entity = details["entity"]
-    html = f'<div class="result-card"><h2>{entity["name"]} <span class="result-meta">({entity["type"]})</span></h2>'
-    html += f'<h3>Mentioned in ({len(details["mentions"])} occurrences)</h3>'
-    if details["mentions"]:
-        html += '<table><thead><tr><th>Document</th><th>Chunk</th><th>Context</th></tr></thead><tbody>'
-        for m in details["mentions"]:
-            html += f'<tr><td>{m["doc_id"][:12]}...</td><td>{m["chunk_index"]}</td><td>{m["context_snippet"][:100]}</td></tr>'
-        html += '</tbody></table>'
-    html += f'<h3>Relationships ({len(details["relationships"])})</h3>'
-    if details["relationships"]:
-        html += '<table><thead><tr><th>Related Entity</th><th>Type</th><th>Relationship</th><th>Direction</th><th>Source Doc</th></tr></thead><tbody>'
-        for r in details["relationships"]:
-            html += f'<tr><td>{r["related_entity"]}</td><td>{r["entity_type"]}</td><td>{r["relationship_type"]}</td><td>{r["direction"]}</td><td>{r["doc_id"][:12]}...</td></tr>'
-        html += '</tbody></table>'
-    else:
-        html += '<p>No relationships found.</p>'
-    html += '<br><button onclick="window.location.href=\'/admin/knowledge-graph\'">Back to list</button></div>'
-    return HTMLResponse(html)
+    await get_metadata_store().reject_merge(proposal_id)
+    return HTMLResponse(_part("decided.html", columns=5, text="Left apart."))
 
 
 # ---- Access control (ACL groups + playground personas) ----
 
-def _escape_html(s: str) -> str:
-    import html as _html
-    return _html.escape(str(s or ""), quote=True)
+async def _acl_group_html(store, group, *, editing=False) -> str:
+    if not group:
+        return "<tr><td colspan='6'>This group is no longer there. Reload the page.</td></tr>"
+    count = 0 if editing else (await store.document_acl_group_usage()).get(group.name, 0)
+    return _part("acl_group.html", group=group, count=count, editing=editing)
 
 
-def _acl_group_row_html(group, usage: dict | None = None) -> str:
-    usage = usage or {}
-    count = usage.get(group.name, 0)
-    active_badge = "Yes" if group.active else "No"
-    name = _escape_html(group.name)
-    display = _escape_html(group.display_name or group.name)
-    desc = _escape_html(group.description or "")
-    toggle_label = "Deactivate" if group.active else "Activate"
-    toggle_val = "false" if group.active else "true"
-    row_class = "" if group.active else ' class="inactive-row"'
-    return f"""<tr id="acl-row-{name}"{row_class}>
-        <td><code>{name}</code></td>
-        <td>{display}</td>
-        <td>{desc}</td>
-        <td>{count}</td>
-        <td>{active_badge}</td>
-        <td>
-            <button class="small" hx-get="/admin/api/acl-groups/{name}/edit" hx-target="#acl-row-{name}" hx-swap="outerHTML">Edit</button>
-            <button class="small secondary" hx-post="/admin/api/acl-groups/{name}/active" hx-vals='{{"active": "{toggle_val}"}}' hx-target="#acl-row-{name}" hx-swap="outerHTML">{toggle_label}</button>
-        </td>
-    </tr>"""
+async def _acl_groups_html(store) -> str:
+    return _part("acl_groups.html", swapped=True, acl_groups=await store.list_acl_groups(active_only=False),
+                 acl_usage=await store.document_acl_group_usage())
 
 
-def _persona_row_html(persona, all_group_names: list[str] | None = None) -> str:
-    del all_group_names  # reserved for edit form
-    name = _escape_html(persona.name)
-    display = _escape_html(persona.display_name or persona.name)
-    role = _escape_html(persona.role or "")
-    groups = _escape_html(", ".join(persona.groups or []))
-    active_badge = "Yes" if persona.active else "No"
-    toggle_label = "Deactivate" if persona.active else "Activate"
-    toggle_val = "false" if persona.active else "true"
-    row_class = "" if persona.active else ' class="inactive-row"'
-    return f"""<tr id="persona-row-{name}"{row_class}>
-        <td>{display}</td>
-        <td><code>{name}</code></td>
-        <td>{role}</td>
-        <td>{groups}</td>
-        <td>{active_badge}</td>
-        <td>
-            <button class="small" hx-get="/admin/api/personas/{name}/edit" hx-target="#persona-row-{name}" hx-swap="outerHTML">Edit</button>
-            <button class="small secondary" hx-post="/admin/api/personas/{name}/active" hx-vals='{{"active": "{toggle_val}"}}' hx-target="#persona-row-{name}" hx-swap="outerHTML">{toggle_label}</button>
-            <button class="small danger" hx-delete="/admin/api/personas/{name}" hx-confirm="Delete persona '{name}'?" hx-target="#persona-row-{name}" hx-swap="outerHTML">Delete</button>
-        </td>
-    </tr>"""
+def _persona_html(persona, **editing) -> str:
+    if not persona:
+        return "<tr><td colspan='6'>This test person is no longer there. Reload the page.</td></tr>"
+    return _part("persona.html", persona=persona, **({"editing": False} | editing))
 
 
-def _group_checkboxes_html(selected: list[str], all_names: list[str], field_name: str = "groups") -> str:
-    selected_set = set(selected or [])
-    if not all_names:
-        return '<span class="section-desc">No ACL groups registered yet.</span>'
-    boxes = []
-    for g in all_names:
-        checked = " checked" if g in selected_set else ""
-        boxes.append(
-            f'<label class="checkbox-chip"><input type="checkbox" name="{field_name}" value="{_escape_html(g)}"{checked}> {_escape_html(g)}</label>'
-        )
-    return f'<div class="checkbox-grid">{"".join(boxes)}</div>'
+async def _personas_html(store) -> str:
+    return _part("personas.html", swapped=True, personas=await store.list_personas(active_only=False))
 
 
 @router.post("/api/acl-groups/add")
@@ -1998,57 +1345,27 @@ async def acl_group_add(
     store = get_metadata_store()
     name = name.strip()
     if not name:
-        return HTMLResponse('<span class="status-err">Group name is required.</span>')
-    existing = await store.get_acl_group(name)
-    if existing:
-        return HTMLResponse(f'<span class="status-err">Group "{_escape_html(name)}" already exists.</span>')
-    group = await store.add_acl_group(
+        return HTMLResponse(_said("The group needs a name.", False))
+    if await store.get_acl_group(name):
+        return HTMLResponse(_said(f'There already is a group "{name}".', False))
+    await store.add_acl_group(
         name=name,
         display_name=display_name.strip() or name,
         description=description.strip(),
     )
-    usage = await store.document_acl_group_usage()
-    row = _acl_group_row_html(group, usage)
-    return HTMLResponse(
-        f'<span class="status-ok">Group "{_escape_html(name)}" created.</span>'
-        f'<script>document.getElementById("acl-groups-body")?.insertAdjacentHTML("beforeend", {_json_attr(row)});</script>'
-    )
-
-
-def _json_attr(s: str) -> str:
-    return json.dumps(s)
+    return HTMLResponse(_said(f'Group "{name}" created.') + await _acl_groups_html(store))
 
 
 @router.get("/api/acl-groups/{name}/edit")
 async def acl_group_edit_form(name: str):
     store = get_metadata_store()
-    group = await store.get_acl_group(name)
-    if not group:
-        return HTMLResponse("<tr><td colspan='6'>Group not found</td></tr>")
-    n = _escape_html(group.name)
-    return HTMLResponse(f"""<tr id="acl-row-{n}">
-        <form hx-post="/admin/api/acl-groups/{n}/update" hx-target="#acl-row-{n}" hx-swap="outerHTML">
-        <td><code>{n}</code></td>
-        <td><input type="text" name="display_name" value="{_escape_html(group.display_name)}" style="width:100%;"></td>
-        <td><input type="text" name="description" value="{_escape_html(group.description)}" style="width:100%;"></td>
-        <td>—</td>
-        <td>{'Yes' if group.active else 'No'}</td>
-        <td>
-            <button type="submit" class="small">Save</button>
-            <button type="button" class="small secondary" hx-get="/admin/api/acl-groups/{n}/row" hx-target="#acl-row-{n}" hx-swap="outerHTML">Cancel</button>
-        </td>
-        </form>
-    </tr>""")
+    return HTMLResponse(await _acl_group_html(store, await store.get_acl_group(name), editing=True))
 
 
 @router.get("/api/acl-groups/{name}/row")
 async def acl_group_row(name: str):
     store = get_metadata_store()
-    group = await store.get_acl_group(name)
-    if not group:
-        return HTMLResponse("")
-    usage = await store.document_acl_group_usage()
-    return HTMLResponse(_acl_group_row_html(group, usage))
+    return HTMLResponse(await _acl_group_html(store, await store.get_acl_group(name)))
 
 
 @router.post("/api/acl-groups/{name}/update")
@@ -2063,21 +1380,13 @@ async def acl_group_update(
         display_name=display_name.strip(),
         description=description.strip(),
     )
-    if not group:
-        return HTMLResponse("<tr><td colspan='6'>Group not found</td></tr>")
-    usage = await store.document_acl_group_usage()
-    return HTMLResponse(_acl_group_row_html(group, usage))
+    return HTMLResponse(await _acl_group_html(store, group))
 
 
 @router.post("/api/acl-groups/{name}/active")
 async def acl_group_set_active(name: str, active: str = Form("true")):
     store = get_metadata_store()
-    is_active = str(active).strip().lower() in ("true", "1", "on", "yes")
-    group = await store.set_acl_group_active(name, is_active)
-    if not group:
-        return HTMLResponse("<tr><td colspan='6'>Group not found</td></tr>")
-    usage = await store.document_acl_group_usage()
-    return HTMLResponse(_acl_group_row_html(group, usage))
+    return HTMLResponse(await _acl_group_html(store, await store.set_acl_group_active(name, _is_on(active))))
 
 
 @router.post("/api/acl-groups/discover")
@@ -2086,7 +1395,7 @@ async def acl_group_discover():
     store = get_metadata_store()
     orphans = await store.discover_orphan_acl_groups()
     if not orphans:
-        return HTMLResponse('<span class="status-ok">No unregistered groups found on documents.</span>')
+        return HTMLResponse(_said("All groups of the documents are in the list."))
     added = []
     for name in orphans:
         g = await store.add_acl_group(
@@ -2096,102 +1405,18 @@ async def acl_group_discover():
         )
         if g:
             added.append(name)
-    usage = await store.document_acl_group_usage()
-    groups = await store.list_acl_groups(active_only=False)
-    rows = "".join(_acl_group_row_html(g, usage) for g in groups)
-    msg = (
-        f'<span class="status-ok">Registered {len(added)} group(s): '
-        f'{", ".join(_escape_html(a) for a in added)}.</span>'
-    )
-    return HTMLResponse(
-        msg + f'<tbody id="acl-groups-body" hx-swap-oob="true">{rows}</tbody>'
-    )
+    return HTMLResponse(_said(f"Added: {', '.join(added)}.") + await _acl_groups_html(store))
 
 
 # ---- API applications & keys (service credentials) ----
 
-def _api_key_row_html(key) -> str:
-    kid = key.id
-    prefix = _escape_html(key.key_prefix or "")
-    label = _escape_html(key.label or "")
-    created = key.created_at.strftime("%Y-%m-%d") if key.created_at else ""
-    last = key.last_used_at.strftime("%Y-%m-%d %H:%M") if key.last_used_at else "—"
-    revoked = key.revoked_at is not None or not key.active
-    status = "Revoked" if revoked else "Active"
-    row_class = ' class="inactive-row"' if revoked else ""
-    actions = ""
-    if not revoked:
-        actions = (
-            f'<button class="small danger" hx-post="/admin/api/api-keys/{kid}/revoke" '
-            f'hx-confirm="Revoke this key? Clients using it will fail immediately." '
-            f'hx-target="#api-key-row-{kid}" hx-swap="outerHTML">Revoke</button>'
-        )
-    return f"""<tr id="api-key-row-{kid}"{row_class}>
-        <td><code>{prefix}</code></td>
-        <td>{label}</td>
-        <td>{status}</td>
-        <td>{created}</td>
-        <td>{last}</td>
-        <td>{actions}</td>
-    </tr>"""
-
-
-def _api_app_block_html(app, keys: list) -> str:
-    aid = app.id
-    name = _escape_html(app.name)
-    display = _escape_html(app.display_name or app.name)
-    desc = _escape_html(app.description or "")
-    active = "Yes" if app.active else "No"
-    row_class = "" if app.active else ' class="inactive-row"'
-    toggle_label = "Deactivate" if app.active else "Activate"
-    toggle_val = "false" if app.active else "true"
-    key_rows = "".join(_api_key_row_html(k) for k in keys) or (
-        '<tr><td colspan="6" class="section-desc">No keys yet.</td></tr>'
-    )
-    return f"""<div class="api-app-card" id="api-app-{aid}"{row_class}>
-      <div class="api-app-head">
-        <div>
-          <strong>{display}</strong>
-          <code style="margin-left:0.5rem;">{name}</code>
-          <span class="section-desc" style="margin-left:0.5rem;">Active: {active}</span>
-          <p class="section-desc" style="margin:0.25rem 0 0;">{desc}</p>
-        </div>
-        <div>
-          <button class="small secondary" hx-post="/admin/api/api-apps/{aid}/active"
-            hx-vals='{{"active": "{toggle_val}"}}' hx-target="#api-apps-panel" hx-swap="innerHTML">{toggle_label}</button>
-          <button class="small danger" hx-delete="/admin/api/api-apps/{aid}"
-            hx-confirm="Delete application '{name}' and all its keys?"
-            hx-target="#api-apps-panel" hx-swap="innerHTML">Delete</button>
-        </div>
-      </div>
-      <table>
-        <thead>
-          <tr><th>Prefix</th><th>Label</th><th>Status</th><th>Created</th><th>Last used</th><th></th></tr>
-        </thead>
-        <tbody id="api-keys-body-{aid}">{key_rows}</tbody>
-      </table>
-      <form hx-post="/admin/api/api-apps/{aid}/keys" hx-target="#api-key-create-status-{aid}" hx-swap="innerHTML"
-            style="margin-top:0.75rem;display:flex;gap:0.5rem;align-items:flex-end;flex-wrap:wrap;">
-        <div class="form-group" style="margin:0;">
-          <label>Key label</label>
-          <input type="text" name="label" placeholder="e.g. prod, staging">
-        </div>
-        <button type="submit">Generate key</button>
-        <span id="api-key-create-status-{aid}"></span>
-      </form>
-    </div>"""
-
-
-async def _api_apps_panel_html() -> str:
-    store = get_metadata_store()
+async def _api_apps_context(store) -> dict:
     apps = await store.list_api_applications(active_only=False)
-    if not apps:
-        return '<p class="section-desc">No applications yet. Create one below.</p>'
-    blocks = []
-    for app in apps:
-        keys = await store.list_api_keys_for_app(app.id, include_revoked=True)
-        blocks.append(_api_app_block_html(app, keys))
-    return "\n".join(blocks)
+    return {"api_apps": apps, "api_keys_by_app": {app.id: await store.list_api_keys_for_app(app.id, include_revoked=True) for app in apps}}
+
+
+async def _api_apps_panel_html(**how) -> str:
+    return _part("api_apps.html", **await _api_apps_context(get_metadata_store()), **how)
 
 
 @router.post("/api/api-apps/add")
@@ -2203,29 +1428,21 @@ async def api_app_add(
     store = get_metadata_store()
     name = name.strip()
     if not name:
-        return HTMLResponse('<span class="status-err">Application name is required.</span>')
+        return HTMLResponse(_said("The program needs a short name.", False))
     app = await store.add_api_application(
         name=name, display_name=display_name.strip(), description=description.strip()
     )
     if not app:
-        return HTMLResponse(
-            f'<span class="status-err">Application "{_escape_html(name)}" already exists '
-            f'(or invalid name).</span>'
-        )
+        return HTMLResponse(_said(f'Application "{name}" already exists, or its name has characters that aren\'t allowed.', False))
     from src.auth.api_key import reload_api_key_cache
     await reload_api_key_cache(store)
-    panel = await _api_apps_panel_html()
-    return HTMLResponse(
-        f'<span class="status-ok">Application "{_escape_html(app.name)}" created.</span>'
-        f'<div id="api-apps-panel" hx-swap-oob="true">{panel}</div>'
-    )
+    return HTMLResponse(_said(f'Application "{app.name}" created.') + await _api_apps_panel_html(swapped=True))
 
 
 @router.post("/api/api-apps/{app_id}/active")
 async def api_app_set_active(app_id: int, active: str = Form("true")):
     store = get_metadata_store()
-    val = str(active).lower() in ("true", "1", "yes", "on")
-    await store.update_api_application(app_id, active=val)
+    await store.update_api_application(app_id, active=_is_on(active))
     from src.auth.api_key import reload_api_key_cache
     await reload_api_key_cache(store)
     return HTMLResponse(await _api_apps_panel_html())
@@ -2245,10 +1462,10 @@ async def api_app_create_key(app_id: int, label: str = Form("")):
     store = get_metadata_store()
     app = await store.get_api_application(app_id)
     if not app:
-        return HTMLResponse('<span class="status-err">Application not found.</span>')
+        return HTMLResponse(_said("This program is no longer there. Reload the page.", False))
     from src.auth.api_key import generate_api_key, hash_api_key, key_prefix, reload_api_key_cache
     secret = generate_api_key()
-    rec = await store.add_api_key_record(
+    await store.add_api_key_record(
         application_id=app_id,
         key_hash=hash_api_key(secret),
         key_prefix=key_prefix(secret),
@@ -2256,14 +1473,8 @@ async def api_app_create_key(app_id: int, label: str = Form("")):
     )
     await reload_api_key_cache(store)
     keys = await store.list_api_keys_for_app(app_id, include_revoked=True)
-    rows = "".join(_api_key_row_html(k) for k in keys)
-    # Full secret shown once; refresh key table via OOB
-    return HTMLResponse(
-        f'<div class="status-ok" style="display:block;margin:0.5rem 0;">'
-        f'New key created — copy it now; it will not be shown again.<br>'
-        f'<code style="user-select:all;word-break:break-all;">{_escape_html(secret)}</code></div>'
-        f'<tbody id="api-keys-body-{app_id}" hx-swap-oob="innerHTML">{rows}</tbody>'
-    )
+    # The key itself is only shown here. The list of keys is brought up to date beside it.
+    return HTMLResponse(_part("api_key_new.html", secret=secret) + _part("api_keys.html", app=app, keys=keys, swapped=True))
 
 
 @router.post("/api/api-keys/{key_id}/revoke")
@@ -2273,8 +1484,15 @@ async def api_key_revoke(key_id: int):
     from src.auth.api_key import reload_api_key_cache
     await reload_api_key_cache(store)
     if not rec:
-        return HTMLResponse('<span class="status-err">Key not found.</span>')
-    return HTMLResponse(_api_key_row_html(rec))
+        return HTMLResponse("<tr><td colspan='6'>This key is no longer there. Reload the page.</td></tr>")
+    return HTMLResponse(_part("api_key.html", key=rec))
+
+
+def _chosen_groups(groups, extra_groups: str) -> list[str]:
+    """The ticked groups, a list or one text depending on their number, and those that were typed."""
+    if isinstance(groups, str):
+        groups = [groups] if groups else []
+    return list(dict.fromkeys([*groups, *(g.strip() for g in extra_groups.split(",") if g.strip())]))
 
 
 @router.post("/api/personas/add")
@@ -2288,67 +1506,33 @@ async def persona_add(
     store = get_metadata_store()
     name = name.strip()
     if not name:
-        return HTMLResponse('<span class="status-err">Persona username is required.</span>')
+        return HTMLResponse(_said("The test person needs a name.", False))
     if await store.get_persona(name.strip().lower().replace(" ", "_")):
-        return HTMLResponse(f'<span class="status-err">Persona "{_escape_html(name)}" already exists.</span>')
-    # Form may send groups as list or single string depending on count
-    if isinstance(groups, str):
-        groups = [groups] if groups else []
-    extras = [g.strip() for g in extra_groups.split(",") if g.strip()]
-    merged = list(dict.fromkeys(list(groups) + extras))
+        return HTMLResponse(_said(f'There already is a test person "{name}".', False))
     persona = await store.add_persona(
         name=name,
         display_name=display_name.strip() or name,
         role=role.strip(),
-        groups=merged,
+        groups=_chosen_groups(groups, extra_groups),
         sort_order=100,
     )
     if not persona:
-        return HTMLResponse(f'<span class="status-err">Could not create persona "{_escape_html(name)}".</span>')
-    row = _persona_row_html(persona)
-    return HTMLResponse(
-        f'<span class="status-ok">Persona "{_escape_html(persona.name)}" created.</span>'
-        f'<script>document.getElementById("personas-body")?.insertAdjacentHTML("beforeend", {_json_attr(row)});</script>'
-    )
+        return HTMLResponse(_said(f'The test person "{name}" could not be added.', False))
+    return HTMLResponse(_said(f'Test person "{persona.name}" created.') + await _personas_html(store))
 
 
 @router.get("/api/personas/{name}/edit")
 async def persona_edit_form(name: str):
     store = get_metadata_store()
     persona = await store.get_persona(name)
-    if not persona:
-        return HTMLResponse("<tr><td colspan='6'>Persona not found</td></tr>")
-    all_names = await store.get_acl_group_names()
-    # Include any groups the persona has that aren't registered
-    for g in persona.groups or []:
-        if g not in all_names:
-            all_names.append(g)
-    n = _escape_html(persona.name)
-    checks = _group_checkboxes_html(persona.groups or [], all_names)
-    return HTMLResponse(f"""<tr id="persona-row-{n}">
-        <form hx-post="/admin/api/personas/{n}/update" hx-target="#persona-row-{n}" hx-swap="outerHTML">
-        <td><input type="text" name="display_name" value="{_escape_html(persona.display_name)}" style="width:100%;"></td>
-        <td><code>{n}</code></td>
-        <td><input type="text" name="role" value="{_escape_html(persona.role)}" style="width:100%;"></td>
-        <td>{checks}
-            <input type="text" name="extra_groups" placeholder="extra groups (comma-separated)" style="width:100%;margin-top:0.35rem;">
-        </td>
-        <td>{'Yes' if persona.active else 'No'}</td>
-        <td>
-            <button type="submit" class="small">Save</button>
-            <button type="button" class="small secondary" hx-get="/admin/api/personas/{n}/row" hx-target="#persona-row-{n}" hx-swap="outerHTML">Cancel</button>
-        </td>
-        </form>
-    </tr>""")
+    # The person may have groups that aren't in the list.
+    names = list(dict.fromkeys([*await store.get_acl_group_names(), *(persona.groups or [])])) if persona else []
+    return HTMLResponse(_persona_html(persona, editing=True, all_group_names=names, chosen_groups=persona.groups if persona else []))
 
 
 @router.get("/api/personas/{name}/row")
 async def persona_row(name: str):
-    store = get_metadata_store()
-    persona = await store.get_persona(name)
-    if not persona:
-        return HTMLResponse("")
-    return HTMLResponse(_persona_row_html(persona))
+    return HTMLResponse(_persona_html(await get_metadata_store().get_persona(name)))
 
 
 @router.post("/api/personas/{name}/update")
@@ -2359,30 +1543,17 @@ async def persona_update(
     groups: list[str] = Form(default=[]),
     extra_groups: str = Form(""),
 ):
-    store = get_metadata_store()
-    if isinstance(groups, str):
-        groups = [groups] if groups else []
-    extras = [g.strip() for g in extra_groups.split(",") if g.strip()]
-    merged = list(dict.fromkeys(list(groups) + extras))
-    persona = await store.update_persona(
+    return HTMLResponse(_persona_html(await get_metadata_store().update_persona(
         name,
         display_name=display_name.strip() or name,
         role=role.strip(),
-        groups=merged,
-    )
-    if not persona:
-        return HTMLResponse("<tr><td colspan='6'>Persona not found</td></tr>")
-    return HTMLResponse(_persona_row_html(persona))
+        groups=_chosen_groups(groups, extra_groups),
+    )))
 
 
 @router.post("/api/personas/{name}/active")
 async def persona_set_active(name: str, active: str = Form("true")):
-    store = get_metadata_store()
-    is_active = str(active).strip().lower() in ("true", "1", "on", "yes")
-    persona = await store.set_persona_active(name, is_active)
-    if not persona:
-        return HTMLResponse("<tr><td colspan='6'>Persona not found</td></tr>")
-    return HTMLResponse(_persona_row_html(persona))
+    return HTMLResponse(_persona_html(await get_metadata_store().set_persona_active(name, _is_on(active))))
 
 
 @router.delete("/api/personas/{name}")
@@ -2398,10 +1569,10 @@ async def persona_cover_uncovered(persona: str = Form("alice")):
     store = get_metadata_store()
     uncovered = await store.uncovered_document_groups()
     if not uncovered:
-        return HTMLResponse('<span class="status-ok">All document groups are covered by at least one persona.</span>')
+        return HTMLResponse(_said("Every group of the documents has a test person."))
     target = await store.get_persona(persona)
     if not target:
-        return HTMLResponse(f'<span class="status-err">Persona "{_escape_html(persona)}" not found.</span>')
+        return HTMLResponse(_said(f'There is no test person "{persona}".', False))
     merged = list(dict.fromkeys(list(target.groups or []) + uncovered))
     await store.update_persona(target.name, groups=merged)
     # Also register any orphan groups so checkboxes stay complete
@@ -2409,10 +1580,7 @@ async def persona_cover_uncovered(persona: str = Form("alice")):
         if not await store.get_acl_group(g):
             await store.add_acl_group(name=g, display_name=g.replace("_", " ").title(),
                                      description="Added while covering persona gaps")
-    return HTMLResponse(
-        f'<span class="status-ok">Added {len(uncovered)} group(s) to {_escape_html(target.name)}: '
-        f'{", ".join(_escape_html(g) for g in uncovered)}. Reload to refresh tables.</span>'
-    )
+    return HTMLResponse(_said(f"{target.name} now has {', '.join(uncovered)} too.") + await _personas_html(store) + await _acl_groups_html(store))
 
 
 @router.get("/settings")
@@ -2452,10 +1620,6 @@ async def settings_section_page(request: Request, section: str):
         usage = await store.document_acl_group_usage()
         orphans = await store.discover_orphan_acl_groups()
         uncovered = await store.uncovered_document_groups()
-        api_apps = await store.list_api_applications(active_only=False)
-        api_keys_by_app: dict[int, list] = {}
-        for app in api_apps:
-            api_keys_by_app[app.id] = await store.list_api_keys_for_app(app.id, include_revoked=True)
         ctx.update({
             "acl_groups": groups,
             "personas": personas,
@@ -2463,8 +1627,7 @@ async def settings_section_page(request: Request, section: str):
             "orphan_groups": orphans,
             "uncovered_groups": uncovered,
             "all_group_names": [g.name for g in groups if g.active],
-            "api_apps": api_apps,
-            "api_keys_by_app": api_keys_by_app,
+            **await _api_apps_context(store),
         })
     return templates.TemplateResponse(request, f"settings_{section.replace('-', '_')}.html", ctx)
 
@@ -2486,9 +1649,9 @@ async def save_settings(request: Request):
     except ValidationError as exc:
         # Do not include invalid submitted values, which may be credentials.
         fields = ", ".join(sorted({str(e["loc"][0]) for e in exc.errors()}))
-        return HTMLResponse(f'<div class="status-err" role="alert">Invalid settings: {_escape_html(fields)}. Check the field type and limits.</div>', status_code=422)
+        return HTMLResponse(_said(f"Not saved. Check the value of: {fields}.", False), status_code=422)
     except ValueError as exc:
-        return HTMLResponse(f'<div class="status-err" role="alert">{_escape_html(str(exc))}</div>', status_code=422)
+        return HTMLResponse(_said(str(exc), False), status_code=422)
     pending = [k for k in RESTART_FIELDS if values[k] != getattr(settings, k)]
     persist_settings(values)
     apply_live(values)
@@ -2500,126 +1663,65 @@ async def save_settings(request: Request):
     overrides = diagram_environment_values()
     if overrides:
         note += " Environment values override the saved diagram fallbacks: " + ", ".join(sorted(k.upper() for k in overrides)) + "."
-    return HTMLResponse('<div class="status-ok" role="status">Settings saved.' + _escape_html(note) + '</div>')
+    return HTMLResponse(_said("Settings saved." + note))
 
 
 @router.get("/api/settings/embedding-status")
 async def embedding_status():
     from src.ingestion.embedding_isolation import embedding_worker_status
     status = embedding_worker_status()
-    last = status["last_request"]
-    text = (f"Worker: {status['state']}. Available thread configuration: "
-            f"{status['effective_threads']} CPU / {status['effective_interop_threads']} inter-op.")
-    if last:
-        text += (f" Last successful request: {last['passages']} passages, batch {last['batch_size']}, "
-                 f"{last['threads']} CPU / {last['interop']} inter-op threads; "
-                 f"{last['seconds']} seconds, {last['passages_per_second']} passages/sec. "
-                 f"Queue wait: {last['queue_seconds']} seconds. "
-                 + ("Reused warm model." if last['reused'] else "Included cold model loading."))
-        if last.get('requested_batch_size', last['batch_size']) != last['batch_size']:
-            text += f" Automatic memory limit: requested batch {last['requested_batch_size']}, effective batch {last['batch_size']}."
-        if last.get('memory_retries'):
-            text += f" Recovered after {last['memory_retries']} memory retry/retries."
-    return HTMLResponse('<p role="status">' + _escape_html(text) + '</p>')
+    return HTMLResponse(_part("embedding_status.html", status=status, last=status["last_request"]))
+
+
+async def _model_choice(field: str, url: str, key: str, chosen: str) -> HTMLResponse:
+    """The models of a server to choose from. The current one always stays chosen."""
+    import requests as req
+    models, problem = [], ""
+    try:
+        resp = await asyncio.to_thread(req.get, f"{url}/models", headers={"Authorization": f"Bearer {key}"} if key else {}, timeout=10, verify=settings.ssl_verify)
+        models = [m["id"] for m in resp.json().get("data", [])]
+        problem = "" if models else "This server lists no models."
+    except Exception as e:
+        problem = f"No list came back: {e}"
+    return HTMLResponse(_part("model_choice.html", field=field, models=models, chosen=chosen, problem=problem))
 
 
 @router.post("/api/settings/list-llm-models")
 async def list_llm_models(vllm_base_url: str = Form(""), vllm_api_key: str = Form(""),
                           vllm_model_name: str = Form("")):
-    url = vllm_base_url or settings.vllm_base_url
-    key = vllm_api_key or settings.vllm_api_key
-    chosen = vllm_model_name or settings.vllm_model_name
-    try:
-        import requests as req
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
-        resp = req.get(f'{url}/models', headers=headers, timeout=10, verify=settings.ssl_verify)
-        model_ids = [m['id'] for m in resp.json().get('data', [])]
-        if not model_ids:
-            return HTMLResponse('<select name="vllm_model_name" id="vllm_model_name"><option value="">No models found</option></select>')
-        # Keep the current choice: a refresh must not quietly pick another model.
-        options = "".join(
-            f'<option value="{_escape_html(m)}"{" selected" if m == chosen else ""}>{_escape_html(m)}</option>'
-            for m in model_ids)
-        return HTMLResponse(f'<select name="vllm_model_name" id="vllm_model_name">{options}</select>')
-    except Exception as e:
-        return HTMLResponse(f'<select name="vllm_model_name" id="vllm_model_name"><option value="">Error: {_escape_html(e)}</option></select>')
+    return await _model_choice("vllm_model_name", vllm_base_url or settings.vllm_base_url,
+                               vllm_api_key or settings.vllm_api_key, vllm_model_name or settings.vllm_model_name)
 
 
 @router.post("/api/settings/list-embedding-models")
-async def list_embedding_models(embedding_api_url: str = Form("")):
-    url = embedding_api_url or settings.embedding_api_url
-    try:
-        import requests as req
-        resp = req.get(f'{url}/models', timeout=10, verify=settings.ssl_verify)
-        model_ids = [m['id'] for m in resp.json().get('data', [])]
-        if not model_ids:
-            return HTMLResponse('<select name="embedding_model_name" id="embedding_model_name"><option value="">No models found</option></select>')
-        options = "".join(f'<option value="{m}">{m}</option>' for m in model_ids)
-        return HTMLResponse(f'<select name="embedding_model_name" id="embedding_model_name">{options}</select>')
-    except Exception as e:
-        return HTMLResponse(f'<select name="embedding_model_name" id="embedding_model_name"><option value="">Error: {e}</option></select>')
+async def list_embedding_models(embedding_api_url: str = Form(""), embedding_model_name: str = Form("")):
+    return await _model_choice("embedding_model_name", embedding_api_url or settings.embedding_api_url, "",
+                               embedding_model_name or settings.embedding_model_name)
 
 
 @router.post("/api/settings/reconcile")
 async def run_reconciliation():
     import asyncio
     from src.knowledge.reconciler import reconcile_entities, get_reconciliation_status
-    status = get_reconciliation_status()
-    if status.running:
-        return HTMLResponse('<span style="color:#2563eb;">Reconciliation already running...</span>')
-    # Run in background so UI can poll for progress
-    asyncio.create_task(reconcile_entities(get_metadata_store()))
-    return HTMLResponse('<span style="color:#2563eb;">Starting reconciliation...</span>')
+    if not get_reconciliation_status().running:
+        # Run in background so UI can poll for progress
+        asyncio.create_task(reconcile_entities(get_metadata_store()))
+        await asyncio.sleep(0)  # so that it has begun when the page asks
+    return await reconcile_status()
 
 
 @router.post("/api/settings/reconcile-stop")
 async def stop_reconciliation_endpoint():
     from src.knowledge.reconciler import stop_reconciliation, get_reconciliation_status
-    status = get_reconciliation_status()
-    if status.running:
+    if get_reconciliation_status().running:
         stop_reconciliation()
-        return HTMLResponse('<span style="color:#b45309;">Stopping after current pair...</span>')
-    return HTMLResponse('<span>Not running.</span>')
+    return await reconcile_status()
 
 
 @router.get("/api/settings/reconcile-status")
 async def reconcile_status():
     from src.knowledge.reconciler import get_reconciliation_status
-    status = get_reconciliation_status()
-
-    # Terminal states — no further polling needed
-    if status.done and status.stop_requested:
-        return HTMLResponse(
-            f'<span style="color:#b45309;">Stopped. Auto-merged: {status.auto_merged}, '
-            f'Proposed: {status.proposed}, '
-            f'LLM-checked: {status.scanned}, Skipped: {status.skipped}</span>'
-        )
-
-    if status.done:
-        return HTMLResponse(
-            f'<span class="status-ok">Done. Auto-merged: {status.auto_merged}, '
-            f'Proposed for review: {status.proposed}, '
-            f'LLM-checked: {status.scanned}, Skipped: {status.skipped}</span>'
-        )
-
-    if not status.running:
-        return HTMLResponse('<span style="color:#666;">Idle</span>')
-
-    # Active — keep polling
-    pair_display = status.current_pair
-    if len(pair_display) > 60:
-        pair_display = pair_display[:57] + "..."
-
-    stopping = ' <span style="color:#b45309;">(stopping...)</span>' if status.stop_requested else ''
-
-    return HTMLResponse(
-        f'<div hx-get="/admin/api/settings/reconcile-status" hx-trigger="every 2s" hx-swap="outerHTML">'
-        f'<span style="color:#2563eb; font-weight:600;">{status.progress_pct}%</span> '
-        f'({status.scanned + status.skipped + status.auto_merged}/{status.total_pairs} pairs) '
-        f'&mdash; merged: {status.auto_merged}, proposed: {status.proposed}, checked: {status.scanned}{stopping}<br>'
-        f'<span style="font-size:0.85rem; color:#666;">Comparing: {pair_display}</span>'
-        f'</div>'
-    )
+    return HTMLResponse(_part("reconcile_status.html", status=get_reconciliation_status()))
 
 
 @router.post("/api/settings/test-llm")
@@ -2634,10 +1736,9 @@ async def test_llm_connection(vllm_base_url: str = Form(""), vllm_api_key: str =
     try:
         refused = await asyncio.to_thread(check_model, url, key, model)
     except Exception as e:
-        return HTMLResponse(f'<span class="status-err">{_escape_html(model)} failed: {_escape_html(e)}</span>')
+        return HTMLResponse(_said(f"{model} failed: {e}", False))
     note = f" It doesn't accept {', '.join(refused)}, so Sauron leaves that out." if refused else ""
-    return HTMLResponse(f'<span class="status-ok">{_escape_html(model)} answered in '
-                        f'{time.monotonic() - started:.1f}s.{note}</span>')
+    return HTMLResponse(_said(f"{model} answered in {time.monotonic() - started:.1f}s.{note}"))
 
 
 @router.post("/api/settings/test-embedding")
@@ -2652,129 +1753,43 @@ async def test_embedding_connection(
     try:
         if mode == "api":
             import requests as req
-            resp = req.post(f'{url}/embeddings', json={"model": model_name, "input": ["test"]}, timeout=10, verify=settings.ssl_verify)
+            resp = await asyncio.to_thread(req.post, f'{url}/embeddings', json={"model": model_name, "input": ["test"]}, timeout=10, verify=settings.ssl_verify)
             dim = len(resp.json()['data'][0]['embedding'])
-            return HTMLResponse(f'<span class="status-ok">Connected to {url}. Model: {model_name}, Dimension: {dim}</span>')
         else:
             from src.ingestion.embedding_model import load_embedding_model
-            model = load_embedding_model(model_name)
+            model = await asyncio.to_thread(load_embedding_model, model_name)
             dim = model.get_embedding_dimension() if hasattr(model, 'get_embedding_dimension') else model.get_sentence_embedding_dimension()
-            return HTMLResponse(f'<span class="status-ok">Loaded locally. Model: {model_name}, Dimension: {dim}</span>')
+        return HTMLResponse(_said(f"{model_name} works. It gives {dim} numbers for a text."))
     except Exception as e:
-        return HTMLResponse(f'<span class="status-err">Failed: {e}</span>')
+        return HTMLResponse(_said(f"{model_name} failed: {e}", False))
 
 
 @router.get("/api/settings/query-metrics")
 async def query_metrics_dashboard():
-    """Return query performance metrics summary."""
-    from src.db.models import QueryMetrics
-    from sqlalchemy import select, func
-    store = get_metadata_store()
-    try:
-        async with store.session_factory() as session:
-            # Recent queries
-            result = await session.execute(
-                select(QueryMetrics).order_by(QueryMetrics.created_at.desc()).limit(50)
-            )
-            rows = list(result.scalars().all())
-
-            if not rows:
-                return HTMLResponse("<p>No query metrics yet. Run some queries in the playground to collect data.</p>")
-
-            # Summary stats
-            total = len(rows)
-            non_cache = [r for r in rows if not r.cache_hit]
-            avg_precision = sum(r.map_precision for r in non_cache) / len(non_cache) if non_cache else 0
-            avg_time = sum(r.total_time_seconds for r in non_cache) / len(non_cache) if non_cache else 0
-            avg_docs_read = sum(r.docs_map_read for r in non_cache) / len(non_cache) if non_cache else 0
-            avg_docs_cited = sum(r.docs_cited for r in non_cache) / len(non_cache) if non_cache else 0
-            cache_hits = sum(1 for r in rows if r.cache_hit)
-
-            summary = f"""<div style="display:grid; grid-template-columns:repeat(5,1fr); gap:1rem; margin-bottom:1rem;">
-                <div><strong>{total}</strong><br><span style="font-size:0.8rem; color:#6b7280;">Total Queries</span></div>
-                <div><strong>{avg_precision:.0%}</strong><br><span style="font-size:0.8rem; color:#6b7280;">Avg MAP Precision</span></div>
-                <div><strong>{avg_time:.1f}s</strong><br><span style="font-size:0.8rem; color:#6b7280;">Avg Query Time</span></div>
-                <div><strong>{avg_docs_read:.0f}</strong><br><span style="font-size:0.8rem; color:#6b7280;">Avg Docs MAP'd</span></div>
-                <div><strong>{cache_hits}</strong><br><span style="font-size:0.8rem; color:#6b7280;">Cache Hits</span></div>
-            </div>"""
-
-            # Feedback stats
-            try:
-                from src.db.models import QueryFeedback
-                fb_result = await session.execute(select(QueryFeedback))
-                fb_rows = list(fb_result.scalars().all())
-                fb_total = len(fb_rows)
-                fb_cited = sum(1 for r in fb_rows if r.was_cited)
-                fb_relevant = sum(1 for r in fb_rows if r.was_in_map_reduce and not r.was_cited)
-                fb_irrelevant = sum(1 for r in fb_rows if not r.was_in_map_reduce)
-                fb_unique_queries = len({r.query_hash for r in fb_rows})
-                fb_unique_docs = len({r.doc_id for r in fb_rows})
-
-                if fb_total > 0:
-                    summary += f"""<div style="display:grid; grid-template-columns:repeat(5,1fr); gap:1rem; margin-bottom:1rem; padding-top:0.5rem; border-top:1px solid #e5e7eb;">
-                        <div><strong>{fb_total}</strong><br><span style="font-size:0.8rem; color:#6b7280;">Feedback Records</span></div>
-                        <div><strong>{fb_unique_queries}</strong><br><span style="font-size:0.8rem; color:#6b7280;">Unique Queries</span></div>
-                        <div><strong>{fb_unique_docs}</strong><br><span style="font-size:0.8rem; color:#6b7280;">Unique Docs Seen</span></div>
-                        <div><strong>{fb_cited}</strong><br><span style="font-size:0.8rem; color:#6b7280;">Cited Signals</span></div>
-                        <div><strong>{fb_irrelevant}</strong><br><span style="font-size:0.8rem; color:#6b7280;">Irrelevant Signals</span></div>
-                    </div>"""
-            except Exception:
-                pass
-
-            # Strategy memory stats
-            try:
-                from src.db.models import StrategyMemory
-                from collections import Counter
-                sm_result = await session.execute(select(StrategyMemory))
-                sm_rows = list(sm_result.scalars().all())
-                if sm_rows:
-                    patterns = len({r.query_pattern for r in sm_rows})
-                    strategies = Counter(r.query_type or r.strategy_used for r in sm_rows)
-                    top_strategy = strategies.most_common(1)[0] if strategies else ("—", 0)
-                    summary += f"""<div style="display:grid; grid-template-columns:repeat(3,1fr); gap:1rem; margin-bottom:1rem; padding-top:0.5rem; border-top:1px solid #e5e7eb;">
-                        <div><strong>{len(sm_rows)}</strong><br><span style="font-size:0.8rem; color:#6b7280;">Strategy Records</span></div>
-                        <div><strong>{patterns}</strong><br><span style="font-size:0.8rem; color:#6b7280;">Unique Patterns</span></div>
-                        <div><strong>{top_strategy[0]} ({top_strategy[1]}x)</strong><br><span style="font-size:0.8rem; color:#6b7280;">Most Used Strategy</span></div>
-                    </div>"""
-            except Exception:
-                pass
-
-        # Recent queries table
-        table_rows = ""
-        for r in rows[:20]:
-            precision = f"{r.map_precision:.0%}" if r.docs_map_read > 0 else "—"
-            strategy = r.query_type or r.strategy_used or "—"
-            table_rows += f"""<tr>
-                <td style="max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{r.query_text[:80]}</td>
-                <td>{strategy}</td>
-                <td>{'Cache' if r.cache_hit else f'{r.docs_map_read}→{r.docs_relevant}→{r.docs_cited}'}</td>
-                <td>{precision}</td>
-                <td>{r.total_time_seconds}s</td>
-                <td>{r.created_at.strftime('%m-%d %H:%M') if r.created_at else ''}</td>
-            </tr>"""
-
-        table = f"""<table style="font-size:0.85rem;">
-            <thead><tr><th>Query</th><th>Strategy</th><th>Docs (MAP→Rel→Cited)</th><th>Precision</th><th>Time</th><th>When</th></tr></thead>
-            <tbody>{table_rows}</tbody>
-        </table>"""
-
-        return HTMLResponse(summary + table)
-    except Exception as e:
-        return HTMLResponse(f"<p>Error loading metrics: {e}</p>")
+    """What Sauron learned from questions. How they were answered is on the page Questions."""
+    from collections import Counter
+    from sqlalchemy import select
+    from src.db.models import QueryFeedback, StrategyMemory
+    async with get_metadata_store().session_factory() as session:
+        seen = list((await session.execute(select(QueryFeedback))).scalars())
+        ways = list((await session.execute(select(StrategyMemory))).scalars())
+    return HTMLResponse(_part(
+        "learned.html", documents=len({r.doc_id for r in seen}), questions=len({r.query_hash for r in seen}),
+        cited=sum(r.was_cited for r in seen), fitting=sum(r.was_in_map_reduce and not r.was_cited for r in seen),
+        other=sum(not r.was_in_map_reduce for r in seen), patterns=len({r.query_pattern for r in ways}),
+        ways=Counter(KINDS.get(way, way) for r in ways if (way := r.query_type or r.strategy_used)).most_common()))
 
 
 @router.post("/api/settings/purge-cache")
 async def purge_query_cache():
     from src.retrieval.query_cache import cache_purge
-    count = cache_purge()
-    return HTMLResponse(f'<span class="status-ok">Purged {count} cached results.</span>')
+    return HTMLResponse(_said(f"{_count(cache_purge(), 'earlier answer')} deleted."))
 
 
 @router.get("/api/settings/cache-stats")
 async def cache_stats():
     from src.retrieval.query_cache import cache_stats
-    stats = cache_stats()
-    return HTMLResponse(f'{stats["entries"]} cached results')
+    return HTMLResponse(f'{_count(cache_stats()["entries"], "answer")} kept')
 
 
 @router.post("/api/settings/purge-knowledge-graph")
@@ -2784,14 +1799,10 @@ async def purge_knowledge_graph():
     # in-memory LightRAG instance and would re-flush its state into the
     # freshly-recreated directory, silently restoring the data we just deleted.
     if ingest_queue.has_active_jobs():
-        return HTMLResponse(
-            '<span style="color:#c00;">Cannot purge while ingestion is in progress — '
-            'an in-flight job would re-write deleted graph data. '
-            'Wait for ingestion to finish, then retry.</span>'
-        )
+        return HTMLResponse(_said("Documents are being read, and that would bring the deleted graph back. Try again when the reading queue is empty.", False))
     from src.knowledge.graph_rag import hard_purge_lightrag
     await hard_purge_lightrag(reason="admin settings purge")
-    return HTMLResponse('<span class="status-ok">Knowledge graph purged. It will rebuild as documents are re-ingested.</span>')
+    return HTMLResponse(_said("Deleted. The graph grows again when documents are read again."))
 
 
 @router.post("/api/settings/purge-orphan-chunks")
@@ -2806,10 +1817,7 @@ async def purge_orphan_chunks():
 
     # Cheap guard first: avoid reading the stores while ingestion is running.
     if ingest_queue.has_active_jobs():
-        return HTMLResponse(
-            '<span style="color:#c00;">Cannot purge orphans while ingestion is in progress. '
-            'Wait for it to finish, then retry.</span>'
-        )
+        return HTMLResponse(_said("Documents are being read. Try again when the reading queue is empty.", False))
 
     store = get_metadata_store()
     docs = await store.list_documents()
@@ -2818,27 +1826,21 @@ async def purge_orphan_chunks():
     try:
         tbl = vector_store.table.to_pandas()
     except Exception as e:
-        return HTMLResponse(f'<span style="color:#c00;">Could not read vector store: {e}</span>')
+        return HTMLResponse(_said(f"The passages can't be read: {e}", False))
     if "doc_id" not in tbl.columns or len(tbl) == 0:
-        return HTMLResponse('<span class="status-ok">No chunks present; nothing to purge.</span>')
+        return HTMLResponse(_said("There are no passages, so nothing was deleted."))
 
     status, orphan_ids = plan_orphan_purge(meta_ids, set(tbl["doc_id"].unique()), ingestion_active=False)
     if status == "refused_empty_metadata":
-        return HTMLResponse(
-            '<span style="color:#c00;">Refusing to purge: metadata has 0 documents, so every chunk '
-            'would be treated as an orphan. If you intend to wipe everything, use a full reset instead.</span>'
-        )
+        return HTMLResponse(_said("Nothing was deleted: Sauron knows no documents, so every passage would count as a leftover.", False))
     if not orphan_ids:
-        return HTMLResponse('<span class="status-ok">No orphaned chunks found.</span>')
+        return HTMLResponse(_said("There are no leftovers."))
 
     deleted = 0
     for did in sorted(orphan_ids):
         deleted += int((tbl["doc_id"] == did).sum())
         vector_store.delete_by_doc_id(did)
-    return HTMLResponse(
-        f'<span class="status-ok">Purged {deleted} orphaned chunk(s) across {len(orphan_ids)} '
-        f'document(s) that had no metadata record.</span>'
-    )
+    return HTMLResponse(_said(f"{_count(deleted, 'passage')} of {_count(len(orphan_ids), 'former document')} deleted."))
 
 
 @router.post("/api/settings/purge-feedback")
@@ -2851,7 +1853,7 @@ async def purge_feedback():
         await session.execute(delete(QueryFeedback))
         await session.execute(delete(QueryMetrics))
         await session.commit()
-    return HTMLResponse('<span class="status-ok">Feedback and metrics data cleared.</span>')
+    return HTMLResponse(_said("Forgotten. The list of questions is unchanged."))
 
 
 @router.post("/api/settings/backfill-metadata")
@@ -2871,7 +1873,7 @@ async def backfill_metadata():
     missing = [d for d in docs if _needs_metadata(d)]
 
     if not missing:
-        return HTMLResponse('<span class="status-ok">All documents already have metadata.</span>')
+        return HTMLResponse(_said("Nothing is missing."))
 
     async def _backfill():
         from src.ingestion.metadata_extractor import extract_metadata
@@ -2911,7 +1913,7 @@ async def backfill_metadata():
                 logging.getLogger(__name__).warning(f"Backfill failed for {doc.filename}: {e}")
 
     asyncio.create_task(_backfill())
-    return HTMLResponse(f'<span style="color:#2563eb;">Backfilling metadata for {len(missing)} documents in background...</span>')
+    return HTMLResponse(_said(f"Looking through {_count(len(missing), 'document')}. This goes on in the background."))
 
 
 # ============================================================
@@ -2929,12 +1931,12 @@ async def create_backup():
     from src.figures.storage import writes_active
     from src.ingestion.queue import ingest_queue
     if writes_active() or ingest_queue.has_active_jobs():
-        return HTMLResponse('<span class="status-err">Wait for ingestion or figure backfill before creating a backup.</span>', status_code=409)
+        return HTMLResponse(_said("Documents are being read. Try again when the reading queue is empty.", False), status_code=409)
     if _backup_status["state"] == "running":
-        return HTMLResponse('<span style="color:#f59e0b;">Backup already in progress.</span>')
+        return HTMLResponse(_escape_html(_backup_status["message"]))
 
     _backup_status["state"] = "running"
-    _backup_status["message"] = "Starting..."
+    _backup_status["message"] = "Starting…"
 
     async def _run_backup():
         import tarfile, time as _time
@@ -2947,7 +1949,7 @@ async def create_backup():
 
         try:
             if writes_active() or ingest_queue.has_active_jobs():
-                raise RuntimeError("Ingestion started before backup creation; retry when idle")
+                raise RuntimeError("documents began to be read. Try again when the reading queue is empty.")
             data_dir = Path("data")
 
             # Skip temp/unnecessary files
@@ -2967,7 +1969,7 @@ async def create_backup():
             # Count files for progress
             all_files = [f for f in data_dir.rglob("*") if not should_skip(f)] if data_dir.exists() else []
             total = len(all_files) + 1  # +1 for .env
-            _backup_status["message"] = f"Compressing 0/{total} files..."
+            _backup_status["message"] = f"0 of {total} files…"
 
             with tarfile.open(str(backup_path), "w:gz") as tar:
                 if data_dir.exists():
@@ -2977,7 +1979,7 @@ async def create_backup():
                         add_backup_file(tar, f)
                         count += 1
                         if count % 100 == 0:
-                            _backup_status["message"] = f"Compressing {count}/{total} files..."
+                            _backup_status["message"] = f"{count} of {total} files…"
 
                 env_file = Path(".env")
                 if env_file.exists():
@@ -2985,59 +1987,29 @@ async def create_backup():
 
             size_mb = backup_path.stat().st_size / (1024 * 1024)
             _backup_status["state"] = "done"
-            _backup_status["message"] = f"Backup created: {backup_name} ({size_mb:.1f} MB)"
+            _backup_status["message"] = f"{backup_name} is ready ({size_mb:.1f} MB)."
         except Exception as e:
             _backup_status["state"] = "error"
-            _backup_status["message"] = f"Backup failed: {e}"
+            _backup_status["message"] = f"The backup failed: {e}"
 
     asyncio.create_task(_run_backup())
-    return HTMLResponse('<span style="color:#2563eb;">Backup started...</span>')
+    return HTMLResponse(_escape_html(_backup_status["message"]))
 
 
 @router.get("/api/backup/status")
 async def backup_status():
     """Return current backup status as HTML."""
-    state = _backup_status["state"]
-    msg = _backup_status["message"]
-    if state == "running":
-        return HTMLResponse(f'<span style="color:#2563eb; font-weight:600;">{msg}</span>')
-    elif state == "done":
+    state, message = _backup_status["state"], _backup_status["message"]
+    if state in ("done", "error"):
         _backup_status["state"] = "idle"
-        return HTMLResponse(f'<span class="status-ok">{msg}</span>')
-    elif state == "error":
-        _backup_status["state"] = "idle"
-        return HTMLResponse(f'<span class="status-err">{msg}</span>')
-    return HTMLResponse("")
+    return HTMLResponse("" if state == "idle" else _escape_html(message) if state == "running" else _said(message, state == "done"))
 
 
 @router.get("/api/backup/list")
 async def list_backups():
     """List available backups."""
-    backup_dir = Path("backups")
-    if not backup_dir.exists():
-        return HTMLResponse("<p>No backups yet.</p>")
-
-    backups = sorted(backup_dir.glob("sauron-backup-*.tar.gz"), reverse=True)
-    if not backups:
-        return HTMLResponse("<p>No backups yet.</p>")
-
-    rows = ""
-    for b in backups:
-        size_mb = b.stat().st_size / (1024 * 1024)
-        name = b.name
-        rows += f"""<tr>
-            <td>{name}</td>
-            <td>{size_mb:.1f} MB</td>
-            <td>
-                <a href="/admin/api/backup/download/{name}" class="small" style="text-decoration:none;">Download</a>
-                <button class="small" hx-post="/admin/api/backup/delete/{name}" hx-target="#backup-list" hx-swap="innerHTML" hx-confirm="Delete {name}?" style="margin-left:0.25rem;">Delete</button>
-            </td>
-        </tr>"""
-
-    return HTMLResponse(f"""<table>
-        <thead><tr><th>Backup</th><th>Size</th><th>Actions</th></tr></thead>
-        <tbody>{rows}</tbody>
-    </table>""")
+    files = sorted(Path("backups").glob("sauron-backup-*.tar.gz"), reverse=True)
+    return HTMLResponse(_part("backups.html", backups=[(b.name, f"{b.stat().st_size / (1024 * 1024):.1f} MB") for b in files]))
 
 
 @router.get("/api/backup/download/{filename}")
@@ -3048,11 +2020,11 @@ async def download_backup(filename: str):
 
     # Sanitize filename
     if not re.match(r'^sauron-backup-[\d-]+\.tar\.gz$', filename):
-        return HTMLResponse('<span class="status-err">Invalid filename.</span>', status_code=400)
+        return HTMLResponse(_said("This is not the name of a backup.", False), status_code=400)
 
     backup_path = Path("backups") / filename
     if not backup_path.exists():
-        return HTMLResponse('<span class="status-err">Backup not found.</span>', status_code=404)
+        return HTMLResponse(_said("This backup is no longer there.", False), status_code=404)
 
     return FileResponse(
         str(backup_path),
@@ -3067,7 +2039,7 @@ async def delete_backup(filename: str):
     import re
 
     if not re.match(r'^sauron-backup-[\d-]+\.tar\.gz$', filename):
-        return HTMLResponse('<span class="status-err">Invalid filename.</span>', status_code=400)
+        return HTMLResponse(_said("This is not the name of a backup.", False), status_code=400)
 
     backup_path = Path("backups") / filename
     if backup_path.exists():
@@ -3090,12 +2062,12 @@ async def restore_backup(backup_file: UploadFile = File(...)):
             # Validate: must contain data/ directory
             members = tar.getnames()
             if not any(m.startswith("data/") or m == "data" for m in members):
-                return HTMLResponse('<span class="status-err">Invalid backup: no data/ directory found.</span>')
+                return HTMLResponse(_said("This file is not a backup of Sauron. Nothing was changed.", False))
 
             # Safety: reject paths that escape the current directory
             for m in members:
                 if m.startswith("/") or ".." in m:
-                    return HTMLResponse(f'<span class="status-err">Invalid backup: unsafe path {m}</span>')
+                    return HTMLResponse(_said(f"This backup would write outside of Sauron ({m}). Nothing was changed.", False))
 
             # Back up current data before overwriting
             data_dir = Path("data")
@@ -3109,12 +2081,9 @@ async def restore_backup(backup_file: UploadFile = File(...)):
             tar.extractall(".")
 
         size_mb = len(contents) / (1024 * 1024)
-        return HTMLResponse(
-            f'<span class="status-ok">Restored from {backup_file.filename} ({size_mb:.1f} MB). '
-            f'Previous data saved to data.pre-restore/. Restart the server to apply.</span>'
-        )
+        return HTMLResponse(_said(f"{backup_file.filename} ({size_mb:.1f} MB) was restored. Restart Sauron now. The data of before is in data.pre-restore."))
     except Exception as e:
-        return HTMLResponse(f'<span class="status-err">Restore failed: {e}</span>')
+        return HTMLResponse(_said(f"The backup was not restored: {e}", False))
 
 
 # Nested router inherits the parent admin authentication/origin dependencies.
@@ -3124,6 +2093,8 @@ from src.admin.dataset_routes import router as dataset_router
 router.include_router(dataset_router)
 from src.admin.my_documents_routes import router as my_documents_router
 router.include_router(my_documents_router)
+from src.admin.overview_routes import router as overview_router
+router.include_router(overview_router)
 
 
 @router.get("/diagrams", response_class=HTMLResponse)
@@ -3143,7 +2114,6 @@ def check_reasoning_capability(vllm_base_url: str = Form(""), vllm_model_name: s
             detail += ' Provider default: ' + ('enabled.' if default else 'disabled.')
         if cap['mandatory']:
             detail += ' Reasoning is mandatory; Disable is unavailable.'
-        css = 'status-ok' if cap['supported'] else 'status-err'
-        return HTMLResponse(f'<div class="{css}" role="status">{_escape_html(detail)}</div>')
+        return HTMLResponse(_said(detail, bool(cap['supported'])))
     except ReasoningConfigurationError as exc:
-        return HTMLResponse(f'<div class="status-err" role="alert">{_escape_html(str(exc))}</div>', status_code=200)
+        return HTMLResponse(_said(str(exc), False))
