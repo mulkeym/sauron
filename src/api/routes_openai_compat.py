@@ -11,10 +11,9 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from src.agent.followup import standalone_question
 from src.api import openwebui, openwebui_stream
 from src.api.routes_ingest import get_vector_store, get_schema_registry, get_metadata_store
-from src.documents_page.chat import answer as page_answer
+from src.documents_page.chat import answer as page_answer, without_page
 from src.documents_page.links import without_links
 from src.generation.rag_chain import agent_query
 
@@ -130,8 +129,8 @@ async def chat_completions(
         if payload.stream:
             return _event_stream(openwebui_stream.stream_text(payload.model, about_page))
         return _completion(payload.model, about_page, question=question)
-    history = [{"role": m.role, "content": without_links(openwebui.message_text(m.content))}
-               for m in payload.messages[:last_user_index][-8:] if m.role in ("user", "assistant")]
+    history = without_page([{"role": m.role, "content": without_links(openwebui.message_text(m.content))}
+                            for m in payload.messages[:last_user_index] if m.role in ("user", "assistant")])[-8:]
 
     if payload.stream:
         return _event_stream(openwebui_stream.stream_answer(
@@ -146,13 +145,8 @@ async def chat_completions(
             username=identity.username, user_groups=list(user_groups),
             query_text=question,
         ) as span:
-            search_question = question
-            if openwebui.is_open_webui(http.headers):
-                with llm_session(headers=http.headers, agent_id=agent_id):
-                    search_question = await standalone_question(question, history)
             result = await agent_query(
-                question=search_question, typed_question=question,
-                conversation=[{**m, "content": m["content"][:4000]} for m in history],
+                question=question, conversation=history,
                 user_groups=user_groups,
                 vector_store=get_vector_store(),
                 schema_registry=get_schema_registry(),

@@ -150,6 +150,20 @@ def edition_clarification(state):
 
 
 def synthesis_question(state):
+    """The question as the model gets it, with the details that also choose the edition of a
+    document: the version, environment and product the user named earlier."""
+    question = _framed_question(state)
+    if not state.get('stands_alone'):
+        return question  # All earlier questions are in it.
+    from src.retrieval.editions import request_context
+    details = request_context('', state.get('conversation'))
+    named = [f"{label} {details[key]}" for key, label in (
+        ('software_version', 'software version'), ('environment', 'environment:'), ('product', 'product:'))
+        if details[key] and details[key].lower() not in question.lower()]
+    return question + (f"\nNamed by the user earlier, if it matters here: {', '.join(named)}." if named else '')
+
+
+def _framed_question(state):
     """Frame the common 'what is special' idiom as a feature-summary request.
 
     Keep explicit comparisons and multi-part questions unchanged. Retrieval,

@@ -14,7 +14,6 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 
-from src.agent.followup import standalone_question
 from src.api import openwebui
 from src.api.openwebui_draft import NOTICE, Draft, safe
 from src.api.routes_ingest import get_metadata_store, get_schema_registry, get_vector_store
@@ -136,13 +135,8 @@ async def _prepare(reply: _Reply, report, *, question, conversation, groups, ide
     async with query_activity_span(source="openai", tool="chat.completions", username=identity.username,
                                    user_groups=list(groups), query_text=question) as span:
         with stop_model_calls_on_cancel():
-            search_question = question
-            if for_open_webui:
-                with llm_session(headers=headers, agent_id=agent_id):
-                    search_question = await standalone_question(question, conversation)
             result = await agent_query_streamed(
-                question=search_question, typed_question=question,
-                conversation=[{**m, "content": m["content"][:4000]} for m in conversation],
+                question=question, conversation=conversation,
                 user_groups=groups, vector_store=get_vector_store(), schema_registry=get_schema_registry(),
                 metadata_store=store, step_callback=report, session_headers=headers, agent_id=agent_id,
                 activity=report if for_open_webui else None,

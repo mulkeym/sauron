@@ -103,6 +103,33 @@ async def test_no_link_reaches_a_model_while_streaming(store, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False])
+async def test_the_page_is_no_part_of_the_conversation(store, monkeypatch, stream):
+    """After "my documents", "list files" was taken for a question about how to use that page."""
+    from src.api import routes_openai_compat as compat
+    from src.generation.rag_chain import RAGResponse
+    from starlette.requests import Request
+    seen = {}
+
+    async def nothing():
+        yield ""
+
+    async def query(**kwargs):
+        seen.update(kwargs)
+        return RAGResponse(answer="x", citations=[])
+    monkeypatch.setattr(compat.openwebui_stream, "stream_answer", lambda **kwargs: seen.update(kwargs) or nothing())
+    monkeypatch.setattr(compat, "agent_query", query)
+    monkeypatch.setattr(settings, "mcp_openwebui_trust_headers", True)
+    monkeypatch.setattr(settings, "api_keys", "application-key")
+    http = Request({"type": "http", "headers": [(k.lower().encode(), v.encode()) for k, v in HEADERS.items()]})
+    turns = [("user", "What is BFD?"), ("assistant", "A check."), ("user", " My documents. "), ("assistant", "[Open My documents](x)"),
+             *[("user", "upload documents"), ("assistant", "[Open My documents](y)")] * 4, ("user", "list files")]
+    await compat.chat_completions(compat.ChatCompletionRequest(
+        stream=stream, messages=[{"role": r, "content": c} for r, c in turns]), http, "", "")
+    assert [m["content"] for m in seen["conversation"]] == ["What is BFD?", "A check."] and seen["question"] == "list files"
+
+
+@pytest.mark.asyncio
 async def test_all_groups_manage_every_dataset(store):
     from types import SimpleNamespace
     assert "Network guides" in await chat.answer("my documents", SimpleNamespace(username="job", groups=["ALL"]), store)

@@ -147,21 +147,12 @@ async def test_status_wording_and_answer(query):
 
 
 @pytest.mark.asyncio
-async def test_follow_up_is_resolved_while_progress_shows(query, monkeypatch):
-    seen = []
-
-    async def resolve(question, conversation):
-        seen.append(conversation)
-        return "How do I attach the template?"
-    monkeypatch.setattr(stream, "standalone_question", resolve)
+async def test_follow_up_arrives_with_the_whole_conversation(query):
     history = [{"role": "user", "content": "How do I add an edge?"}, {"role": "assistant", "content": "x" * 5000}]
     response = await post(stream=True, messages=[*history, {"role": "user", "content": "explain step 2"}])
     assert statuses(events(response.text))[0] == ("Reading your question", False)
-    assert seen == [history]
     call = query.calls[0]
-    assert call["question"] == "How do I attach the template?" and call["user_groups"] == ["network"]
-    assert call["typed_question"] == "explain step 2"
-    assert [len(m["content"]) for m in call["conversation"]] == [21, 4000]
+    assert call["question"] == "explain step 2" and call["conversation"] == history and call["user_groups"] == ["network"]
     logged = query.activity[0]
     assert (logged["query_text"], logged["username"], logged["strategy"], logged["status"]) == (
         "explain step 2", "alice@example.com", "retrieval", "ok")

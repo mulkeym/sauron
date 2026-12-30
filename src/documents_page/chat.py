@@ -20,9 +20,25 @@ def _plain(text: str) -> str:
     return re.sub(r"([\\`*_{}\[\]()#+!|~])", r"\\\1", html.escape(" ".join(text.split()), quote=False))
 
 
+def asks_for_page(text: str) -> bool:
+    """Only the words alone ask for the page."""
+    return text.strip().rstrip(".!").lower() in WORDS
+
+
+def without_page(messages: list[dict]) -> list[dict]:
+    """A conversation without the requests for this page and their answers, which say nothing about the documents."""
+    kept, asked = [], False
+    for message in messages:
+        if message["role"] == "user":
+            asked = asks_for_page(message["content"])
+        if not asked:
+            kept.append(message)
+    return kept
+
+
 async def answer(question: str, identity, store) -> str | None:
-    """None if this is a question about the documents. Only the words alone ask for the page."""
-    if question.strip().rstrip(".!").lower() not in WORDS:
+    """None if this is a question about the documents."""
+    if not asks_for_page(question):
         return None
     if not links.enabled():
         return OFF

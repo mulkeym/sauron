@@ -37,7 +37,8 @@ def retrieval_subject(question):
 
 
 def retrieval_question(state):
-    previous=[m.get('content','') for m in state.get('conversation', [])[-8:]
+    """The question, with the earlier ones if it is not known whether it needs them."""
+    previous=[] if state.get('stands_alone') else [m.get('content','') for m in state.get('conversation', [])[-8:]
               if m.get('role')=='user' and isinstance(m.get('content'),str)]
     return ('User-reported context: '+'\n'.join(previous)[-4000:]+'\nCurrent question: ' if previous else '')+retrieval_subject(state['question'])
 

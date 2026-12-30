@@ -464,7 +464,8 @@ async def run_agent_streamed(
     schema_registry: SchemaRegistry,
     metadata_store: MetadataStore | None = None,
     step_callback=None,
-    answer_profile=None, conversation=None, typed_question: str | None = None, activity=None,
+    answer_profile=None, conversation=None, typed_question: str | None = None,
+    stands_alone: bool = False, activity=None,
 ) -> RAGResponse:
     """Run the agent graph once, emitting step_callback(node_name) per node.
 
@@ -480,7 +481,7 @@ async def run_agent_streamed(
         retrieval_attempts=0, needs_reretrieval=False, reformulated_query="",
         answer="", citations=[], warnings=[],
         answer_profile=answer_profile or active_snapshot(), conversation=conversation or [],
-        typed_question=typed_question,
+        typed_question=typed_question, stands_alone=stands_alone,
     )
     # Inject a live progress reporter so nodes (e.g. classify) can emit sub-steps
     # synchronously as work happens — not just the per-node label LangGraph emits
