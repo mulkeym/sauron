@@ -35,7 +35,7 @@
     return {
       running(step, since, now) {
         const {row, mark, label, time, name} = rows[step];
-        if (row.className !== 'running') { row.className = 'running'; mark.replaceChildren(icon('queue')); }
+        if (row.className !== 'running') { row.className = 'running'; mark.replaceChildren(icon('busy')); }
         const text = now ? `${name}: ${now}` : name;
         if (label.textContent !== text) label.textContent = text;
         time.textContent = seconds(Date.now() - since);

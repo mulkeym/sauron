@@ -4,6 +4,7 @@
 <symbol id="play" viewBox="0 0 18 18"><path d="M5.5 3.5v11l8.5-5.5z"/></symbol>
 <symbol id="set" viewBox="0 0 18 18"><path d="M2.5 5.2c0-.9.7-1.7 1.7-1.7h2.6l1.6 1.9h5.4c1 0 1.7.8 1.7 1.7v5.7c0 .9-.7 1.7-1.7 1.7H4.2c-1 0-1.7-.8-1.7-1.7z"/></symbol>
 <symbol id="file" viewBox="0 0 18 18"><path d="M4.5 2.8h5.7l3.3 3.3v9.1h-9zM10 2.8v3.5h3.5"/></symbol>
+<symbol id="busy" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6" opacity=".25"/><path d="M9 3a6 6 0 0 1 6 6"/></symbol>
 <symbol id="queue" viewBox="0 0 18 18"><path d="M3 4.5h12M3 9h12M3 13.5h7"/></symbol>
 <symbol id="pic" viewBox="0 0 18 18"><rect x="2.8" y="3.5" width="12.4" height="11" rx="1.6"/><path d="m3.5 12.5 3.6-3.7 2.8 2.8 1.7-1.7 3 2.9"/></symbol>
 <symbol id="graph" viewBox="0 0 18 18"><circle cx="5" cy="5" r="2"/><circle cx="13" cy="7" r="2"/><circle cx="7.5" cy="13.5" r="2"/><path d="m6.9 5.5 4.2 1M5.6 6.9l1.3 4.7M11.7 8.5l-2.9 3.6"/></symbol>
