@@ -575,6 +575,10 @@ and extraction behavior; it does not reduce the image's total size.
   (`docker/native-sources.sha256`). A cold build compiles for roughly an hour;
   later builds reuse the cached stage. Scanners do not find these components.
   The inventory lists them, but their upstream releases have to be watched by hand.
+- **Control panel:** its scripts and styles are part of Sauron
+  (`src/admin/static/vendor`, with versions, checksums and licenses), so it
+  works on a network without internet access. Only the API reference pages
+  `/docs` and `/redoc` still load their scripts from public servers.
 - **Non-root:** the container runs as uid/gid `65532` (`nonroot`). Models live
   read-only under `/opt/models`; only `/app/data`, `/tmp` and `$HOME` are
   writable. With Compose, the one-shot `data-permissions` service re-owns a

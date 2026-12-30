@@ -136,8 +136,8 @@ pollGraphRebuild();
 </details>
 
 <!-- Both renderers loaded; only one active at a time -->
-<script src="//cdn.jsdelivr.net/npm/3d-force-graph"></script>
-<script src="//cdn.jsdelivr.net/npm/@cosmos.gl/graph@3.0.0-beta.9/dist/index.min.js"></script>
+<script src="/admin/static/vendor/3d-force-graph.min.js"></script>
+<script src="/admin/static/vendor/cosmos-graph.min.js"></script>
 <script>
 const TYPE_COLORS = {
     organization: '#3b82f6',
@@ -225,11 +225,15 @@ function initCosmos(filteredNodes, filteredLinks) {
     const idxMap = new Map();
     filteredNodes.forEach((n, i) => idxMap.set(n.id, i));
 
-    // Build positions (random initial)
+    // Start in a spiral around the middle of the space. Gravity pulls the nodes there,
+    // so a start anywhere else makes the whole graph wander out of the picture.
+    const spaceSize = 4096;
     const positions = new Float32Array(filteredNodes.length * 2);
     for (let i = 0; i < filteredNodes.length; i++) {
-        positions[i * 2]     = (Math.random() - 0.5) * 2048;
-        positions[i * 2 + 1] = (Math.random() - 0.5) * 2048;
+        const radius = 10 * Math.sqrt(i);
+        const angle = i * 2.4;
+        positions[i * 2]     = spaceSize / 2 + radius * Math.cos(angle);
+        positions[i * 2 + 1] = spaceSize / 2 + radius * Math.sin(angle);
     }
 
     // Build link index pairs
@@ -260,9 +264,14 @@ function initCosmos(filteredNodes, filteredLinks) {
         pointSizes[i] = Math.max(3, Math.min(15, n.connections * 1.5 + 3));
     });
 
+    // Keep the whole graph in the picture while it settles, until the user takes over
+    const stepsToSettle = 300;
+    let step = 0;
+    let userTookOver = false;
+
     const config = {
         backgroundColor: '#0a0a1a',
-        spaceSize: 4096,
+        spaceSize: spaceSize,
         pointSizeScale: 1.0,
         linkWidth: 1.5,
         linkColor: [0.59, 0.71, 1.0, 0.5],
@@ -271,10 +280,17 @@ function initCosmos(filteredNodes, filteredLinks) {
         simulationGravity: 0.25,
         simulationRepulsion: 1.0,
         simulationLinkSpring: 0.3,
-        fitViewOnInit: true,
-        fitViewDelay: 500,
+        fitViewOnInit: false,
+        onSimulationTick: () => {
+            step++;
+            if (!userTookOver && step <= stepsToSettle && step % 10 === 0) graph.fitView(100);
+        },
+        onZoomStart: (event, userDriven) => {
+            if (userDriven) userTookOver = true;
+        },
         renderLinks: true,
         onClick: (idx, event) => {
+            userTookOver = true;
             console.log('Cosmos onClick:', idx, typeof idx);
             cosmosClickHandler(idx, filteredNodes, validLinks, idxMap, pointColors, pointSizes);
         },
@@ -290,7 +306,8 @@ function initCosmos(filteredNodes, filteredLinks) {
         },
     };
 
-    cosmosGraph = new Cosmos.Graph(container, config);
+    const graph = new Cosmos.Graph(container, config);
+    cosmosGraph = graph;
     cosmosGraph.setPointPositions(positions);
     cosmosGraph.setPointColors(pointColors);
     cosmosGraph.setPointSizes(pointSizes);
