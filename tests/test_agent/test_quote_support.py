@@ -77,6 +77,31 @@ def test_quote_retrieval_checks_current_acl_dataset_and_revision(monkeypatch):
     assert retrieve_quote_support({**state, 'allowed_doc_ids': []}, p, failures) is None
 
 
+@pytest.mark.parametrize('changes, found', [
+    ({}, True), ({'allowed_doc_ids': ['other']}, False), ({'user_groups': ['strangers']}, False), ({'dataset_id': 2}, False),
+])
+def test_a_quotation_from_the_knowledge_graph_is_looked_up_in_its_document(monkeypatch, changes, found):
+    from src.api import routes_ingest
+    graph = Citation(evidence_id='Egraph', doc_id='knowledge-graph', filename='knowledge_graph', doc_type='graph', chunk_index=0, relevance=.5, source_kind='derived',
+                     snippet='Knowledge Graph Context:\nDerived graph relationship [map.pdf]: READY: A status.\nSource excerpt [other.pdf]: Nothing.\n'
+                             'Source excerpt [guide.pdf]: Before that,\n' + citation().snippet)
+    docs = [SimpleNamespace(doc_id=i, filename=f'{n}.pdf', content_hash='saved', acl_groups=['team'], dataset_id=1)
+            for i, n in (('doc', 'guide'), ('other', 'other'), ('map', 'map'))]
+    async def usable(groups=None):
+        return [d for d in docs if set(groups) & set(d.acl_groups)]
+    store = SimpleNamespace(get_document=AsyncMock(side_effect=lambda i: next(d for d in docs if d.doc_id == i)), list_documents=usable)
+    vs = MagicMock()
+    vs.read_document_page.return_value = ([RetrievedChunk(text=citation().snippet, score=.5, metadata=ChunkMetadata(
+        doc_id='doc', filename='guide.pdf', doc_type='pdf', chunk_index=1, start_char=0, acl_groups=['team']))], False)
+    monkeypatch.setattr(routes_ingest, 'get_metadata_store', lambda: store)
+    monkeypatch.setattr(routes_ingest, 'get_vector_store', lambda: vs)
+    state = {'question': 'when to restore?', 'user_groups': ['team'], 'allowed_doc_ids': ['doc', 'other', 'map'], 'dataset_id': 1,
+             'edition_decisions': {i: {'source_revision': 'saved'} for i in ('doc', 'other', 'map')}, **changes}
+    repaired = retrieve_quote_support(state, EvidencePack(citations=[graph]), [{'quote': 'not READY within 90 seconds', 'evidence_ids': ['Egraph']}])
+    assert [c.args[0] for c in vs.read_document_page.call_args_list] == (['doc'] if found else [])
+    assert bool(repaired) == found and (not found or repaired['retrieved_chunks'][0].metadata.doc_id == 'doc')
+
+
 def test_quote_repair_regenerates_against_new_evidence_never_relabels_old_answer(monkeypatch):
     from src.agent import synthesizer, quote_support
     state = {'question': 'when to restore?', 'answer_profile': snapshot('test', 1, AnswerProfile(name='test'))}
@@ -532,8 +557,8 @@ def test_only_the_quotation_that_fails_twice_is_left_out(monkeypatch):
     result, tries = twice(monkeypatch, GOOD + wrong, GOOD + wrong)
     assert tries == 2 and result['response_kind'] == 'answer' and result['citations']
     assert 'restart the controller' not in result['answer'] and '"Click Create Archive."' in result['answer']
-    assert 'Afterwards *(quotation left out: the documents do not say it in these words)* [Etext].' in result['answer']
-    assert result['warnings'] == ['1 quotation or command was left out of this answer, because the documents do not contain it word for word. '
+    assert 'Afterwards *(quotation left out: not found word for word in the cited passages)* [Etext].' in result['answer']
+    assert result['warnings'] == ['1 quotation or command was left out of this answer, because it was not found word for word in the passages cited there. '
                                   'The place is marked. Check the source next to it.']
 
 
@@ -541,7 +566,7 @@ def test_a_command_that_is_not_in_the_documents_is_left_out_too(monkeypatch):
     wrong = ' Then run `erase archive all` [E1] and `reload now` [E1].'
     result, _ = twice(monkeypatch, GOOD + wrong, GOOD + wrong)
     assert 'erase' not in result['answer'] and 'reload' not in result['answer']
-    assert result['answer'].count('*(command left out: it is not in the documents)*') == 2
+    assert result['answer'].count('*(command left out: not found word for word in the cited passages)*') == 2
     assert result['warnings'][0].startswith('2 quotations or commands were left out')
 
 
@@ -582,8 +607,8 @@ def test_the_reason_for_a_refusal_is_the_real_one(monkeypatch):
 def test_a_left_out_place_in_a_list_or_table_keeps_the_layout(monkeypatch):
     draft = GOOD + '\n\n| Step | Command |\n|---|---|\n| Check | `erase archive all` [E1] |\n\n1. Run `reload now` [E1].\n2. Wait [E1].'
     result, _ = twice(monkeypatch, draft, draft)
-    assert '| Check | *(command left out: it is not in the documents)* [Etext] |' in result['answer']
-    assert '1. Run *(command left out: it is not in the documents)* [Etext].\n2. Wait [Etext].' in result['answer']
+    assert '| Check | *(command left out: not found word for word in the cited passages)* [Etext] |' in result['answer']
+    assert '1. Run *(command left out: not found word for word in the cited passages)* [Etext].\n2. Wait [Etext].' in result['answer']
 
 
 STEPS = ('The router’s speed test uses the SD-WAN control plane.\n1. From the menu, choose Tools > Operational Commands.\n'

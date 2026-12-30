@@ -408,8 +408,8 @@ def correct_quotations(answer, supplied, question="", documents=None, runs=None)
     return _change_paragraphs(answer, paragraph)
 
 
-QUOTE_LEFT_OUT = "*(quotation left out: the documents do not say it in these words)*"
-COMMAND_LEFT_OUT = "*(command left out: it is not in the documents)*"
+QUOTE_LEFT_OUT = "*(quotation left out: not found word for word in the cited passages)*"
+COMMAND_LEFT_OUT = "*(command left out: not found word for word in the cited passages)*"
 
 
 def leave_out(answer, citations, question="", documents=None, filenames=(), runs=None):
@@ -464,8 +464,21 @@ def needs_quoted_support(state):
             or about_directions(state))
 
 
+def _excerpted_files(pack, refs, needles):
+    """The files whose excerpts in a cited knowledge graph contain these quotations, most first."""
+    found = {}
+    for c in pack.citations:
+        if c.evidence_id in refs and c.doc_id == "knowledge-graph":
+            _, *excerpts = re.split(r"(?m)^Source excerpt \[(.*?)\]: ", c.snippet)
+            for name, text in zip(excerpts[::2], excerpts[1::2]):
+                text = normalize_quote(text)
+                found.setdefault(name, set()).update(n for n in needles if n in text)
+    return sorted((name for name in found if found[name]), key=lambda name: -len(found[name]))
+
+
 def retrieve_quote_support(state, pack, failures):
-    """Search at most two already cited, authorized documents (256 rows each).
+    """Search at most two already cited, authorized documents (256 rows each). For a
+    quotation from the knowledge graph that is the document its excerpt is from.
 
     Exact quote matches plus up to six reranked primary spans are new evidence
     for regeneration. Never substitute a citation into the old answer.
@@ -479,13 +492,17 @@ def retrieve_quote_support(state, pack, failures):
     if not groups or not allowed:
         return None
     refs = {eid for f in failures for eid in f["evidence_ids"]}
-    doc_ids = list(dict.fromkeys(c.doc_id for c in pack.citations
-                                if c.evidence_id in refs and c.doc_id in allowed))[:2]
+    needles = [normalize_quote(f["quote"]) for f in failures[:8] if f["quote"]]
+    doc_ids = [c.doc_id for c in pack.citations if c.evidence_id in refs and c.doc_id in allowed]
+    files = _excerpted_files(pack, refs, needles)
     store = get_metadata_store()
 
     async def authorized():
         result = []
-        for doc_id in doc_ids:
+        if files:
+            usable = [d for d in await store.list_documents(groups) if d.doc_id in allowed]
+            doc_ids.extend(d.doc_id for name in files for d in usable if d.filename == name)
+        for doc_id in list(dict.fromkeys(doc_ids))[:2]:
             doc = await store.get_document(doc_id)
             revision = state.get("edition_decisions", {}).get(doc_id, {}).get("source_revision")
             if (doc is not None and revision and doc.content_hash == revision
@@ -503,7 +520,6 @@ def retrieve_quote_support(state, pack, failures):
                           and c.metadata.chunk_size_tier == "medium")
     if not candidates:
         return None
-    needles = [normalize_quote(f["quote"]) for f in failures[:8] if f["quote"]]
     exact = [c for c in candidates if any(n in normalize_quote(primary_text(c.text)) for n in needles)]
     if needles and not exact:
         return None

@@ -544,7 +544,8 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
                 "response_kind": "insufficient_evidence"}
     from src.agent.quote_support import (unsupported_quotes, has_source_quote, repair_quotation_punctuation,
                                          drop_quotation_marks, credit_quotations, unquote_edition_notes, passage_runs,
-                                         correct_quotations, leave_out, about_directions, plain_hyphens_in_code)
+                                         correct_quotations, leave_out, about_directions, plain_hyphens_in_code,
+                                         QUOTE_LEFT_OUT, COMMAND_LEFT_OUT)
     answer = plain_hyphens_in_code(answer)
     answer = unquote_edition_notes(repair_quotation_punctuation(answer, citations), pack.citations)
     asked = state.get("typed_question") or state.get("question", "")
@@ -570,13 +571,13 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
     left_out, warnings = 0, list(pack.warnings)
     if failures and leave_out_failed and not about_directions(state):
         shown, left_out, holding = leave_out(answer, citations, asked, documents, filenames, runs)
-        words = len(re.findall(r"\w{2,}", shown)) - 10 * left_out  # without the notes
+        words = len(re.findall(r"\w{2,}", shown.replace(QUOTE_LEFT_OUT, "").replace(COMMAND_LEFT_OUT, "")))
         if left_out <= max(2, holding) and words >= max(20, .6 * len(re.findall(r"\w{2,}", answer))):
             answer, failures = shown, unsupported_quotes(shown, citations, asked, documents, filenames, runs)
             many = left_out > 1
-            warnings.append(f"{left_out} quotation{'s' if many else ''} or command{'s were' if many else ' was'} left out of this answer, because the "
-                            "documents do not contain " + ("them word for word. The places are marked. Check the sources next to them."
-                                                           if many else "it word for word. The place is marked. Check the source next to it."))
+            warnings.append(f"{left_out} quotation{'s' if many else ''} or command{'s were' if many else ' was'} left out of this answer, because "
+                            + ("they were not found word for word in the passages cited there. The places are marked. Check the sources next to them."
+                               if many else "it was not found word for word in the passages cited there. The place is marked. Check the source next to it."))
     if require_quotes and not has_source_quote(answer, asked, citations, filenames):
         failures.append({"quote": "", "evidence_ids": sorted(ids)})
     if failures:
