@@ -72,9 +72,12 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).info(f"Loaded {hn} table hint(s) into the hint store")
     except Exception as e:
         logging.getLogger(__name__).warning(f"Hint store load deferred: {e}")
+    from src.audit.activity import forget_old_questions
+    forgetting = asyncio.create_task(forget_old_questions(store))
     try:
         yield
     finally:
+        forgetting.cancel()
         from src.ingestion.queue import ingest_queue
         await ingest_queue.stop_worker()
         from src.ingestion.embedding_isolation import shutdown_embedding_worker

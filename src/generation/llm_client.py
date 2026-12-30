@@ -11,6 +11,7 @@ from contextvars import ContextVar
 import requests
 
 from src.config import settings
+from src.generation import model_health
 from src.generation.accepted_settings import OPTIONAL, THINKING_HINT, AcceptedSettings, left_out
 from src.generation.http_deadline import post_json
 
@@ -507,19 +508,20 @@ def generate(system_prompt, user_prompt, temperature=0.1, max_tokens=2048, *, th
     full = settings.llm_max_output_tokens
 
     def call(limit, **changes):
-        return _call_llm(
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            model=settings.vllm_model_name,
-            temperature=temperature,
-            max_tokens=limit,
-            thinking=thinking,
-            **({"reasoning_mode": reasoning_mode} if reasoning_mode is not None else {}),
-            **({"on_text": on_text} if on_text is not None else {}),
-            **changes,
-        )
+        with model_health.listening():
+            return _call_llm(
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                model=settings.vllm_model_name,
+                temperature=temperature,
+                max_tokens=limit,
+                thinking=thinking,
+                **({"reasoning_mode": reasoning_mode} if reasoning_mode is not None else {}),
+                **({"on_text": on_text} if on_text is not None else {}),
+                **changes,
+            )
 
     def call_in_full():
         try:

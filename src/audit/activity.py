@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
@@ -116,6 +117,18 @@ class QueryActivitySpan:
             store=self.store,
         )
         return False
+
+
+async def forget_old_questions(store) -> None:
+    """Delete old questions now and every hour, for as long as the server runs."""
+    from src.config import settings
+    while True:
+        try:
+            if gone := await store.forget_questions(settings.question_history_days):
+                logger.info("Deleted %s questions older than %s days", gone, settings.question_history_days)
+        except Exception:
+            logger.warning("Old questions could not be deleted; trying again in an hour", exc_info=True)
+        await asyncio.sleep(3600)
 
 
 def query_activity_span(

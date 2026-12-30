@@ -235,6 +235,7 @@ class Settings(BaseSettings):
 
     # Audit
     audit_log_path: str = "data/audit.jsonl"
+    question_history_days: int = Field(default=90, ge=0, le=3650, title="Keep questions for (days)", description="Questions, who asked them and their sources are deleted after this many days. 0 keeps them.")
 
     # Staged technical-document rollout; metadata capture is independent of selection.
     revision_selection_enabled: bool = Field(default=True, description="Select established newest applicable editions after ACL/dataset checks. Ambiguous editions remain available.")

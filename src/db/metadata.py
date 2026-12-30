@@ -1,4 +1,6 @@
 from __future__ import annotations
+from datetime import datetime, timedelta, timezone
+
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
@@ -7,7 +9,7 @@ from src.db.models import (
     Base, DocumentRecord, Category, CategoryProposal, Entity, EntityMention,
     EntityMergeProposal, Relationship, AclGroup, Persona, Dataset, WebConnector,
     RegisteredSchema, SchemaHintRecord, ApiApplication, ApiKeyRecord,
-    QueryActivity, FigureAssetRecord, FigureLinkRecord, UploadRecord, DocumentActivity, PageAccess,
+    QueryActivity, QueryMetrics, FigureAssetRecord, FigureLinkRecord, UploadRecord, DocumentActivity, PageAccess,
 )
 from src.db.schema_registry import TableSchema, ColumnSchema
 from src.db.hint_store import SchemaHint
@@ -94,6 +96,8 @@ class MetadataStore:
                     await conn.execute(text(f"SELECT {col} FROM {table} LIMIT 1"))
                 except Exception:
                     await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}"))
+
+            await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_query_activity_created_at ON query_activity (created_at)"))
 
             # Migrate data from old applications table to datasets
             try:
@@ -908,6 +912,16 @@ class MetadataStore:
                 .limit(limit)
             )
             return list(result.scalars().all())
+
+    async def forget_questions(self, days: int, *, now: datetime | None = None) -> int:
+        """Delete questions, and who asked them, that are older than ``days``. 0 keeps all."""
+        if not days:
+            return 0
+        limit = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+        async with self.session_factory() as session:
+            gone = [await session.execute(delete(table).where(table.created_at < limit)) for table in (QueryActivity, QueryMetrics)]
+            await session.commit()
+            return sum(result.rowcount for result in gone)
 
     async def search_entities(self, query, entity_type=None):
         async with self.session_factory() as session:
