@@ -589,8 +589,9 @@ def test_an_answer_that_does_not_hold_is_still_refused(monkeypatch, draft):
     assert 'guide.pdf' in result['answer']  # where to look
 
 
-def test_an_answer_of_gaps_is_no_answer(monkeypatch):
-    draft = 'The archive is made with `erase archive all` [E1].'
+@pytest.mark.parametrize('draft', ['The archive is made with `erase archive all` [E1].',
+                                   'The archive is made with `erase archive all` [E1] and `reload now` [E1].'])
+def test_an_answer_of_gaps_is_no_answer(monkeypatch, draft):
     assert twice(monkeypatch, draft, draft, intent='', question='What is an archive?')[0]['response_kind'] == 'insufficient_evidence'
 
 
