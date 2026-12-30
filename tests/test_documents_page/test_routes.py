@@ -86,7 +86,8 @@ async def desk(store, tmp_path, monkeypatch):
     desk.files = files
 
     async def send(name="New.pdf", content=b"%PDF-1.7 new", client=None, dataset=None, **headers):
-        return await (client or desk.client).post(f"api/datasets/{(dataset or desk.guides).id}/files", content=content,
+        return await (client or desk.client).post(f"api/datasets/{(dataset or desk.guides).id}/files",
+                                                  files={"file": ("file", content, "application/pdf")},
                                                   headers={"X-File-Name": quote(name)} | {k.replace("_", "-"): v for k, v in headers.items()})
     desk.send = send
     return desk
@@ -124,7 +125,7 @@ async def every_route(client, dataset, doc="guide"):
     base = f"api/datasets/{dataset}/files"
     for method, path in (("GET", "api/me"), ("GET", base), ("POST", base), ("GET", f"api/files/{doc}"),
                          ("GET", f"api/files/{doc}/pictures/p"), ("GET", f"api/files/{doc}/original"),
-                         ("POST", f"api/files/{doc}/read-again"), ("DELETE", f"api/files/{doc}"), ("DELETE", "api/uploads/u")):
+                         ("POST", f"api/files/{doc}/read-again"), ("POST", f"api/files/{doc}/delete"), ("POST", "api/uploads/u/remove")):
         yield method, path, await client.request(method, path, headers={"X-File-Name": "a.pdf"} if method == "POST" else {})
 
 
@@ -143,6 +144,19 @@ async def test_without_a_session_there_is_nothing(desk):
     assert await desk.store.get_document("guide")
 
 
+async def test_security_filters_let_every_request_through(desk):
+    """Filters in front of web sites commonly allow only GET and POST, and a body only as a form, in text or as JSON."""
+    methods = {m for r in routes.router.routes for m in r.methods}
+    assert methods <= {"GET", "HEAD", "POST"}
+    bare = await desk.client.post(f"api/datasets/{desk.guides.id}/files", content=b"%PDF-1.7", headers={"X-File-Name": "a.pdf"})
+    assert bare.status_code == 400 and "Reload" in bare.json()["fix"]
+    for form in ({"files": {"other": ("file", b"%PDF-1.7")}}, {"data": {"file": "text"}}, {"files": [("file", ("a", b"1")), ("file", ("b", b"2"))]},
+                 {"content": b"--b", "headers": {"X-File-Name": "a.pdf", "Content-Type": "multipart/form-data"}}):
+        odd = await desk.client.post(f"api/datasets/{desk.guides.id}/files", **{"headers": {"X-File-Name": "a.pdf"}} | form)
+        assert odd.status_code == 400 and odd.json()["fix"], form
+    assert await desk.store.list_uploads() == []
+
+
 async def test_changes_from_other_sites_are_refused(desk):
     await desk.file()
     for origin in ("https://evil.example", "null", "", "https://chat.example.com.evil.example", "http://chat.example.com"):
@@ -150,7 +164,7 @@ async def test_changes_from_other_sites_are_refused(desk):
         async for method, path, response in every_route(desk.client, desk.guides.id):
             assert method == "GET" or response.status_code == 403, (origin, path)
     del desk.client.headers["Origin"]
-    assert (await desk.client.delete("api/files/guide")).status_code == 403
+    assert (await desk.client.post("api/files/guide/delete")).status_code == 403
     assert await desk.store.get_document("guide") and await desk.store.list_uploads() == []
 
 
@@ -216,7 +230,7 @@ async def test_a_change_of_the_dataset_counts_at_once(desk):
     async for _, path, response in every_route(desk.client, desk.guides.id):
         assert path == "api/me" or response.status_code == 404
     await desk.store.change(desk.guides, managing_groups=["network-owners"], active=False)
-    assert (await desk.client.delete("api/files/guide")).status_code == 404
+    assert (await desk.client.post("api/files/guide/delete")).status_code == 404
     assert await desk.store.get_document("guide")
 
 
@@ -232,7 +246,7 @@ async def test_a_file_with_its_own_groups_stays_unknown_to_other_managers(desk):
 
 async def test_a_file_without_a_dataset_is_for_the_administrator(desk):
     await desk.file("loose", "Loose.pdf", dataset_id=0)
-    assert (await desk.client.delete("api/files/loose")).status_code == 404
+    assert (await desk.client.post("api/files/loose/delete")).status_code == 404
 
 
 # Uploading
@@ -269,12 +283,21 @@ async def test_a_file_over_the_limit_is_refused_with_and_without_a_declared_size
     monkeypatch.setattr(settings, "documents_page_max_mb", 1)
     big = b"x" * (1024 * 1024 + 1)
 
-    async def parts():
-        for start in range(0, len(big), 65536):
-            yield big[start:start + 65536]
-    for content in (big, parts()):
-        response = await desk.send(content=content)
+    arrived = []
+
+    async def parts(content):
+        body = b'--b\r\nContent-Disposition: form-data; name="file"; filename="file"\r\n\r\n' + content + b"\r\n--b--\r\n"
+        for start in range(0, len(body), 65536):
+            arrived.append(start)
+            yield body[start:start + 65536]
+
+    async def undeclared(content):
+        return await desk.client.post(f"api/datasets/{desk.guides.id}/files", content=parts(content), headers={
+            "X-File-Name": "New.pdf", "Content-Type": "multipart/form-data; boundary=b"})
+    for response in (await desk.send(content=big), await desk.send(content=big * 2), await undeclared(big), await undeclared(big * 9)):
         assert response.status_code == 413 and "1 MB" in response.json()["detail"] and response.json()["fix"]
+    assert max(arrived) < 2 * len(big), "it goes on reading a body that is far too large"
+    assert list(desk.folder.glob("tmp*")) == []
     assert (await desk.send(content=big[:-1])).status_code == 201
     assert len(list(desk.folder.glob("tmp*"))) == 1
 
@@ -392,12 +415,12 @@ async def test_reading_again_needs_the_original_and_nobody_elses_change(desk):
 async def test_deleting_takes_back_a_new_version_that_waits(desk):
     await desk.file()
     await desk.send("Guide.pdf", X_Replaces="guide")
-    assert (await desk.client.delete("api/files/guide")).status_code == 200
+    assert (await desk.client.post("api/files/guide/delete")).status_code == 200
     assert await desk.files() == [] and desk.queue.list_jobs() == [] and list(desk.folder.glob("tmp*")) == []
     assert desk.vectors.deleted == ["guide"]
     [entry] = await desk.store.list_activity("guide")
     assert (entry.who, entry.action) == ("ana@example.com", "deleted")
-    assert (await desk.client.delete("api/files/guide")).status_code == 404
+    assert (await desk.client.post("api/files/guide/delete")).status_code == 404
 
 
 async def test_deleting_says_if_something_is_left_in_the_graph(desk, monkeypatch):
@@ -405,7 +428,7 @@ async def test_deleting_says_if_something_is_left_in_the_graph(desk, monkeypatch
         raise RuntimeError("no model")
     monkeypatch.setattr("src.knowledge.graph_rag.reconcile_lightrag_with_metadata", broken)
     await desk.file()
-    response = await desk.client.delete("api/files/guide")
+    response = await desk.client.post("api/files/guide/delete")
     assert response.status_code == 200 and "administrator" in response.json()["note"] and "no model" not in response.text
 
 
@@ -414,17 +437,17 @@ async def test_uploads_can_be_taken_back_while_they_wait_and_dismissed_when_they
     upload = row["id"].removeprefix("upload-")
     [job] = desk.queue.list_jobs()
     job.taken, job.step = True, IngestStep.PARSING
-    being_read = await desk.client.delete(f"api/uploads/{upload}")
+    being_read = await desk.client.post(f"api/uploads/{upload}/remove")
     assert being_read.status_code == 409 and "being read" in being_read.json()["detail"]
     job.taken = False
-    assert (await desk.client.delete(f"api/uploads/{upload}")).status_code == 200
+    assert (await desk.client.post(f"api/uploads/{upload}/remove")).status_code == 200
     assert await desk.files() == []
     await desk.send()
     await desk.store.interrupt_uploads()
     [row] = await desk.files()
     stranger = await desk.sign_in("lab", "lab-owners")
-    assert (await stranger.delete(f"api/uploads/{row['id'][7:]}")).status_code == 404
-    assert (await desk.client.delete(f"api/uploads/{row['id'][7:]}")).status_code == 200
+    assert (await stranger.post(f"api/uploads/{row['id'][7:]}/remove")).status_code == 404
+    assert (await desk.client.post(f"api/uploads/{row['id'][7:]}/remove")).status_code == 200
     assert await desk.files() == []
 
 
@@ -432,9 +455,9 @@ async def test_an_upload_with_its_own_groups_is_not_for_other_managers(desk):
     await desk.store.open_upload(job_id="theirs", action="add", filename="Secret.pdf", dataset_id=desk.guides.id, acl_groups=["legal"],
                                  follows=False, uploaded_by="raj", size=1)
     await desk.store.fail_upload("theirs", "why", "fix")
-    assert await desk.files() == [] and (await desk.client.delete("api/uploads/theirs")).status_code == 404
+    assert await desk.files() == [] and (await desk.client.post("api/uploads/theirs/remove")).status_code == 404
     legal = await desk.sign_in(*OWNER, "legal")
-    assert len(await desk.files(legal)) == 1 and (await legal.delete("api/uploads/theirs")).status_code == 200
+    assert len(await desk.files(legal)) == 1 and (await legal.post("api/uploads/theirs/remove")).status_code == 200
 
 
 async def test_the_address_without_its_last_slash_works_behind_the_proxy(desk):

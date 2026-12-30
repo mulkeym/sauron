@@ -48,7 +48,7 @@ You need [Sauron as a model in Open WebUI](openwebui-model.md) first.
    }
    ```
 
-   Here `FIGURE_PUBLIC_BASE_URL` is `https://chat.example.org/sauron`. The proxy must let through files of the size you allow (in nginx `client_max_body_size`; Caddy has no limit of its own).
+   Here `FIGURE_PUBLIC_BASE_URL` is `https://chat.example.org/sauron`. The proxy must let through files of the size you allow (in nginx `client_max_body_size`; Caddy has no limit of its own). A security filter in front, such as BunkerWeb or ModSecurity, often has a much smaller limit, commonly around 10 MB. The page only uses GET and POST and sends files as a normal web form, so the usual rules let it through.
 3. **Keep the originals.** Set `SOURCE_ORIGINALS_DIR` to a private folder on storage that lasts. Without it, files can't be downloaded or read again.
 4. **Choose the managing groups** under **Managed by** on the page of each dataset.
 5. **Make it easy to find.** In Open WebUI, **Admin Panel → Settings → Models → sauron**, add `My documents` as a suggested prompt.
@@ -107,6 +107,7 @@ Someone who looks after a dataset sees only the files that they can read. A file
 | The link opens Open WebUI, or a page that isn't found | The proxy doesn't pass `/my-documents` to Sauron (step 2) |
 | "This link has been used or is too old" | Each link works once, within 10 minutes. Write `my documents` again |
 | **Continue** leads to "This request didn't come from the page itself" | The address in step 1 isn't the one people's browsers use, for example `http` instead of `https` |
-| "The server in front of Sauron doesn't let a file of this size through" | Raise the proxy's limit (step 2) |
+| "The server in front of Sauron doesn't let a file of this size through" | Raise the limit of the proxy or security filter (step 2) |
+| "A security filter in front of Sauron refused this" | Look in the filter's log for the rule, and make an exception for `/my-documents` |
 | No connection to Sauron | Sauron is being restarted or the network is down. The page goes on by itself |
 | Sauron answers `my documents` like a question | The message has other words in it, or a system prompt or filter in Open WebUI changes it |

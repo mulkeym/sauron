@@ -26,6 +26,13 @@ def test_nothing_is_inline(name):
     assert all(re.search(r"\ssrc=", tag) for tag in re.findall(r"<script[^>]*>", text))
 
 
+def test_the_page_sends_only_what_security_filters_let_through():
+    """They commonly stop a bare PDF as a body, and every method but GET and POST."""
+    script = TEXTS["page.js"]
+    assert set(re.findall(r'(?:ask|\.open)\("([A-Z]+)"', script)) == {"GET", "POST"} and "DELETE" not in script
+    assert ".send(form)" in script and ".send(f.file)" not in script
+
+
 def test_every_sign_is_drawn():
     drawn = set(re.findall(r'<symbol id="([\w-]+)"', TEXTS["page.html"]))
     used = set(re.findall(r'href="#([\w-]+)"', TEXTS["page.html"])) | set(re.findall(r'icon\("([\w-]+)"\)', TEXTS["page.js"]))

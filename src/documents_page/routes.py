@@ -24,7 +24,7 @@ from src.documents_page import links, view
 from src.figures.service import image_bytes, reference
 from src.ingestion.queue import Busy, ingest_queue
 from src.ingestion.reading import TYPES as READABLE, explain
-from src.ingestion.uploads import TooLarge, save_stream
+from src.ingestion.uploads import TooLarge, file_of_form, pieces, save_stream
 from src.sources.service import presentation
 from src.sources.storage import CHUNK_SIZE, OriginalStore
 
@@ -239,7 +239,7 @@ def _another_name(name: str, taken: set[str]) -> str:
 
 @router.post("/api/datasets/{dataset_id}/files")
 async def upload(dataset_id: int, request: Request, person=Depends(_person)):
-    """One file as the body. If its name is there, the person has to say what to do."""
+    """One file in a form, with its name in a header. If that name is there, the person has to say what to do."""
     dataset = await _dataset(dataset_id, person)
     name = _file_name(request.headers.get("x-file-name", ""))
     ending = Path(name).suffix.lower()
@@ -256,10 +256,14 @@ async def upload(dataset_id: int, request: Request, person=Depends(_person)):
             raise HTTPException(404, GONE)
     limit = _limit_mb() * 1024**2
     too_large = _refused(413, f"This file is larger than {_limit_mb()} MB.", "Split it into smaller files, or ask an administrator to raise the limit.")
-    if request.headers.get("content-length", "0").isdigit() and int(request.headers.get("content-length", "0")) > limit:
-        return too_large
     try:
-        path, size = await save_stream(name, request.stream(), limit)
+        file = await file_of_form(request, limit)
+        if file is None:
+            return _refused(400, "This page has changed since you opened it.", "Reload the page and upload the file again.")
+        try:
+            path, size = await save_stream(name, pieces(file), limit)
+        finally:
+            await file.close()
     except TooLarge:
         return too_large
     submitted = None
@@ -307,7 +311,7 @@ async def read_again(doc_id: str, person=Depends(_person)):
     return await _row(doc_id, dataset, person)
 
 
-@router.delete("/api/files/{doc_id}")
+@router.post("/api/files/{doc_id}/delete")
 async def delete(doc_id: str, person=Depends(_person)):
     await _document(doc_id, person)
     store = get_metadata_store()
@@ -320,7 +324,7 @@ async def delete(doc_id: str, person=Depends(_person)):
     return {"note": ""}
 
 
-@router.delete("/api/uploads/{job_id}")
+@router.post("/api/uploads/{job_id}/remove")
 async def take_back(job_id: str, person=Depends(_person)):
     """An upload that waits, or the note that one failed."""
     store = get_metadata_store()

@@ -39,6 +39,9 @@ const readers = files => files.length && files.every(f => f.own_groups && f.own_
 
 /* Talking to Sauron */
 const AWAY = new Set([502, 503, 504]);  // from the server in front of Sauron, while it restarts
+/* A refusal that isn't Sauron's own, but comes from a server or security filter in front of it */
+const between = status => status === 413 ? {detail: "The server in front of Sauron doesn't let a file of this size through.", fix: "Ask an administrator to raise its limit.", again: true}
+  : [400, 403, 405, 406, 415, 429].includes(status) ? {detail: `A security filter in front of Sauron refused this (error ${status}).`, fix: "Ask an administrator to let this page through.", again: true} : {};
 async function ask(method, path, headers = {}) {
   let answer;
   try { answer = await fetch(path, {method, headers, credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(method === "GET" ? 30000 : 90000)}); }
@@ -51,7 +54,7 @@ async function ask(method, path, headers = {}) {
   if (cut) { cut = 0; clock(); }
   const said = await answer.json().catch(() => ({}));
   if (answer.status === 401) finish();
-  if (!answer.ok) throw Object.assign(new Error(said.detail || "Sauron didn't answer. Try again in a moment."), {status: answer.status, fix: said.fix || ""});
+  if (!answer.ok) { const why = said.detail ? said : between(answer.status); throw Object.assign(new Error(why.detail || "Sauron didn't answer. Try again in a moment."), {status: answer.status, fix: why.fix || ""}); }
   return said;
 }
 const trouble = e => { if (!over) say([e.message, e.fix].filter(Boolean).join(" ")); };
@@ -242,7 +245,7 @@ function question(title, text, buttons, canClose = true) {
 }
 
 /* Deleting, reading again */
-const gone = f => f.actions.includes("delete") ? ask("DELETE", `api/files/${encodeURIComponent(f.id)}`) : ask("DELETE", `api/uploads/${encodeURIComponent(f.id.replace("upload-", ""))}`);
+const gone = f => f.actions.includes("delete") ? ask("POST", `api/files/${encodeURIComponent(f.id)}/delete`) : ask("POST", `api/uploads/${encodeURIComponent(f.id.replace("upload-", ""))}/remove`);
 async function each(files, act, doing) {
   let done = 0, note = "";
   files.forEach(f => asking.set(f.id, doing)); picked.clear(); draw();
@@ -330,7 +333,7 @@ async function send() {
       if (answer === "keep") { f.keep = true; waiting.unshift(f); } else if (answer === "replace") { f.replaces = said.same.id; waiting.unshift(f); } else local = local.filter(x => x !== f);
       f.sent = 0; f.request = null; f.text = "Waiting to be uploaded";
     }
-    else if (status && !AWAY.has(status)) fail(f, said.detail || "Sauron didn't take this file.", said.fix || "Try again, or ask an administrator.", status >= 500 || status === 409);
+    else if (status && !AWAY.has(status)) fail(f, said.detail || "Sauron didn't take this file.", said.fix || "Try again, or ask an administrator.", status >= 500 || status === 409 || said.again);
     else fail(f, "The connection broke off.", "Try again.", true);
     draw();
   }
@@ -346,9 +349,10 @@ function post(f) {
     if (f.replaces) x.setRequestHeader("X-Replaces", f.replaces);
     f.text = "Uploading, 0%";
     x.upload.onprogress = e => { if (!e.lengthComputable) return; f.sent = e.loaded / e.total; f.text = f.sent < 1 ? `Uploading, ${Math.floor(f.sent * 100)}%` : "Uploading, nearly done"; drawList(); if (open === f.id) drawDetails(); };
-    x.onload = () => { let said = {}; try { said = JSON.parse(x.responseText); } catch (e) { /* an answer of the proxy */ } if (x.status === 413 && !said.detail) said = {detail: "The server in front of Sauron doesn't let a file of this size through.", fix: "Ask an administrator to raise its limit."}; done({status: x.status, said}); };
+    x.onload = () => { let said = {}; try { said = JSON.parse(x.responseText); } catch (e) { /* not from Sauron */ } if (!said.detail && !said.id) said = between(x.status); done({status: x.status, said}); };
     x.onerror = x.onabort = () => done({status: 0, said: {}});
-    x.send(f.file); draw();
+    const form = new FormData(); form.append("file", f.file, "file");
+    x.send(form); draw();
   });
 }
 let target = null;
@@ -390,7 +394,7 @@ document.addEventListener("click", e => {
   else if (at("[data-more]") && f) { if (menu && menu.from === f.id) noMenu(true); else openMenu(at("[data-more]"), f); }
   else if (at("[data-item]")) { const x = find(menu.from), what = at("[data-item]").dataset.item; noMenu(true); act(what, x); }
   else if (at("[data-do]")) act(at("[data-do]").dataset.do, find(open));
-  else if (at("[data-settle]")) { at("[data-settle]").disabled = true; each([{name: "", id: at("[data-settle]").dataset.settle}], u => ask("DELETE", `api/uploads/${encodeURIComponent(u.id)}`)); }
+  else if (at("[data-settle]")) { at("[data-settle]").disabled = true; each([{name: "", id: at("[data-settle]").dataset.settle}], u => ask("POST", `api/uploads/${encodeURIComponent(u.id)}/remove`)); }
   else if (at("[data-page]")) { page = +at("[data-page]").dataset.page; drawDetails(); }
   else if (at("[data-shut]")) leave();
   else if (at("#theme")) { const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = next; try { localStorage.setItem("sauron-theme", next); } catch (err) { /* storage is off */ } }
