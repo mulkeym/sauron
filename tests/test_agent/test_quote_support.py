@@ -579,3 +579,44 @@ def test_a_left_out_place_in_a_list_or_table_keeps_the_layout(monkeypatch):
     result, _ = twice(monkeypatch, draft, draft)
     assert '| Check | *(command left out: it is not in the documents)* [Etext] |' in result['answer']
     assert '1. Run *(command left out: it is not in the documents)* [Etext].\n2. Wait [Etext].' in result['answer']
+
+
+STEPS = ('The router’s speed test uses the SD-WAN control plane.\n1. From the menu, choose Tools > Operational Commands.\n'
+         '2. Do one of the following:\n• For one device, click ... adjacent to the device.\n'
+         'This file has a name similar to host-20210602.tar.gz, where the numeric field is the date.\nRun show control connections detail to check it.')
+
+
+@pytest.mark.parametrize('answer', [
+    'It says "The router\'s speed test uses the SD-WAN control plane." [Etext]',                          # another apostrophe
+    'It says "The router’s speed test uses the SD\u2011WAN control plane." [Etext]',                     # another hyphen
+    '> "1. From the menu, choose Tools > Operational Commands.\n> 2. Do one of the following:\n> • For one device, click ... adjacent to the device." [Etext]',
+])
+def test_signs_that_only_look_different_are_no_difference(answer):
+    assert plain(answer, citation(text=STEPS), require_quotes=True)['answer'] == answer
+
+
+def test_an_ellipsis_of_the_document_does_not_split_the_quotation():
+    answer = 'Then "For one device click ... adjacent to the device" [Etext].'
+    assert plain(answer, citation(text=STEPS))['answer'] == 'Then "For one device, click ... adjacent to the device." [Etext].'
+
+
+def test_a_word_that_leads_into_the_quotation_moves_out_of_it():
+    answer = 'You get a file "with a name similar to host-20210602.tar.gz, where the numeric field is the date" [Etext].'
+    assert plain(answer, citation(text=STEPS), require_quotes=True)['answer'] == (
+        'You get a file with "a name similar to host-20210602.tar.gz, where the numeric field is the date." [Etext].')
+    never = answer.replace('"with', '"never')
+    assert plain(never, citation(text=STEPS), require_quotes=True)['validation_reason'] == 'unsupported_quote'
+
+
+def test_a_command_without_a_source_gets_the_passage_it_is_in():
+    source, start = citation(text=STEPS), 'The control plane is described [Etext].\n\n'
+    result = plain(start + 'Run `show control connections detail` first.', source, citation('Eother', 'Other text.'), require_quotes=True)
+    assert result['answer'] == start + 'Run `show control connections detail` [Etext] first.'
+    for other in ('show control', 'show control connections all', 'Show control connections detail', 'show control connections detai'):
+        assert plain(start + f'Run `{other}` first.', source, require_quotes=True)['validation_reason'] == 'unsupported_quote', other
+
+
+def test_a_command_can_be_copied():
+    source = citation(text='Run show control-connections --all to check it.')
+    answer = 'Run `show control\u2011connections --all` [Etext].\n\n```\nshow control\u2010connections --all\n```'
+    assert plain(answer, source, require_quotes=True)['answer'] == answer.replace('\u2011', '-').replace('\u2010', '-')

@@ -9,10 +9,14 @@ import unicodedata
 from difflib import SequenceMatcher
 
 
+# Signs that only look different: a typographic apostrophe, a hyphen that doesn't break, a minus sign.
+_SAME_SIGNS = str.maketrans({"\u2019": "'", "\u2018": "'", "\u2010": "-", "\u2011": "-", "\u2212": "-"})
+
+
 def normalize_quote(text: str) -> str:
     # PDF extraction may omit spaces or wrap lines. Preserve case, punctuation,
     # negation, numbers and direction; never fuzzy-match a different statement.
-    text = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).replace("\u00ad", "")
+    text = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).replace("\u00ad", "").translate(_SAME_SIGNS)
     # Do not merge separate numeric values ("9 0" must not become "90").
     return re.sub(r"(?<!\d) | (?!\d)", "", text)
 
@@ -146,7 +150,7 @@ def unsupported_quotes(answer, citations, question="", documents=None, filenames
     paragraphs = re.split(r"\n\s*\n", answer)
     for paragraph, ids in zip(paragraphs, _paragraph_sources(paragraphs)):
         for quote, is_code in literal_spans(paragraph):
-            needle = normalize_quote(quote)
+            needle = normalize_quote(quote if is_code else re.sub(r"\n[ \t]*>", "\n", quote))  # a quotation in a Markdown quote
             # Quoting a term from the user's question is not a source quotation.
             if not needle or (not is_code and needle.rstrip(".,;:!?") in normalize_quote(question)):
                 continue
@@ -247,8 +251,9 @@ def credit_quotations(answer, supplied, question="", documents=None, runs=None):
     words must be whole and exact, and a short value such as "60 seconds" is left out, so
     it can't borrow a passage about something else. Only passages the model was given count,
     from a document its paragraph cites, or the answer when the paragraph cites nothing.
-    Its own citations stay, and so do code and quotations that no passage contains. One
-    that runs over several passages in a row gets all of them.
+    Its own citations stay, and so does all that no passage contains. One that runs over
+    several passages in a row gets all of them. A command gets a citation only if it is long
+    enough to be told from a label and its paragraph cites nothing.
     """
     by_id = {c.evidence_id: c for c in supplied}
     runs = passage_runs(supplied) if runs is None else runs
@@ -264,12 +269,12 @@ def credit_quotations(answer, supplied, question="", documents=None, runs=None):
             return min(pages, default=float("inf"))
 
         def replace(match):
-            quote = match[1]
-            if (quote is None or (_is_label(quote) and re.search(r"\d", quote))
+            quote, is_code = match[1] or match[0][1:-1], match[1] is None
+            if ((is_code and (ids or _is_label(quote))) or (_is_label(quote) and re.search(r"\d", quote))
                     or not unsupported_quotes(match[0] + refs, supplied, question, documents, runs=runs)):
                 return match[0]
             # The comma or full stop before the closing mark is often the answer's own.
-            for exact in dict.fromkeys((quote, quote.rstrip(".,"))):
+            for exact in dict.fromkeys((quote,) if is_code else (quote, quote.rstrip(".,"))):
                 words = r"(?<!\w)" + r"\s*".join(map(re.escape, exact.split())) + r"(?!\w)"
                 sources = [c for c in supplied if c.source_kind == "document" and c.doc_id in {x.doc_id for x in cited}
                            and normalize_quote(exact) in normalize_quote(primary_text(c.snippet))
@@ -291,6 +296,8 @@ def credit_quotations(answer, supplied, question="", documents=None, runs=None):
 
 # Words that a quotation may add to the document's own without saying anything else.
 _FILLERS = set("a an the of to and that which this these is are then also please your".split())
+# Words that lead into a quotation. They belong in front of it.
+_LEADS = _FILLERS | set("with by from in on at for as it has have be".split())
 # Words that decide what a sentence says. They may be missing from neither side.
 _DECIDING = re.compile(r"no|not|never|none|nor|neither|without|cannot|\w+n['’]t|only|unless|except|until|before|after|if|when|optional|may|can|must|should")
 _JOINT = re.compile(r"\s*(?:\[\s*(?:\.{3}|…)\s*\]|\.{3,}|…)[\s.]*")
@@ -300,7 +307,7 @@ def _words(text):
     """(word, start, end) of each word, without the punctuation around it. Signs before a number stay."""
     found = []
     for match in re.finditer(r"\S+", text):
-        word = unicodedata.normalize("NFKC", match[0]).casefold().strip(".,:;?!'\"‘’“”()[]{}*_#|•·")
+        word = re.sub(r"[–—]", "-", unicodedata.normalize("NFKC", match[0]).translate(_SAME_SIGNS)).casefold().strip(".,:;?!'\"‘’“”()[]{}*_#|•·")
         if word:
             found.append((word, match.start(), match.end()))
     return found
@@ -366,26 +373,36 @@ def correct_quotations(answer, supplied, question="", documents=None, runs=None)
         candidates = sorted((run for run in passages if run[1] in cited), key=lambda run: (len(set(run[0]) - ids), len(run[0])))
 
         def original(part):
+            """(words that lead into it, the words of the document, its passages)"""
             for exact in (part, part.rstrip(".,")):
                 words = r"(?<!\w)" + r"\s*".join(map(re.escape, exact.split())) + r"(?!\w)"
                 for run, _, whole, plain in candidates:
                     if not _is_label(exact) and normalize_quote(exact) in plain and re.search(words, whole):
-                        return exact, run
-            for run, _, whole, _ in candidates:
-                exact = _closest(part, whole)
-                if exact and not re.search(r'["“”`|]|\[E', exact):
-                    return exact, run
-            return None
+                        return "", exact, run
+            lead, rest = "", part
+            while True:
+                for run, _, whole, _ in candidates:
+                    exact = _closest(rest, whole)
+                    if exact and not re.search(r'["“”`|]|\[E', exact):
+                        return lead, exact, run
+                word, _, rest = rest.lstrip().partition(" ")
+                if word.casefold() not in _LEADS or len(lead.split()) == 2:
+                    return None
+                lead += word + " "
 
         def replace(match):
             quote = match[1]
             if quote is None or not unsupported_quotes(match[0] + refs, supplied, question, documents, runs=runs):
                 return match[0]
-            parts = [original(part) for part in _JOINT.split(quote) if part.strip()]
+            quote = re.sub(r"\n[ \t]*>", "\n", quote)
+            whole = original(quote)  # The document can have an ellipsis itself.
+            if whole and normalize_quote(whole[1]) == normalize_quote(quote.rstrip(".,")):
+                return match[0]  # It only lacks its citation, see credit_quotations.
+            parts = [whole] if whole else [original(part) for part in _JOINT.split(quote) if part.strip()]
             if not parts or None in parts:
                 return match[0]
-            added = "".join(f" [{eid}]" for eid in dict.fromkeys(eid for _, run in parts for eid in run) if eid not in ids)
-            fixed = " … ".join(f"{match[0][0]}{exact}{match[0][-1]}" for exact, _ in parts) + added
+            added = "".join(f" [{eid}]" for eid in dict.fromkeys(eid for *_, run in parts for eid in run) if eid not in ids)
+            fixed = " … ".join(f"{lead}{match[0][0]}{exact}{match[0][-1]}" for lead, exact, _ in parts) + added
             return match[0] if unsupported_quotes(fixed + refs, supplied, question, documents, runs=runs) else fixed
         return re.sub(r'`[^`\n]+`|["“]([^"”]+)["”]', replace, text)
     return _change_paragraphs(answer, paragraph)
@@ -499,6 +516,11 @@ def retrieve_quote_support(state, pack, failures):
     for c in selected:
         existing[chunk_key(c)] = c.model_copy(update={"score": priority})
     return {**state, "retrieved_chunks": list(existing.values())}
+
+
+def plain_hyphens_in_code(answer):
+    """Commands are copied. Models write some with a hyphen that no program understands."""
+    return re.sub(r"```[\s\S]*?(?:```|$)|`[^`\n]+`", lambda code: re.sub("[\u2010\u2011]", "-", code[0]), answer)
 
 
 def repair_quotation_punctuation(answer, citations):
