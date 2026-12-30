@@ -80,8 +80,43 @@ def test_knowledge_graph_draws_without_internet(open_page, view):
         page.select_option("#kg-renderer", "3d")
     page.wait_for_selector("#graph-container canvas", timeout=5000)
     page.wait_for_timeout(1500)
-    if view == "cosmos":  # the page fits the view while the nodes still move, so they can end up outside it
-        page.evaluate("cosmosGraph.pause(); cosmosGraph.fitView(0)")
-        page.wait_for_timeout(300)
     assert _drawn_share(page) > 0.005
     assert (blocked, errors) == ([], [])
+
+
+def _open_cosmos(open_page, count):
+    page, _, errors = open_page(
+        "knowledge_graph.html", entities=ENTITIES[:count], relationships=RELATIONSHIPS[:count - 1], personas=[],
+        datasets=[], answers={"/admin/api/knowledge-graph/rebuild": {"json": {"running": False, "jobs": []}}})
+    page.wait_for_function("cosmosGraph && cosmosGraph.isReady", timeout=5000)
+    return page, errors
+
+
+@pytest.mark.parametrize("count", [1, 3, 18])
+def test_cosmos_view_keeps_the_whole_graph_in_the_picture(open_page, count):
+    page, errors = _open_cosmos(open_page, count)
+    for _ in range(3):  # it used to drift out of the picture after half a second
+        page.wait_for_timeout(1000)
+        width, height, places = page.evaluate("""() => {
+            const at = cosmosGraph.getPointPositions(), places = [];
+            for (let i = 0; i < at.length; i += 2) places.push(cosmosGraph.spaceToScreenPosition([at[i], at[i + 1]]));
+            return [cosmosGraph.canvas.clientWidth, cosmosGraph.canvas.clientHeight, places];
+        }""")
+        assert len(places) == count
+        assert all(0 < x < width and 0 < y < height for x, y in places)
+        if count > 1:
+            across, down = ([place[axis] for place in places] for axis in (0, 1))
+            assert max((max(across) - min(across)) / width, (max(down) - min(down)) / height) > 0.5
+    assert errors == []
+
+
+def test_cosmos_view_leaves_a_zoom_by_the_user_alone(open_page):
+    page, errors = _open_cosmos(open_page, 18)
+    page.wait_for_timeout(500)
+    page.locator("#graph-container").hover()
+    page.mouse.wheel(0, -400)
+    page.wait_for_timeout(300)
+    zoomed = page.evaluate("cosmosGraph.getZoomLevel()")
+    page.wait_for_timeout(1500)
+    assert page.evaluate("cosmosGraph.getZoomLevel()") == zoomed
+    assert errors == []
