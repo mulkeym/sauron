@@ -103,7 +103,7 @@ async def chat_completions(
     if task:
         try:
             with llm_session(headers=http.headers, agent_id=agent_id):
-                reply = await openwebui.run_task([m.model_dump() for m in payload.messages])
+                reply = await openwebui.run_task([m.model_dump() for m in payload.messages], task)
         except LLMError as exc:
             raise HTTPException(status_code=502, detail="The model did not complete this job.") from exc
         if payload.stream:

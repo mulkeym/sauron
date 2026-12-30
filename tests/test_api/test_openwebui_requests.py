@@ -88,6 +88,26 @@ def test_title_job_with_no_answer_is_a_clean_error(sauron):
     assert response.status_code == 502
 
 
+def test_suggestions_are_told_what_sauron_can_do(sauron):
+    """Open WebUI asks for "concrete actions", so models suggested to delete a file or export a picture."""
+    sauron.reply = '{"follow_ups": ["What does step 2 change?"]}'
+    asked = [{"role": "system", "content": "Be brief."},
+             {"role": "user", "content": "### Task:\nPredict 3-5 useful messages.\n<chat_history>\nUSER: list files\n</chat_history>"}]
+    response = ask(sauron, asked, **{"X-Sauron-Task": "follow_up_generation"})
+    assert response.json()["choices"][0]["message"]["content"] == sauron.reply
+    sent = sauron.sent[0]["messages"]
+    assert sent[0] == asked[0] and [m["role"] for m in sent] == ["system", "user"]  # some models take one system message only
+    assert sent[1]["content"] == asked[1]["content"] + "\n" + openwebui.ABOUT_SUGGESTIONS  # last, so no chat text can follow it
+    sauron.query.assert_not_awaited()
+
+
+def test_suggestions_asked_for_in_parts_are_told_too(sauron):
+    sauron.reply = '{"follow_ups": []}'
+    messages = [{"role": "user", "content": [{"type": "text", "text": "Suggest something"}]}]
+    assert ask(sauron, messages, **{"X-Sauron-Task": "follow_up_generation"}).status_code == 200
+    assert openwebui.ABOUT_SUGGESTIONS in openwebui.message_text(sauron.sent[0]["messages"][-1]["content"])
+
+
 @pytest.mark.parametrize('missing, status', [("X-API-Key", 403), ("X-Sauron-Username", 401)])
 def test_title_job_still_needs_a_key_and_a_user(sauron, missing, status):
     headers = {k: v for k, v in HEADERS.items() if k != missing}
