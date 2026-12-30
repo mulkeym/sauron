@@ -207,6 +207,7 @@ Documents and connectors can be organized into **datasets** (projects/workspaces
 
 - Each dataset has a page for its name, description, groups, documents, uploads and on/off switch. See [the dataset guide](docs/datasets.md)
 - A dataset's groups decide who can use its documents and the tables in them. A document can have its own groups instead
+- Its managing groups decide who can add, replace and delete files from Open WebUI, on the page [My documents](docs/my-documents.md)
 - A dataset that is off is left out of every answer and search
 - The **Knowledge Graph** can be filtered by dataset (server-side entity filtering via document tracing)
 - The **Playground** can be scoped to a dataset (restricts vector search to the dataset's documents via `doc_id IN` filtering)
@@ -319,7 +320,8 @@ curl -s -X POST http://localhost:8080/api/v1/query/async \
 # Optional: skip the query cache (force a full retrieval)
 # -d '{"question":"...","skip_cache":true}'
 
-# List datasets / upload into a dataset
+# List the datasets you can read (can_manage says which you may change), and upload into one.
+# Uploading takes one of its managing groups: see docs/my-documents.md
 curl -s http://localhost:8080/api/v1/datasets \
   -H "X-API-Key: <your-app-key>" -H "Authorization: Bearer <jwt>"
 
@@ -596,7 +598,8 @@ Services:
 
 **For chatting with documents, use [Sauron as a model in Open WebUI](docs/openwebui-model.md).** People see
 Sauron's checked answer with its sources and diagrams, on a standard Open WebUI install. The MCP connection below
-suits people who want Open WebUI's own model to use Sauron as one of several tools.
+suits people who want Open WebUI's own model to use Sauron as one of several tools. People who look after documents
+manage them from the same chat: see [My documents](docs/my-documents.md).
 
 To connect with an **API key, username, and groups without a shared JWT secret**,
 check **Trust OpenWebUI user headers** in Sauron's **Settings -> All Settings** (enabled by default)

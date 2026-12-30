@@ -28,6 +28,7 @@ class IngestStep(StrEnum):
 
 
 TERMINAL = (IngestStep.COMPLETE, IngestStep.FAILED)
+ALREADY = "This file is already "  # how the reason begins if nothing was added
 
 
 class Busy(RuntimeError):
@@ -290,10 +291,10 @@ class IngestQueue:
     async def _already_there(job, existing, store) -> dict:
         elsewhere = await store.get_dataset(existing.dataset_id) if existing.dataset_id != job.dataset_id else None
         if elsewhere:
-            return {"why": f"This file is already in the dataset {elsewhere.name}, as {existing.filename}.",
+            return {"why": f"{ALREADY}in the dataset {elsewhere.name}, as {existing.filename}.",
                     "fix": "Everyone who can read this dataset can use it there."}
         return {"why": "This is the same file as the one that is here." if existing.doc_id == job.doc_id
-                else f"This file is already here, as {existing.filename}.",
+                else f"{ALREADY}here, as {existing.filename}.",
                 "fix": 'To have Sauron read that one once more, choose "Read again" for it.'}
 
     @staticmethod

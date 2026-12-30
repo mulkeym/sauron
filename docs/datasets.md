@@ -21,6 +21,12 @@ a reminder to check the spelling.
 
 With no group chosen, nobody can use the dataset's documents.
 
+## Who can manage it
+
+Choose groups under **Managed by** to let people add, replace and delete the dataset's files without
+Sauron's admin pages. They have to be in a group that can use the dataset as well. They do it from
+Open WebUI: see [My documents](my-documents.md). With no group chosen, only administrators can.
+
 ## Documents with their own groups
 
 **Access**, next to a document, lets it differ from its dataset. The document is then marked **Own
@@ -45,7 +51,8 @@ are now really off. Turn on any that you still need.
 **Move** puts a document in another dataset. It gets the groups of that dataset, unless you choose
 to keep the ones it has. The page shows who gains or loses access first.
 
-**Delete** removes a document, its search text and its tables. It can't be undone.
+**Delete** removes a document, its search text and its tables. It can't be undone. **Settings → Audit
+Logs** keeps who added, replaced and deleted which file.
 
 ## If a save doesn't finish
 

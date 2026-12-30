@@ -4,7 +4,7 @@ import asyncio
 import pytest
 
 from src.datasets.removal import delete_document
-from src.ingestion.queue import Busy, IngestQueue, IngestStep
+from src.ingestion.queue import ALREADY, Busy, IngestQueue, IngestStep
 from src.sources.storage import OriginalStore
 from tests.pdf_maker import make_pdf
 from tests.test_ingestion.test_read_again import GUIDE, shelf  # noqa: F401
@@ -220,7 +220,7 @@ async def test_a_copy_for_people_who_cannot_read_the_first_one_is_no_duplicate(d
     await desk.submit(name="third.pdf", **here | {"dataset_id": narrow.id})
     await desk.work()
     [failed] = await desk.store.list_uploads()
-    assert "is already in the dataset" in failed.why and "Everyone who can read this dataset" in failed.fix
+    assert failed.why.startswith(ALREADY + "in the dataset ") and "Everyone who can read this dataset" in failed.fix
 
 
 async def test_replacing_a_file_with_itself_says_so(desk):

@@ -55,7 +55,7 @@ Open WebUI shows a new model to administrators only. In **Admin Panel → Settin
 On the same page:
 
 - Leave **Citations** and **Status Updates** on. They show the sources and the progress.
-- Turn **File Upload** and **Vision** off. Sauron answers from the documents stored in Sauron. It can't read pictures, and text from an attached file would be mixed into the search.
+- Turn **File Upload** and **Vision** off. Sauron answers from the documents stored in Sauron. It can't read pictures, and text from an attached file would be mixed into the search. To add a file for everyone, use [My documents](my-documents.md).
 
 ## 4. Turn on diagrams
 
@@ -76,6 +76,10 @@ Sign in as someone who is **not** an administrator, start a new chat with **saur
 4. Any relevant diagram, right after the paragraph it belongs to.
 
 Then ask a follow-up such as "explain step 2". Finally, ask the same question as someone in a different group. They should get nothing from documents they can't read.
+
+## 6. Let people manage files (optional)
+
+People who look after documents can upload, replace and delete them without Sauron's admin pages. They write `my documents` to **sauron** and get a link to their page. See [My documents](my-documents.md).
 
 ## Good to know
 

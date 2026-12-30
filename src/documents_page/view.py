@@ -5,7 +5,7 @@ import re
 from datetime import timezone
 
 from src.datasets.access import reads, sees
-from src.ingestion.queue import IngestStep
+from src.ingestion.queue import ALREADY, IngestStep
 from src.ingestion.reading import WAITS, page_of
 
 _PICTURES = re.compile(r"(?:Extracting figures|Describing drawings) \((\d+)/(\d+)\)")
@@ -56,7 +56,7 @@ def _of_upload(upload, job, replaces="") -> dict:
            "figures": 0, "pictures": [], "tables": 0, "missing": [], "problems": [], "page": 0, "total": 0,
            "added": when(upload.created_at), "by": who(upload.uploaded_by), "own_groups": [], "actions": []}
     if upload.state != "open":
-        return row | {"state": upload.state, "text": "Interrupted" if upload.state == "interrupted" else "Couldn't be read",
+        return row | {"state": upload.state, "text": "Interrupted" if upload.state == "interrupted" else "Not added" if upload.why.startswith(ALREADY) else "Couldn't be read",
                       "problems": [{"why": upload.why, "fix": upload.fix}], "actions": ["dismiss"]}
     row |= _step(job)
     if job is None or not job.taken:

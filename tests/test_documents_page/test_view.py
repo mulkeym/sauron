@@ -88,6 +88,11 @@ def test_a_problem_stays_until_someone_deals_with_it(state, text):
     assert row["problems"] == [{"why": "It broke.", "fix": "Do this."}]
 
 
+def test_a_file_that_is_there_already_is_not_called_unreadable():
+    [row] = see(uploads=[upload(state="failed", why="This file is already here, as Guide.pdf.", fix="f")])
+    assert (row["state"], row["text"], row["actions"]) == ("failed", "Not added", ["dismiss"])
+
+
 def test_a_new_version_has_its_own_row_and_the_old_one_says_so():
     new, old = see([doc()], [upload("replace")])
     assert (new["text"], new["actions"], new["replaces"]) == ("New version, waiting", ["cancel"], "d")
