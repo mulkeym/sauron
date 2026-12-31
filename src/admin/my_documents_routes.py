@@ -60,7 +60,7 @@ async def context(store, typed: str | None = None, problem: Wrong | None = None,
     from src.admin.settings_catalog import configured_values
     datasets = await store.list_datasets(active_only=False)
     address = settings.figure_public_base_url
-    return {"my_documents": shown(), "from_environment": ADDRESS in diagram_environment_values(),
+    return {"my_documents": shown(), "from_environment": diagram_environment_values().get(ADDRESS, ""),
             "typed": configured_values()[ADDRESS] if typed is None else typed, "problem": problem, "saved": saved,
             "only_here": bool(address) and _only_here(address), "open_to_read": address.startswith("http:"),
             "managed": any(d.managing_groups for d in datasets), "originals": bool(settings.source_originals_dir)}
@@ -68,13 +68,12 @@ async def context(store, typed: str | None = None, problem: Wrong | None = None,
 
 def _save(form) -> None:
     from src.admin.settings_catalog import apply_live, configured_values, persist_settings, prepare_update
-    environment, changes = diagram_environment_values(), {}
+    before, changes = configured_values(), {}
     if str(form.get(LARGEST) or "").strip():
         changes[LARGEST] = form[LARGEST]
-    if ADDRESS not in environment and "address" in form:
+    if "address" in form:
         changes[ADDRESS] = _address(str(form["address"]))
-    address = environment.get(ADDRESS) or changes.get(ADDRESS)
-    if address and not (environment.get(SECRET) or configured_values()[SECRET]):
+    if (changes.get(ADDRESS) or diagram_environment_values().get(ADDRESS)) and not before[SECRET]:
         changes[SECRET] = secrets.token_urlsafe(32)
     try:
         values = prepare_update(changes)

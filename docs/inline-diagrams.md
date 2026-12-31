@@ -41,14 +41,17 @@ Both a base URL and a signing secret must be configured. Leave either empty to
 retain authenticated content URLs and native MCP image attachments. These
 settings apply live when saved in the admin UI. The signing secret is redacted
 there; leaving its input blank preserves it, and the explicit clear action
-disables links. For these three fields, nonempty process environment values (or `.env` values)
-take precedence over the control panel. Unset or empty values use the saved
-control-panel value, then the built-in default. The panel identifies environment
-overrides while preserving an editable fallback, including a separately saved
-secret. Clearing a saved secret does not clear an active environment override.
-Other settings retain their existing precedence. Environment changes require
-restarting/recreating the container. Docker Compose forwards these three variables
-as blank when unset, so its defaults do not override the panel.
+disables links. What you save in the control panel wins over the environment
+(or `.env`), as for all other settings. A field that nobody changed in the panel
+follows the environment, then the built-in default. The panel says which fields
+are also set in the environment. Emptying the address, or removing the saved
+secret, goes back to the environment's value: to turn links off there, remove it
+from the environment too. Environment changes require restarting/recreating the
+container.
+
+Up to the release of December 2026, the environment won for these three fields.
+If yours are set in both places with different values, the saved ones count after
+the update. Check **Settings → My documents**.
 
 ```dotenv
 FIGURE_PUBLIC_BASE_URL=https://sauron.example.internal

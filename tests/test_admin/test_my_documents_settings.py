@@ -9,7 +9,7 @@ from fastapi import FastAPI
 
 from src.admin import routes
 from src.admin import settings_catalog as catalog
-from src.config import DIAGRAM_LINK_FIELDS, settings
+from src.config import DIAGRAM_LINK_FIELDS, Settings, _load_persisted_settings, settings
 from src.documents_page import links
 from tests.test_admin.test_dataset_access import library  # noqa: F401
 from tests.test_admin.test_dataset_page import words
@@ -101,13 +101,13 @@ async def test_a_wrong_address_is_explained_and_changes_nothing(panel, typed, sa
     assert (await panel.client.get(SAVE)).headers["location"] == PAGE
 
 
-@pytest.mark.parametrize("from_environment", [False, True])
-async def test_a_wrong_upload_size_is_explained(panel, monkeypatch, from_environment):
-    if from_environment:
+@pytest.mark.parametrize("in_environment", [False, True])
+async def test_a_wrong_upload_size_is_explained(panel, monkeypatch, in_environment):
+    if in_environment:
         monkeypatch.setenv("FIGURE_PUBLIC_BASE_URL", PLAIN)
         settings.figure_public_base_url = PLAIN
     for typed in ("0", "many", "1.5"):
-        response = await panel.save_address(None if from_environment else PLAIN, documents_page_max_mb=typed)
+        response = await panel.save_address(None if in_environment else PLAIN, documents_page_max_mb=typed)
         assert response.status_code == 422 and re.search(r'role="alert">[^<]*whole number from 1 to 102400', response.text), typed
     assert not catalog.SETTINGS_PATH.exists() and settings.documents_page_max_mb == 100
 
@@ -124,16 +124,51 @@ async def test_an_empty_address_turns_it_off(panel):
     assert not links.enabled() and re.search(r"My documents Off", words(await panel.shown()))
 
 
-async def test_an_address_from_the_environment_is_shown_and_left_alone(panel, monkeypatch):
-    await panel.save_address("https://saved.example.org")
-    monkeypatch.setenv("FIGURE_PUBLIC_BASE_URL", "https://chat.example.org/sauron")
-    settings.figure_public_base_url = "https://chat.example.org/sauron"
-    page = await panel.shown()
-    assert 'href="https://chat.example.org/sauron/my-documents/"' in page and "FIGURE_PUBLIC_BASE_URL" in page
-    assert 'name="address"' not in page
-    assert (await panel.save_address("https://other.example.org", documents_page_max_mb="250")).status_code == 303
-    assert settings.documents_page_max_mb == 250 and settings.figure_public_base_url == "https://chat.example.org/sauron"
-    assert panel.saved()["figure_public_base_url"] == "https://saved.example.org"
+HERE, THERE = "https://chat.example.org/sauron", "https://other.example.org"
+
+
+@pytest.fixture
+def from_environment(panel, monkeypatch):
+    """A Sauron that was started with the address in its environment."""
+    monkeypatch.setenv("FIGURE_PUBLIC_BASE_URL", HERE)
+    settings.figure_public_base_url = HERE
+    return panel
+
+
+def after_restart():
+    return _load_persisted_settings(Settings())
+
+
+async def test_an_address_from_the_environment_can_be_changed_here(from_environment):
+    page = await from_environment.shown()
+    assert re.search(rf'name="address" value="{HERE}"', page) and "FIGURE_PUBLIC_BASE_URL" in page
+    assert (await from_environment.save_address(THERE)).status_code == 303
+    assert settings.figure_public_base_url == after_restart().figure_public_base_url == THERE
+    page = await from_environment.shown()
+    assert f'href="{THERE}/my-documents/"' in page and f'name="address" value="{THERE}"' in page
+    assert f"<code>{HERE}</code>" in page, "what the environment says stays visible"
+
+
+async def test_an_address_that_nobody_changed_here_follows_the_environment(from_environment, monkeypatch):
+    await from_environment.save_address(HERE, documents_page_max_mb="250")
+    assert "figure_public_base_url" not in from_environment.saved()
+    monkeypatch.setenv("FIGURE_PUBLIC_BASE_URL", THERE)
+    assert after_restart().figure_public_base_url == THERE and after_restart().documents_page_max_mb == 250
+
+
+async def test_an_address_set_here_stays_when_the_environment_changes(from_environment, monkeypatch):
+    await from_environment.save_address(THERE)
+    monkeypatch.setenv("FIGURE_PUBLIC_BASE_URL", THERE)  # the same one by chance, while something else is saved
+    await from_environment.save_address(THERE, documents_page_max_mb="250")
+    monkeypatch.setenv("FIGURE_PUBLIC_BASE_URL", HERE)
+    assert after_restart().figure_public_base_url == THERE
+
+
+async def test_an_empty_address_goes_back_to_the_one_from_the_environment(from_environment):
+    await from_environment.save_address(THERE)
+    assert (await from_environment.save_address("")).status_code == 303
+    assert settings.figure_public_base_url == after_restart().figure_public_base_url == HERE and links.enabled()
+    assert f'name="address" value="{HERE}"' in await from_environment.shown()
 
 
 async def test_an_address_without_a_secret_says_so_and_saving_adds_one(panel, monkeypatch):
@@ -150,7 +185,7 @@ async def test_a_secret_from_the_environment_is_not_replaced_or_saved(panel, mon
     settings.figure_link_signing_secret = secret
     await panel.save_address(PLAIN)
     assert links.enabled() and settings.figure_link_signing_secret == secret
-    assert panel.saved()["figure_link_signing_secret"] == ""
+    assert secret not in catalog.SETTINGS_PATH.read_text()
 
 
 @pytest.mark.parametrize("address, says", [
