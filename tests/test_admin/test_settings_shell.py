@@ -100,7 +100,6 @@ def test_each_config_section_renders_with_active_marker():
     store.list_acl_groups.return_value = []
     store.list_personas.return_value = []
     store.document_acl_group_usage.return_value = {}
-    store.discover_orphan_acl_groups.return_value = []
     store.uncovered_document_groups.return_value = []
     store.get_acl_group_names.return_value = []
     for key in ["security", "models", "retrieval", "system", "maintenance"]:

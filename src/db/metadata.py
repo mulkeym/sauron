@@ -14,36 +14,7 @@ from src.db.models import (
 from src.db.schema_registry import TableSchema, ColumnSchema
 from src.db.hint_store import SchemaHint
 
-# Defaults seeded when the tables are empty (lab / local testing)
 LONGEST_QUESTION = 20_000  # letters that are recorded; what is cut ends in […]
-DEFAULT_ACL_GROUPS = [
-    {"name": "it_support", "display_name": "IT Support", "description": "IT help desk and support staff"},
-    {"name": "devops", "display_name": "DevOps", "description": "DevOps and infrastructure team"},
-    {"name": "cybersecurity", "display_name": "Cybersecurity", "description": "Information security team"},
-    {"name": "engineering", "display_name": "Engineering", "description": "Software and systems engineering"},
-    {"name": "finance", "display_name": "Finance", "description": "Finance and budget team"},
-    {"name": "executives", "display_name": "Executives", "description": "Leadership and executives"},
-    {"name": "compliance", "display_name": "Compliance", "description": "Compliance and regulatory"},
-    {"name": "contracts", "display_name": "Contracts", "description": "Contracts and procurement"},
-    {"name": "clinical", "display_name": "Clinical", "description": "Clinical and medical staff"},
-    {"name": "medical", "display_name": "Medical", "description": "Medical systems and support"},
-    {"name": "biomedical", "display_name": "Biomedical", "description": "Biomedical device engineering"},
-]
-
-DEFAULT_PERSONAS = [
-    {"name": "mike", "display_name": "Mike (Finance, Executives)", "role": "Finance Manager",
-     "groups": ["finance", "executives"], "sort_order": 10},
-    {"name": "bob", "display_name": "Bob (IT Support, DevOps)", "role": "IT Support Engineer",
-     "groups": ["it_support", "devops"], "sort_order": 20},
-    {"name": "sarah", "display_name": "Sarah (Engineering)", "role": "Software Engineer",
-     "groups": ["engineering"], "sort_order": 30},
-    {"name": "carol", "display_name": "Carol (Contracts, Executives)", "role": "Contracts Manager",
-     "groups": ["contracts", "executives"], "sort_order": 40},
-    {"name": "alice", "display_name": "Alice (All Groups)", "role": "Compliance Officer",
-     "groups": [g["name"] for g in DEFAULT_ACL_GROUPS], "sort_order": 50},
-    {"name": "dave", "display_name": "Dave (Engineering Intern)", "role": "Intern (limited access)",
-     "groups": ["engineering"], "sort_order": 60},
-]
 
 
 class MetadataStore:
@@ -61,7 +32,6 @@ class MetadataStore:
             await conn.run_sync(Base.metadata.create_all)
         # Migrate: add columns that may not exist in older databases
         await self._migrate()
-        await self.seed_access_control_defaults()
         # Application API keys (DB-backed); import legacy settings keys if needed
         try:
             from src.auth.api_key import seed_legacy_api_keys
@@ -495,11 +465,6 @@ class MetadataStore:
     async def set_acl_group_active(self, name: str, active: bool):
         return await self.update_acl_group(name, active=active)
 
-    async def count_documents_for_acl_group(self, group_name: str) -> int:
-        """How many documents list this group in acl_groups."""
-        docs = await self.list_documents()
-        return sum(1 for d in docs if group_name in (d.acl_groups or []))
-
     async def document_acl_group_usage(self) -> dict[str, int]:
         """Map of group name -> document count across all documents."""
         usage: dict[str, int] = {}
@@ -508,12 +473,6 @@ class MetadataStore:
                 if g:
                     usage[g] = usage.get(g, 0) + 1
         return usage
-
-    async def discover_orphan_acl_groups(self) -> list[str]:
-        """Group names present on documents but not registered (or inactive)."""
-        registered = {g.name for g in await self.list_acl_groups(active_only=False)}
-        usage = await self.document_acl_group_usage()
-        return sorted(name for name in usage if name not in registered and name != "ALL")
 
     # --- Personas (lab / playground test users) ---
 
@@ -605,17 +564,6 @@ class MetadataStore:
         for p in await self.list_personas(active_only=True):
             covered.update(p.groups or [])
         return sorted(name for name in usage if name not in covered and name != "ALL")
-
-    async def seed_access_control_defaults(self):
-        """Seed default ACL groups and personas when tables are empty."""
-        existing_groups = await self.list_acl_groups(active_only=False)
-        if not existing_groups:
-            for g in DEFAULT_ACL_GROUPS:
-                await self.add_acl_group(**g)
-        existing_personas = await self.list_personas(active_only=False)
-        if not existing_personas:
-            for p in DEFAULT_PERSONAS:
-                await self.add_persona(**p)
 
     # --- API applications & keys (service credentials) ---
 

@@ -1277,19 +1277,7 @@ async def reject_merge(proposal_id: int):
     return HTMLResponse(_part("decided.html", columns=5, text="Left apart."))
 
 
-# ---- Access control (ACL groups + playground personas) ----
-
-async def _acl_group_html(store, group, *, editing=False) -> str:
-    if not group:
-        return "<tr><td colspan='6'>This group is no longer there. Reload the page.</td></tr>"
-    count = 0 if editing else (await store.document_acl_group_usage()).get(group.name, 0)
-    return _part("acl_group.html", group=group, count=count, editing=editing)
-
-
-async def _acl_groups_html(store) -> str:
-    return _part("acl_groups.html", swapped=True, acl_groups=await store.list_acl_groups(active_only=False),
-                 acl_usage=await store.document_acl_group_usage())
-
+# ---- Playground personas ----
 
 def _persona_html(persona, **editing) -> str:
     if not persona:
@@ -1299,78 +1287,6 @@ def _persona_html(persona, **editing) -> str:
 
 async def _personas_html(store) -> str:
     return _part("personas.html", swapped=True, personas=await store.list_personas(active_only=False))
-
-
-@router.post("/api/acl-groups/add")
-async def acl_group_add(
-    name: str = Form(""),
-    display_name: str = Form(""),
-    description: str = Form(""),
-):
-    store = get_metadata_store()
-    name = name.strip()
-    if not name:
-        return HTMLResponse(_said("The group needs a name.", False))
-    if await store.get_acl_group(name):
-        return HTMLResponse(_said(f'There already is a group "{name}".', False))
-    await store.add_acl_group(
-        name=name,
-        display_name=display_name.strip() or name,
-        description=description.strip(),
-    )
-    return HTMLResponse(_said(f'Group "{name}" created.') + await _acl_groups_html(store))
-
-
-@router.get("/api/acl-groups/{name}/edit")
-async def acl_group_edit_form(name: str):
-    store = get_metadata_store()
-    return HTMLResponse(await _acl_group_html(store, await store.get_acl_group(name), editing=True))
-
-
-@router.get("/api/acl-groups/{name}/row")
-async def acl_group_row(name: str):
-    store = get_metadata_store()
-    return HTMLResponse(await _acl_group_html(store, await store.get_acl_group(name)))
-
-
-@router.post("/api/acl-groups/{name}/update")
-async def acl_group_update(
-    name: str,
-    display_name: str = Form(""),
-    description: str = Form(""),
-):
-    store = get_metadata_store()
-    group = await store.update_acl_group(
-        name,
-        display_name=display_name.strip(),
-        description=description.strip(),
-    )
-    return HTMLResponse(await _acl_group_html(store, group))
-
-
-@router.post("/api/acl-groups/{name}/active")
-async def acl_group_set_active(name: str, active: str = Form("true")):
-    store = get_metadata_store()
-    return HTMLResponse(await _acl_group_html(store, await store.set_acl_group_active(name, _is_on(active))))
-
-
-@router.post("/api/acl-groups/discover")
-async def acl_group_discover():
-    """Register orphan group names found on documents."""
-    store = get_metadata_store()
-    orphans = await store.discover_orphan_acl_groups()
-    if not orphans:
-        return HTMLResponse(_said("All groups of the documents are in the list."))
-    added = []
-    for name in orphans:
-        g = await store.add_acl_group(
-            name=name,
-            display_name=name.replace("_", " ").title(),
-            description="Discovered from document ACLs",
-        )
-        if g:
-            added.append(name)
-    return HTMLResponse(_said(f"Added: {', '.join(added)}.") + await _acl_groups_html(store))
 
 
 # ---- API applications & keys (service credentials) ----
@@ -1545,7 +1461,7 @@ async def persona_cover_uncovered(persona: str = Form("alice")):
         if not await store.get_acl_group(g):
             await store.add_acl_group(name=g, display_name=g.replace("_", " ").title(),
                                      description="Added while covering persona gaps")
-    return HTMLResponse(_said(f"{target.name} now has {', '.join(uncovered)} too.") + await _personas_html(store) + await _acl_groups_html(store))
+    return HTMLResponse(_said(f"{target.name} now has {', '.join(uncovered)} too.") + await _personas_html(store))
 
 
 @router.get("/settings")
@@ -1561,7 +1477,7 @@ async def settings_section_page(request: Request, section: str):
     redirect = _require_login(request)
     if redirect:
         return redirect
-    if section not in ("security", "models", "retrieval", "system", "maintenance", "answers", "advanced", "profiles", "my-documents", "sign-on"):
+    if section not in ("security", "models", "retrieval", "system", "maintenance", "answers", "advanced", "profiles", "my-documents", "sign-on", "groups"):
         raise HTTPException(status_code=404)
     ctx = {"settings": settings, "active": section}
     if section == "models":
@@ -1576,6 +1492,9 @@ async def settings_section_page(request: Request, section: str):
     if section == "sign-on":
         from src.admin import sso_routes
         ctx |= await sso_routes.context(get_metadata_store(), request)
+    if section == "groups":
+        from src.admin import group_routes
+        ctx |= await group_routes.context(get_metadata_store(), request)
     if section == "profiles":
         from src.admin.profile_routes import list_profiles
         ctx["profile_book"] = list_profiles()
@@ -1591,14 +1510,9 @@ async def settings_section_page(request: Request, section: str):
         store = get_metadata_store()
         groups = await store.list_acl_groups(active_only=False)
         personas = await store.list_personas(active_only=False)
-        usage = await store.document_acl_group_usage()
-        orphans = await store.discover_orphan_acl_groups()
         uncovered = await store.uncovered_document_groups()
         ctx.update({
-            "acl_groups": groups,
             "personas": personas,
-            "acl_usage": usage,
-            "orphan_groups": orphans,
             "uncovered_groups": uncovered,
             "all_group_names": [g.name for g in groups if g.active],
             **await _api_apps_context(store),
@@ -2139,6 +2053,8 @@ router.include_router(my_documents_router)
 router.include_router(sign_in_routes.router)
 from src.admin.sso_routes import router as sso_router
 router.include_router(sso_router)
+from src.admin.group_routes import router as group_router
+router.include_router(group_router)
 from src.admin.overview_routes import router as overview_router
 router.include_router(overview_router)
 

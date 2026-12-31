@@ -32,3 +32,13 @@ def test_categorize_fallback_on_bad_json(mock_store):
     with patch("src.knowledge.categorizer.generate", return_value="not json"):
         result = categorize_document(filename="x.txt", doc_type="txt", text_preview="stuff", metadata_store=mock_store)
     assert result.category == "uncategorized"
+
+
+@pytest.mark.parametrize("known, kept", [([], []), (["legal"], ["legal"]), (["finance", "ALL"], [])])
+def test_only_groups_that_exist_are_proposed(mock_store, known, kept):
+    """The text of a document must not decide who may read others like it."""
+    mock_store.get_acl_group_names.return_value = known
+    reply = '{"category": "legal", "is_new": true, "suggested_acl_groups": ["legal", "ALL", "it_support"]}'
+    with patch("src.knowledge.categorizer.generate", return_value=reply) as asked:
+        result = categorize_document(filename="contract.pdf", doc_type="pdf", text_preview="This agreement", metadata_store=mock_store)
+    assert result.suggested_acl_groups == kept and "it_support" not in asked.call_args.kwargs["user_prompt"]

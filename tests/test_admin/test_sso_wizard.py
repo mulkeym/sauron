@@ -438,3 +438,15 @@ async def test_a_service_without_a_secret(desk):
     service = await desk.connect(secret="")
     await desk.try_it()
     assert (await desk.group("/network")) and (await desk.service()).draft.secret == ""
+
+
+async def test_very_many_groups_can_be_searched(desk):
+    service = await desk.connect()
+    await desk.try_it()
+    assert "data-filter" not in await desk.page(f"/{service.id}/map")
+    for number in range(30):
+        await sso.add_company_group(desk.store, service.id, f"/other-{number}")
+    for step in ("map", "switch"):
+        page = await desk.page(f"/{service.id}/{step}")
+        found = re.search(r'data-filter="([^"]+)"', page)[1]
+        assert f'id="{found}"' in page and page.count('data-find="') == 33, step

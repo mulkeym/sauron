@@ -4,7 +4,8 @@
 {% set on = service.state == "on" %}
 <form method="post" action="{{ api }}/{{ service.id }}/switch">
 <section class="part" id="who"><h2>Who may open the control panel?</h2><p>This is separate from what these people can read in chats.</p>
-  <div class="chips">{% for g in groups %}<label class="chip"><input type="checkbox" name="panel" value="{{ g.id }}"{% if g.id in chosen %} checked{% endif %}{% if g.value in mine %} data-mine{% endif %}><span>{{ g.shown }}{% if g.value in mine %} <small class="muted">yours</small>{% endif %}</span></label>{% endfor %}</div>
+  {% if groups|length > 20 %}<div class="gap-after">{{ ui.find("panel-groups", "Find one of these groups", "Find a group") }}</div>{% endif %}
+  <div class="chips" id="panel-groups">{% for g in groups %}<label class="chip" data-find="{{ g.label }} {{ g.value }}"><input type="checkbox" name="panel" value="{{ g.id }}"{% if g.id in chosen %} checked{% endif %}{% if g.value in mine %} data-mine{% endif %}><span>{{ g.shown }}{% if g.value in mine %} <small class="muted">yours</small>{% endif %}</span></label>{% endfor %}</div>
   <p class="note" id="locked-out"{% if keeps %} hidden{% endif %}{% if problem and problem.field == "panel" %} role="alert"{% endif %}>{% if mine %}Choose at least one group that you are in yourself. Otherwise you would lock yourself out.{% else %}Your sign-in brought no groups, so nobody could tell that you may open the control panel. Go back and try it again.{% endif %}</p>
   <p class="st ok" id="stays"{% if not keeps %} hidden{% endif %}>{{ ui.icon("ok") }}You are in one of these groups, so you keep your access.</p>
 </section>

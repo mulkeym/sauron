@@ -85,6 +85,14 @@ function showFields(list) {
 }
 document.querySelectorAll('select[data-shows]').forEach(showFields);
 
+// Shows only the parts of a long list that have the words that were typed.
+function findIn(field) {
+  const words = field.value.toLowerCase().split(/\s+/);
+  for (const part of document.querySelectorAll(`#${field.dataset.filter} [data-find]`)) part.hidden = !words.every(word => part.dataset.find.toLowerCase().includes(word));
+}
+document.addEventListener('input', event => { if (event.target.matches('[data-filter]')) findIn(event.target); });
+document.addEventListener('htmx:afterSettle', () => document.querySelectorAll('[data-filter]').forEach(findIn));
+
 document.addEventListener('change', event => {
   if (event.target.matches('select[data-go]')) location.href = event.target.value;
   if (event.target.matches('select[data-shows]')) showFields(event.target);

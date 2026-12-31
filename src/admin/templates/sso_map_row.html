@@ -1,6 +1,6 @@
 {# A company group and what it gives. Without scripts, each button sends the form and the page comes back. #}
 {% set g = row.group %}
-<tr id="company-group-{{ g.id }}" class="plain"><td class="t">
+<tr id="company-group-{{ g.id }}" class="plain" data-find="{{ g.label }} {{ g.value }}"><td class="t">
   {% if row.is_id or g.label %}<form class="with" method="post" action="{{ api }}/groups/{{ g.id }}" hx-post="{{ api }}/groups/{{ g.id }}" hx-trigger="change, submit" hx-target="closest tr" hx-swap="outerHTML"><input type="text" name="label" value="{{ g.label }}" placeholder="Name for this group" aria-label="Name for {{ g.value }}" maxlength="200" autocomplete="off"></form><small class="sub"><code>{{ g.value }}</code></small>
   {% elif g.shown != g.value %}{{ g.shown }}<small class="sub"><code>{{ g.value }}</code></small>{% else %}<code>{{ g.value }}</code>{% endif %}</td>
 <td><form class="acts" method="post" action="{{ api }}/groups/{{ g.id }}" hx-post="{{ api }}/groups/{{ g.id }}" hx-target="closest tr" hx-swap="outerHTML">

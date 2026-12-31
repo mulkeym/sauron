@@ -77,7 +77,8 @@ def categorize_document(filename, doc_type, text_preview, metadata_store):
         cat_descriptions.append(f"- {cat.name}{grs}: {cat.description[:80]} ({keywords})")
     categories_text = "\n".join(cat_descriptions) if cat_descriptions else "No existing categories."
 
-    acl_list = ", ".join(acl_groups) if acl_groups else "it_support, engineering, finance, executives"
+    known = [name for name in acl_groups if name != "ALL"]
+    acl_list = ", ".join(known) or "none, so suggest none"
 
     response = generate(
         system_prompt=CATEGORIZATION_PROMPT.format(categories=categories_text),
@@ -101,7 +102,8 @@ def categorize_document(filename, doc_type, text_preview, metadata_store):
         return CategorizationResult(
             category=category, confidence=parsed.get("confidence", 0.5),
             is_new=is_new, description=parsed.get("description", ""),
-            suggested_acl_groups=parsed.get("suggested_acl_groups", []),
+            # The text of a document must not decide who may read others like it.
+            suggested_acl_groups=[name for name in known if name in (parsed.get("suggested_acl_groups") or [])],
             suggested_keywords=parsed.get("suggested_keywords", []),
             suggested_grs=parsed.get("suggested_grs", ""),
         )

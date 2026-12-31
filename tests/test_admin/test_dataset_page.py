@@ -19,6 +19,7 @@ async def page(library, monkeypatch):  # noqa: F811
     monkeypatch.setattr(routes, "get_metadata_store", lambda: library.store)
     monkeypatch.setattr(routes, "get_vector_store", lambda: library.vectors)
     monkeypatch.setattr(routes, "get_schema_registry", lambda: library.registry)
+    await library.store.add_acl_group("engineering")
     app = FastAPI()
     app.include_router(routes.router)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://sauron.test") as client:

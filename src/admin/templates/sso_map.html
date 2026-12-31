@@ -2,7 +2,8 @@
 {% import "macros.html" as ui %}
 {% block step %}
 <section class="part"><h2>What may each group see?</h2><p>People get the Sauron groups that you choose here. A company group without one gives access to nothing, even if it has the same name.</p>
-  {% if rows %}<div class="scroll"><table class="maps"><thead><tr><th>Group in {{ service.name }}</th><th>Gives these groups in Sauron</th></tr></thead><tbody>{% for row in rows %}{% include "sso_map_row.html" %}{% endfor %}</tbody></table></div>
+  {% if rows|length > 10 %}<div class="gap-after">{{ ui.find("map-rows", "Find one of these groups", "Find a group") }}</div>{% endif %}
+  {% if rows %}<div class="scroll"><table class="maps"><thead><tr><th>Group in {{ service.name }}</th><th>Gives these groups in Sauron</th></tr></thead><tbody id="map-rows">{% for row in rows %}{% include "sso_map_row.html" %}{% endfor %}</tbody></table></div>
   {% else %}<p class="muted">No group has arrived yet.</p>{% endif %}
   <details{% if problem or not rows %} open{% endif %}><summary>Add a group that didn't arrive</summary>
     <form class="with short" method="post" action="{{ api }}/{{ service.id }}/groups"><input type="text" name="value" value="{{ typed }}" aria-label="The group as {{ service.name }} sends it" placeholder="{{ rows[0].group.value if rows else "/planning" }}" autocomplete="off" spellcheck="false"{% if problem %} aria-invalid="true"{% endif %}><button type="submit" class="btn">Add group</button></form>

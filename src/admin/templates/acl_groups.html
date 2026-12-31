@@ -1,2 +1,0 @@
-<div id="acl-groups-list" class="scroll"{% if swapped %} hx-swap-oob="true"{% endif %}>{% if acl_groups %}<table><thead><tr><th>Name</th><th>Shown as</th><th>Description</th><th class="num">Documents</th><th>State</th><th><span class="hide">Actions</span></th></tr></thead>
-<tbody>{% for group in acl_groups %}{% with count = acl_usage.get(group.name, 0), editing = false %}{% include "acl_group.html" %}{% endwith %}{% endfor %}</tbody></table>{% else %}<p class="muted">No groups yet.</p>{% endif %}</div>

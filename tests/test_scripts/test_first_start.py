@@ -27,4 +27,5 @@ async def test_the_password_is_made_at_the_very_first_start(caplog):
     await store.init()
     assert emergency.first_password(store) is None and settings.admin_password == made
     assert len(await store.list_categories()) > 10
+    assert await store.list_acl_groups(active_only=False) == [] and not any(c.acl_groups for c in await store.list_categories())
     await store.engine.dispose()

@@ -1,4 +1,4 @@
-"""Admin routes for ACL groups and personas (Security settings)."""
+"""Admin routes for the test persons (Security settings)."""
 from unittest.mock import patch, AsyncMock, MagicMock
 
 import pytest
@@ -38,7 +38,6 @@ def _store():
     store.list_acl_groups.return_value = [_group()]
     store.list_personas.return_value = [_persona()]
     store.document_acl_group_usage.return_value = {"finance": 2}
-    store.discover_orphan_acl_groups.return_value = []
     store.uncovered_document_groups.return_value = []
     store.get_acl_group_names.return_value = ["finance", "executives"]
     store.get_acl_group.return_value = _group()
@@ -60,25 +59,9 @@ def test_security_page_renders_access_sections():
     with patch("src.admin.routes.get_metadata_store", return_value=_store()):
         resp = c.get("/admin/settings/security")
     assert resp.status_code == 200
-    assert "ACL Groups" in resp.text
     assert "Playground Personas" in resp.text
     assert "finance" in resp.text
     assert "Mike" in resp.text
-
-
-def test_add_acl_group():
-    c = _client()
-    store = _store()
-    store.get_acl_group.return_value = None  # not existing
-    with patch("src.admin.routes.get_metadata_store", return_value=store):
-        resp = c.post("/admin/api/acl-groups/add", data={
-            "name": "clinical",
-            "display_name": "Clinical",
-            "description": "Clinical staff",
-        })
-    assert resp.status_code == 200
-    assert "created" in resp.text.lower()
-    store.add_acl_group.assert_awaited()
 
 
 def test_add_persona():
