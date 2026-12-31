@@ -28,7 +28,7 @@ def library(monkeypatch):
     """A store that returns its passages in the given order, a reranker, and a model.
 
     A passage says itself what it is: "FITS 0.8" is its score, and "HIT" marks what the model finds useful."""
-    lib = SimpleNamespace(passages=[], searches=[], asked=[], ranked=[], reply=None, beside=[])
+    lib = SimpleNamespace(passages=[], searches=[], asked=[], how=[], ranked=[], reply=None, beside=[])
 
     def hybrid_search(**k):
         lib.searches.append(k)
@@ -41,6 +41,7 @@ def library(monkeypatch):
 
     def model(system_prompt, user_prompt, **k):
         lib.asked.append(user_prompt)
+        lib.how.append(k)
         if lib.reply:
             return lib.reply(user_prompt)
         numbers = [n for n, text in re.findall(r"\[Passage (\d+)\]\n(.*?)(?=\n\n\[Passage|\n\nReply|\Z)", user_prompt, re.S) if "HIT" in text]
@@ -260,6 +261,13 @@ async def test_without_a_limit_it_takes_the_time_it_needs(library, monkeypatch):
     library.passages = many(500, set(range(500)))
     result = await library.run()
     assert len(found(result)) == 500 and result["warnings"] == []
+
+
+@pytest.mark.asyncio
+async def test_checking_passages_needs_little_thinking(library):
+    library.passages = many(120, {0})
+    await library.run()
+    assert library.how and all(k["brief"] for k in library.how)
 
 
 @pytest.mark.asyncio

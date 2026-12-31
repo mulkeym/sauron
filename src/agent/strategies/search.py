@@ -82,7 +82,7 @@ async def _check(question: str, passages: list[RetrievedChunk]) -> set[int] | No
     texts = "\n\n".join(f"[Passage {n}]\n{reranker.text_of(c)}" for n, c in enumerate(passages, 1))
     try:
         reply = await asyncio.to_thread(generate, system_prompt=SYSTEM, user_prompt=ASK.format(question=question, passages=texts),
-                                        temperature=0.0, max_tokens=2000)
+                                        temperature=0.0, max_tokens=2000, brief=True)
     except LLMConnectionError:
         raise  # without a model there is no answer either
     except Exception as error:

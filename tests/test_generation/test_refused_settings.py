@@ -183,6 +183,24 @@ def test_a_chosen_thinking_level_is_not_dropped_silently(gateway, monkeypatch):
     assert len(gateway.requests) == 1
 
 
+def test_a_simple_step_asks_for_little_thinking_only_if_nobody_chose_a_level(gateway, monkeypatch):
+    llm.generate('s', 'u', brief=True)
+    llm.generate('s', 'u')
+    monkeypatch.setattr(settings, 'llm_reasoning_effort', 'medium')
+    llm.generate('s', 'u', brief=True)
+    assert [r.get('reasoning_effort') for r in gateway.requests] == ['low', None, 'medium']
+
+
+def test_a_model_without_thinking_levels_still_does_simple_steps(gateway, monkeypatch):
+    gateway.refuses('reasoning_effort', body=OPENAI)
+    assert llm.generate('s', 'u', brief=True) == 'An answer.'
+    assert llm.generate('s', 'u', brief=True) == 'An answer.'
+    assert ['reasoning_effort' in r for r in gateway.requests] == [True, False, False], 'it asks only once'
+    monkeypatch.setattr(settings, 'llm_reasoning_effort', 'low')
+    with pytest.raises(llm.LLMError, match='reasoning_effort'):
+        llm.generate('s', 'u', brief=True)
+
+
 def test_the_sql_thinking_hint_is_left_out_but_an_explicit_choice_is_not(gateway):
     gateway.refuses('chat_template_kwargs')
     ask = [{'role': 'user', 'content': 'Question'}]
