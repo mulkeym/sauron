@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sauron single sign-on (mockup)</title>
+<style>
+/* The control panel. Look: docs/superpowers/specs/2026-12-30-control-panel-mockup.html.
+   Colours are only named here, as tokens for light and dark. */
+:root {
+  --ground: #ffffff; --rail: #f7f7f7; --raised: #ffffff; --hover: #f4f4f4; --picked: #e8f2f4;
+  --line: #e6e6e6; --line-strong: #cfcfcf; --ink: #1c1c1c; --muted: #636363;
+  --accent: #0b6477; --accent-strong: #084e5d; --on-accent: #ffffff; --accent-soft: #cfe4e9;
+  --warn: #8a5a00; --warn-soft: #fdf3dc; --bad: #b3261e; --bad-soft: #fcebe9;
+  /* Results and steps in charts, checked for colour-blind people on both grounds */
+  --m-ok: #0080a0; --m-gap: #d99a1c; --m-bad: #b3261e;
+  --s1: #7fb9c6; --s2: #4c9cae; --s3: #1f768b; --s4: #074855; --on-s1: #0b0b0b; --on-s2: #0b0b0b; --on-s3: #ffffff; --on-s4: #ffffff;
+  /* The three most frequent kinds in the knowledge graph, and all others */
+  --g1: #257de0; --g2: #f47230; --g3: #00b894; --g0: #a3a3a3;
+  --paper: #ffffff; /* behind drawings, which are made for white */
+  --shade: rgba(20, 20, 20, .38); --lift: 0 12px 40px rgba(0, 0, 0, .16), 0 2px 6px rgba(0, 0, 0, .08);
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --ground: #171717; --rail: #101010; --raised: #212121; --hover: #222222; --picked: #1b3238;
+  --line: #2c2c2c; --line-strong: #454545; --ink: #ececec; --muted: #a3a3a3;
+  --accent: #63bccd; --accent-strong: #86d0de; --on-accent: #06242b; --accent-soft: #24464e;
+  --warn: #eab95a; --warn-soft: #30260f; --bad: #f2948c; --bad-soft: #361c1a;
+  --m-ok: #1f9fb8; --m-gap: #c08e0c; --m-bad: #d23f52;
+  --s1: #2a6573; --s2: #3f8a9c; --s3: #68b3c4; --s4: #a9e2ee; --on-s1: #ffffff; --on-s2: #0b0b0b; --on-s3: #0b0b0b; --on-s4: #0b0b0b;
+  --g1: #338ced; --g2: #e76624; --g3: #00a888; --g0: #6e6e6e;
+  --paper: #ffffff;
+  --shade: rgba(0, 0, 0, .6); --lift: 0 12px 40px rgba(0, 0, 0, .6);
+  color-scheme: dark;
+}
+
+/* Basics */
+* { box-sizing: border-box; margin: 0; }
+body { font: 14px/1.45 ui-sans-serif, system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif; color: var(--ink); background: var(--ground); height: 100dvh; overflow: hidden; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; padding: 0; background: none; text-align: left; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+a { color: var(--accent); text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.skip { position: absolute; left: 12px; top: -60px; z-index: 40; background: var(--raised); padding: 10px 14px; border-radius: 8px; } .skip:focus { top: 12px; box-shadow: var(--lift); }
+code, pre, .mono { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+code { background: var(--hover); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+pre { background: var(--hover); padding: 12px 14px; border-radius: 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; } pre code { background: none; padding: 0; }
+
+/* Frame: menu, page, details */
+.app { display: grid; grid-template-columns: 232px minmax(0, 1fr); height: 100%; }
+.app:has(> .details:not([hidden], :empty)) { grid-template-columns: 232px minmax(0, 1fr) 392px; }
+.rail { background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 20px 12px 12px; min-height: 0; overflow: auto; }
+.brand { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 10px; align-items: center; padding: 0 10px 14px; color: inherit; text-decoration: none; }
+/* The pupil is lower than the middle of the picture, because the flames rise above it. It should be level with the name. */
+.brand img { position: relative; top: -5px; } .brand strong { font-size: 19px; font-weight: 700; letter-spacing: .04em; } .brand .full-name { grid-column: 1 / -1; margin-top: 8px; font-size: 12.5px; line-height: 1.4; }
+.full-name { color: var(--muted); } .full-name b { color: var(--ink); font-weight: 650; }
+.rail h2 { font-size: 13px; font-weight: 500; color: var(--muted); padding: 18px 10px 5px; }
+.rail nav a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
+.rail nav a svg { color: var(--muted); } .rail nav a:hover { background: var(--hover); }
+.rail nav a[aria-current] { background: var(--picked); font-weight: 600; } .rail nav a[aria-current] svg { color: var(--accent); }
+.who { margin-top: auto; border-top: 1px solid var(--line); padding: 12px 0 0 10px; display: flex; align-items: center; }
+.who div { margin-right: auto; min-width: 0; } .who strong { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; } .who a { color: var(--muted); font-size: 13px; }
+.square { width: 34px; height: 34px; display: inline-grid; place-items: center; border-radius: 8px; color: var(--muted); flex: none; } .square:hover { background: var(--hover); color: var(--ink); }
+.small-nav { display: none; }
+.page { overflow: auto; min-width: 0; padding: 22px 32px 48px; container-type: inline-size; outline: 0; }
+
+/* Headings and text */
+.head { display: flex; gap: 24px; align-items: flex-start; margin-bottom: 20px; }
+h1 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.head p { color: var(--muted); margin-top: 5px; max-width: 70ch; } .head .end { margin-left: auto; display: flex; gap: 8px; flex: none; }
+.page h2 { font-size: 16px; font-weight: 650; letter-spacing: -.005em; } .page h2 + p { color: var(--muted); margin-top: 3px; max-width: 72ch; }
+.page h3 { font-size: 14px; font-weight: 600; }
+.muted { color: var(--muted); } .fine { font-size: 13px; color: var(--muted); } .nowrap { white-space: nowrap; }
+.back { display: inline-block; margin-bottom: 10px; color: var(--muted); text-decoration: none; } .back:hover { color: var(--ink); text-decoration: underline; }
+.part { padding-bottom: 30px; margin-bottom: 28px; border-bottom: 1px solid var(--line); } .part:last-child, .part:has(+ .savebar) { border: 0; margin: 0; padding: 0; } .part:has(+ .savebar) .set:last-child { border: 0; } .part:not(:last-child) > .set:last-child { border: 0; padding-bottom: 0; }
+.part > * + *, .part > [data-when] > * + * { margin-top: 14px; } .part > [data-when] > :last-child { border: 0; } .part > h2 + p { margin-top: 3px; }
+.stack > * + * { margin-top: 10px; } .stack.wide > * + * { margin-top: 22px; }
+.stand { max-width: 56ch; padding: 48px 0; color: var(--muted); } .stand h2 { color: var(--ink); margin-bottom: 6px; } .stand .btn { margin-top: 18px; color: var(--ink); } .stand .btn.main { color: var(--on-accent); }
+
+/* Buttons and fields */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); color: var(--ink); font-weight: 550; white-space: nowrap; text-decoration: none; }
+.btn:hover:not(:disabled) { background: var(--hover); }
+.btn.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .btn.main:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+.btn.quiet { border-color: transparent; background: none; color: var(--muted); font-weight: 500; } .btn.quiet:hover:not(:disabled) { color: var(--ink); }
+.btn.bad { color: var(--bad); } .btn.small { height: 30px; padding: 0 10px; font-size: 13px; border-radius: 7px; }
+.link { color: var(--accent); font-weight: 600; } .link:hover { text-decoration: underline; text-underline-offset: 3px; } .link.bad { color: var(--bad); }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .acts.gap { gap: 10px 12px; } .acts.end { justify-content: flex-end; flex-wrap: nowrap; margin: -4px 0; } .grow { flex: 1 1 220px; } .page .short { width: auto; max-width: 420px; }
+input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"]), select, textarea { height: 38px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); max-width: 100%; }
+textarea { height: auto; min-height: 84px; padding: 9px 10px; line-height: 1.5; resize: vertical; }
+input:not([type="checkbox"], [type="radio"], [type="range"]):focus-visible, select:focus-visible, textarea:focus-visible { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
+input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; accent-color: var(--accent); flex: none; margin: 2px 0 0; cursor: pointer; }
+input[type="file"] { max-width: 100%; color: var(--muted); } input[type="file"]::file-selector-button { font: inherit; font-weight: 550; height: 36px; padding: 0 14px; margin-right: 12px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); color: var(--ink); cursor: pointer; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px 24px; max-width: 900px; align-items: start; } .fields .all { grid-column: 1 / -1; }
+.f { display: block; min-width: 0; } .f > b, .f > label, .f > legend { display: block; font-weight: 600; margin-bottom: 5px; } .f input:not([type="checkbox"], [type="radio"]), .f select, .f textarea { width: 100%; } .f small, .f .fine { display: block; color: var(--muted); font-size: 13px; margin-top: 5px; }
+fieldset { border: 0; padding: 0; min-width: 0; }
+.tick { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; } .tick:has(:disabled) { color: var(--muted); cursor: default; } .tick small { display: block; color: var(--muted); font-size: 13px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; } .chip { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 12px 3px 9px; border: 1px solid var(--line-strong); border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; } .chip input { margin: 0; } .chip:hover { background: var(--hover); } .chip:has(:checked) { background: var(--picked); border-color: var(--accent); }
+.with { display: flex; flex-wrap: wrap; gap: 8px; } .with > input, .with > select { flex: 1 1 220px; min-width: 0; }
+.htmx-indicator { display: none; color: var(--muted); } .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { display: inline; }
+
+[aria-invalid="true"] { border-color: var(--bad) !important; }
+.below { margin-top: 28px; } .gap-after { margin-bottom: 18px; } .under { margin-left: 25px; }
+
+/* Settings: what it is on the left, the field on the right */
+.settings { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 44px; align-items: start; }
+.settings > nav a { display: block; padding: 7px 10px; border-radius: 8px; color: var(--muted); text-decoration: none; } .settings > nav a:hover { background: var(--hover); } .settings > nav a[aria-current] { background: var(--picked); color: var(--ink); font-weight: 600; }
+.settings > nav h2 { font-size: 13px; font-weight: 500; color: var(--muted); padding: 18px 10px 5px; }
+.set { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); grid-template-rows: auto 1fr; gap: 2px 32px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.set > label, .set > b { font-weight: 600; overflow-wrap: anywhere; } .set > .help { grid-column: 1; color: var(--muted); font-size: 13px; }
+.set > :not(label, b, .help, input[type="hidden"]) { grid-column: 2; grid-row: 1 / span 2; justify-self: start; width: 100%; max-width: 460px; } .set textarea, .set .with { width: 100%; } .set.tall { grid-template-columns: minmax(0, 1fr); } .set.tall > :not(label, b, .help) { grid-column: 1; grid-row: auto; max-width: none; margin-top: 8px; }
+.set input:not([type="checkbox"], [type="radio"]), .set select { width: 100%; } .set .with > input, .set .with > div { width: auto; flex: 1 1 200px; } .set input[type="number"] { max-width: 180px; } .set .said { margin-top: 8px; }
+.help { color: var(--muted); font-size: 13px; }
+.fold { border-bottom: 1px solid var(--line); } .fold > summary { width: auto; padding: 13px 0; font-size: 15px; font-weight: 600; } .fold[open] > summary { margin: 0; } .fold .set:last-child { border: 0; }
+.savebar { position: sticky; bottom: -48px; margin: 24px 0 -48px; padding: 14px 0 20px; background: var(--ground); border-top: 1px solid var(--line); display: flex; align-items: center; gap: 14px; z-index: 4; }
+
+/* Choosing what is shown */
+.tools { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+.tabs { display: flex; gap: 4px; } .tabs > * { display: inline-flex; align-items: center; height: 34px; padding: 0 12px; border-radius: 8px; color: var(--muted); white-space: nowrap; text-decoration: none; } .tabs > :hover { background: var(--hover); }
+.tabs > [aria-current], .tabs > [aria-pressed="true"] { background: var(--picked); color: var(--ink); font-weight: 600; } .tabs .n { margin-left: 6px; font-variant-numeric: tabular-nums; font-weight: 400; }
+.find { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; flex: 0 1 300px; color: var(--muted); } .find:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.page .find input { border: 0; box-shadow: none; background: none; width: 100%; height: 100%; padding: 0; color: var(--ink); }
+
+/* Tables */
+table { width: 100%; border-collapse: collapse; } table.even { table-layout: fixed; }
+th { text-align: left; font-weight: 500; color: var(--muted); font-size: 13px; height: 34px; padding: 0 16px 0 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); color: var(--muted); font-variant-numeric: tabular-nums; vertical-align: top; overflow-wrap: break-word; } th:last-child, td:last-child { padding-right: 0; }
+tbody tr:hover > td { background: var(--hover); } tbody tr.on > td { background: var(--picked); } tr.plain:hover > td, .plain tbody tr:hover > td { background: none; }
+td.t { color: var(--ink); font-weight: 550; min-width: 130px; overflow-wrap: anywhere; } td code { overflow-wrap: break-word; } td > form { color: var(--ink); } td.t a, td.t button { color: inherit; font-weight: inherit; text-decoration: none; } td.t a:hover, td.t button:hover { text-decoration: underline; text-underline-offset: 3px; }
+th button { color: inherit; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; } th button svg.i { width: 13px; height: 13px; opacity: 0; } th button:hover, th[aria-sort] button { color: var(--ink); } th[aria-sort] button svg.i { opacity: 1; } th[aria-sort="descending"] button svg.i { transform: rotate(180deg); }
+td.num, th.num { text-align: right; white-space: nowrap; }
+.scroll { position: relative; overflow-x: auto; }
+.more { display: inline-block; margin-top: 14px; } .plain-link { color: inherit; text-underline-offset: 3px; } .plain-link:not(:hover) { text-decoration: none; }
+tr.idle > td, tr.idle > td.t, .box.idle h3 { color: var(--muted); font-weight: 400; } tr.more-of > td, tr.more-of:hover > td { background: none; padding: 4px 16px 20px 0; }
+tr.document-editor:not(:has(form)) { display: none; } tr.document-editor > td, tr.document-editor:hover > td { background: none; padding: 6px 0 22px; }
+
+/* States */
+.st { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); } .st svg.i { width: 16px; height: 16px; } .st.ok svg.i, .st.work svg.i { color: var(--accent); } .st.warn { color: var(--warn); } .st.bad { color: var(--bad); }
+.status-ok { color: var(--accent); font-weight: 550; } .status-err { color: var(--bad); font-weight: 550; } .status-err:empty, .status-ok:empty { display: none; }
+.badge { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); white-space: nowrap; } .badge i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; } .badge.off i { background: none; box-shadow: inset 0 0 0 1.5px var(--muted); } .badge.warn i { background: var(--m-gap); } .badge.bad i { background: var(--m-bad); }
+h1 .badge, h2 .badge { font-size: 14px; font-weight: 500; letter-spacing: 0; margin-left: 12px; vertical-align: middle; }
+.alert { border-radius: 10px; padding: 12px 16px; background: var(--bad-soft); color: var(--bad); margin-bottom: 14px; } .alert strong { font-weight: 600; display: block; } .alert a { color: inherit; font-weight: 600; }
+.note { border-radius: 10px; padding: 12px 14px; background: var(--warn-soft); color: var(--warn); } .note.bad { background: var(--bad-soft); color: var(--bad); } .note.plain { background: var(--hover); color: var(--ink); } .note strong { display: block; font-weight: 600; margin-bottom: 2px; } .note a { color: inherit; } .note ul { padding-left: 18px; }
+[role="alert"]:empty, [role="status"]:empty { display: none; }
+.sticky-status { position: sticky; top: -10px; z-index: 5; } .sticky-status > p { background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--lift); padding: 11px 14px; margin-bottom: 12px; }
+.meter { height: 4px; border-radius: 2px; background: var(--accent-soft); overflow: hidden; } .meter i { display: block; height: 100%; width: var(--share); background: var(--accent); border-radius: 2px; } .warn .meter i { background: var(--m-gap); }
+details > summary { cursor: pointer; font-weight: 550; width: fit-content; } details > summary::marker { color: var(--muted); } details[open] > summary { margin-bottom: 8px; }
+.address { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--rail); max-width: 640px; } .address a { font-weight: 600; overflow-wrap: anywhere; }
+
+.box { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; } .box-head { display: flex; align-items: flex-start; gap: 16px; } .box-head > :last-child:not(:first-child) { margin-left: auto; flex: none; } .box h3 .badge { font-weight: 500; margin-left: 8px; }
+.effect-box:not(:empty) { border-radius: 10px; padding: 12px 14px; background: var(--hover); } .effect > * + * { margin-top: 8px; } .effect ul { padding-left: 18px; } .effect .warn { color: var(--warn); }
+
+/* Overview: right now */
+.now { display: grid; grid-template-columns: repeat(var(--tiles), minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 34px; }
+.now > div { padding: 13px 18px 14px; border-left: 1px solid var(--line); min-width: 0; position: relative; } .now > div:first-child { border-left: 0; }
+.now span { display: block; color: var(--muted); font-size: 13px; } .now strong { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; margin: 1px 0; } .now strong svg { width: 16px; height: 16px; color: var(--accent); }
+.now .bad strong, .now .bad strong svg { color: var(--bad); } .now .warn strong svg { color: var(--warn); } .now .meter, p + .meter { margin-top: 8px; }
+.now a { color: inherit; text-decoration: none; } .now a::after { content: ""; position: absolute; inset: 0; border-radius: 11px; } .now a:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* Overview: results and times */
+.two { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 0 56px; margin-bottom: 38px; }
+.hero { font-size: 56px; line-height: 1; font-weight: 650; letter-spacing: -.035em; margin: 12px 0 4px; } .lead { font-size: 15px; }
+.split { display: flex; gap: 2px; height: 8px; margin: 18px 0 8px; border-radius: 4px; overflow: hidden; } .split i { flex: var(--n); min-width: 3px; } .split .answered { background: var(--m-ok); } .split .gaps { background: var(--m-gap); } .split .no_answer { background: var(--line-strong); } .split .failed { background: var(--m-bad); }
+.out { list-style: none; padding: 0; } .out a { display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px 50px; align-items: center; padding: 8px 6px 8px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; } .out li:last-child a { border: 0; } .out a:hover { background: var(--hover); } .out b { font-weight: 500; } .out small { display: block; font-size: 13px; color: var(--muted); } .out .n { text-align: right; font-variant-numeric: tabular-nums; } .out .n + .n { color: var(--muted); }
+.mark { width: 12px; height: 12px; overflow: visible; flex: none; } .m-ok { fill: var(--m-ok); } .m-gap { fill: var(--m-gap); stroke-linejoin: round; } .m-bad { fill: none; stroke: var(--m-bad); stroke-width: 2.6; stroke-linecap: round; } .m-none { fill: var(--ground); stroke: var(--muted); stroke-width: 2; } .m-old { fill: var(--line-strong); }
+.times { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 24px; margin: 12px 0 26px; } .times .big { font-size: 30px; line-height: 1.15; font-weight: 650; letter-spacing: -.025em; } .times p { color: var(--muted); }
+.steps { display: flex; gap: 2px; height: 28px; margin: 12px 0 10px; } .steps i { flex: var(--n); border-radius: 4px; font-style: normal; font-weight: 550; font-size: 13px; display: flex; align-items: center; padding-left: 9px; white-space: nowrap; min-width: 3px; overflow: hidden; }
+.searching { background: var(--s1); color: var(--on-s1); } .reading { background: var(--s2); color: var(--on-s2); } .writing { background: var(--s3); color: var(--on-s3); } .checking { background: var(--s4); color: var(--on-s4); }
+.key { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 13px; } .key li { display: inline-flex; align-items: center; gap: 7px; } .key i { width: 10px; height: 10px; border-radius: 3px; }
+caption { text-align: left; font-weight: 600; padding-bottom: 4px; } .kinds { margin-top: 26px; } .kinds td { padding-block: 7px; } .kinds td:first-child { color: var(--ink); } .kinds tr:last-child td { border: 0; }
+/* Overview: the chart */
+.chart { margin-bottom: 40px; } .chart .top { display: flex; align-items: flex-end; gap: 24px; margin-bottom: 10px; } .chart .key { margin-left: auto; justify-content: flex-end; }
+.plot { position: relative; min-height: 250px; } .plot > svg { display: block; width: 100%; overflow: visible; cursor: pointer; border-radius: 6px; } .plot text { font-size: 12px; fill: var(--muted); font-variant-numeric: tabular-nums; } .plot text.sub { font-size: 14px; fill: var(--ink); font-weight: 600; }
+.plot .rule { stroke: var(--line); } .plot .rule.strong { stroke: var(--line-strong); } .plot .ring { fill: none; stroke: var(--ink); stroke-width: 1.5; } .plot .edge { stroke: var(--ground); stroke-width: 1.5; } .plot .m-bad.edge { stroke: var(--m-bad); stroke-width: 2.6; } .plot .m-none.edge { stroke: var(--muted); stroke-width: 2; }
+.plot .typical { fill: none; stroke: var(--m-ok); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .plot .half { fill: var(--m-ok); opacity: .12; } .plot .answered { fill: var(--m-ok); } .plot .gaps { fill: var(--m-gap); } .plot .no_answer { fill: var(--line-strong); } .plot .failed { fill: var(--m-bad); }
+.tip { position: absolute; pointer-events: none; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--lift); padding: 10px 12px; width: 250px; z-index: 5; overflow-wrap: anywhere; } .tip strong { font-weight: 600; display: block; } .tip span { color: var(--muted); display: flex; align-items: center; gap: 7px; margin-top: 3px; }
+.why { list-style: none; padding: 0; margin-top: 12px; } .why li { padding: 9px 0; border-bottom: 1px solid var(--line); } .why li:last-child { border: 0; } .why a { display: block; color: inherit; text-decoration: none; } .why .row { display: flex; gap: 12px; } .why .row span { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; } .why a:hover b { text-decoration: underline; text-underline-offset: 3px; } .why b { font-weight: 500; overflow-wrap: anywhere; } .why small { display: block; color: var(--muted); font-size: 13px; }
+.why button { width: 100%; padding: 0; } .why button:hover b { text-decoration: underline; text-underline-offset: 3px; } .aside { margin-top: 10px; } .as-table { margin-top: 14px; }
+.waits { margin: -20px 0 26px; color: var(--muted); } .only { margin: -4px 0 14px; color: var(--muted); } .only b { font-weight: 550; color: var(--ink); } .kept { margin-top: 22px; }
+.bar { display: block; height: 6px; width: var(--share); min-width: 3px; border-radius: 0 3px 3px 0; background: var(--m-gap); margin: 6px 0 4px; } .bar.failed { background: var(--m-bad); } .bar.no_answer { background: var(--line-strong); }
+/* The list of questions */
+.questions { table-layout: fixed; } .questions td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .questions tbody tr { cursor: pointer; } .questions td.t button { overflow: hidden; text-overflow: ellipsis; max-width: 100%; display: block; }
+.w-when { width: 138px; } .w-who { width: 104px; } .w-time { width: 92px; } .w-out { width: 128px; } .w-from { width: 124px; } .questions .w-time { text-align: right; padding-right: 24px; }
+
+/* Details beside a page */
+.details { border-left: 1px solid var(--line); overflow: auto; padding: 20px 22px 28px; display: flex; flex-direction: column; gap: 22px; } .details:empty { display: none; }
+.details header { display: flex; gap: 12px; } .details header .square { margin: -4px -8px 0 auto; } .details h2 { font-size: 16px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; } .details h3 { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; } .facts dt { color: var(--muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
+.line { list-style: none; padding: 0; } .line li { display: grid; grid-template-columns: 1fr auto; padding: 5px 0; } .line div { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--hover); margin-top: 4px; position: relative; } .line div i { position: absolute; height: 100%; left: var(--from); width: var(--share); border-radius: 3px; min-width: 3px; } .line li > span + span { font-variant-numeric: tabular-nums; color: var(--muted); }
+.src { list-style: none; padding: 0; } .src li { padding: 4px 0; display: flex; gap: 12px; overflow-wrap: anywhere; } .src span { margin-left: auto; color: var(--muted); text-align: right; } .plain-list { padding-left: 18px; color: var(--muted); } .plain-list li + li { margin-top: 6px; }
+
+/* Playground: the question, the steps, the answer */
+.ask { max-width: 860px; } .ask textarea { font-size: 16px; } .stack > .acts .tick input { margin-top: 3px; }
+.trace { list-style: none; padding: 0; max-width: 860px; border: 1px solid var(--line); border-radius: 12px; } .trace > li + li { border-top: 1px solid var(--line); }
+.trace-line, .trace summary { display: flex; align-items: center; gap: 12px; padding: 11px 16px; font-weight: 550; } .trace > li > details > summary { width: auto; margin: 0; list-style: none; border-radius: 12px; } .trace > li > details > summary::-webkit-details-marker { display: none; } .trace > li > details > summary:hover { background: var(--hover); }
+.trace svg.i { color: var(--accent); } .trace-mark { width: 18px; height: 18px; flex: none; border-radius: 50%; } .idle .trace-mark { box-shadow: inset 0 0 0 1.5px var(--line-strong); } .trace .idle { color: var(--muted); } .trace .idle .trace-line { font-weight: 400; }
+.trace .running { background: var(--picked); border-radius: 11px; } .trace .running svg.i { animation: turn 1.1s linear infinite; } @keyframes turn { to { transform: rotate(1turn); } }
+.trace-time { margin-left: auto; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; } .trace-detail { padding: 2px 16px 16px 46px; } .trace-detail > * + * { margin-top: 10px; } .trace-detail summary { padding: 4px 0; display: list-item; } .trace-detail table { max-width: 520px; }
+.passage { margin: 8px 0 14px; } .passage pre { margin-top: 4px; } .tall-text { max-height: 420px; }
+.result-card { max-width: 860px; } .result-card > * + * { margin-top: 14px; } .result-card > h2 { margin-top: 28px; } .how { max-width: 860px; margin-top: 34px; padding-top: 24px; border-top: 1px solid var(--line); } .how > * + * { margin-top: 14px; }
+.result-answer, .answer-text { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; } .result-answer > * + *, .answer-text > * + * { margin-top: 12px; } .page .result-answer :is(h1, h2, h3, h4) { font-size: 17px; margin-top: 22px; } .page .result-answer h3, .page .result-answer h4 { font-size: 15px; } .result-answer :is(ul, ol) { padding-left: 24px; } .result-answer li + li { margin-top: 5px; } .result-answer td { color: var(--ink); } .result-answer blockquote { padding-left: 14px; border-left: 3px solid var(--line-strong); color: var(--muted); }
+.markdown-table-scroll { overflow-x: auto; max-width: 100%; } .result-card figure, .pictures figure { margin: 0; } .result-card img, .pictures img { display: block; max-width: 100%; max-height: 650px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); } figcaption { margin-top: 7px; font-size: 13px; color: var(--muted); }
+.streaming-cursor { color: var(--accent); } .citation-card { padding: 10px 0; border-bottom: 1px solid var(--line); } .citation-card + .citation-card { margin-top: 0; } .citation-card .filename { font-weight: 550; } .citation-card details { margin-top: 5px; } .citation-card summary { font-weight: 400; color: var(--muted); font-size: 13px; }
+.pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 24px; } .pictures img { max-height: 340px; }
+
+/* Answer profiles: the draft and a question to try it with */
+.with-preview { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 40px; align-items: start; } .preview { position: sticky; top: 0; border: 1px solid var(--line); border-radius: 12px; padding: 18px; } .preview > * + * { margin-top: 12px; } .preview h3 { margin-top: 18px; } #profile-editor .f + .f, #profile-editor .fields + .f, #profile-editor .f + .fields, #profile-editor details { margin-top: 18px; }
+
+/* The knowledge graph */
+.graph { height: min(68vh, 680px); border: 1px solid var(--line); border-radius: 12px; background: var(--rail); overflow: hidden; position: relative; } .graph:empty { height: 0; border: 0; } .graph + .key { margin-top: 12px; }
+.key .g1 { background: var(--g1); } .key .g2 { background: var(--g2); } .key .g3 { background: var(--g3); } .key .g0 { background: var(--g0); } .tip.follow { position: fixed; }
+
+dialog { border: 0; border-radius: 14px; padding: 24px; width: min(520px, calc(100vw - 32px)); margin: auto; background: var(--raised); color: var(--ink); box-shadow: var(--lift); } dialog::backdrop { background: var(--shade); }
+dialog h2 { font-size: 18px; font-weight: 650; letter-spacing: -.01em; margin-bottom: 14px; } dialog .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+
+/* Signing in */
+.message { display: grid; place-items: center; padding: 24px; } .message main { width: min(340px, 100%); } .message h1 { font-size: 28px; letter-spacing: .03em; margin-top: 10px; } .message main > img { display: block; margin-left: -6px; } .message main > p { color: var(--muted); margin: 6px 0 24px; } .message form { display: grid; gap: 16px; } .message .btn { height: 42px; margin-top: 4px; }
+
+@container (max-width: 900px) {
+  .now { grid-template-columns: repeat(3, minmax(0, 1fr)); } .now > div:nth-child(4) { border-left: 0; } .now > div:nth-child(n+4) { border-top: 1px solid var(--line); }
+  .two { grid-template-columns: minmax(0, 1fr); gap: 34px; } .w-from { display: none; } .chart .top { display: block; } .chart .key { justify-content: flex-start; margin: 10px 0 0; }
+  .with-preview { grid-template-columns: minmax(0, 1fr); } .preview { position: static; }
+  .settings { gap: 28px; grid-template-columns: 160px minmax(0, 1fr); } .set { grid-template-columns: minmax(0, 1fr); gap: 8px; } .set > :not(label, b, .help, input[type="hidden"]) { grid-column: 1; grid-row: auto; }
+}
+@container (max-width: 640px) {
+  table.even { table-layout: auto; } table.even td { min-width: 96px; }
+  .w-who, .w-when { display: none; } .w-out { width: 112px; } .w-time { width: 84px; } .questions .w-time { padding-right: 0; } .questions td.t, .questions td.t button { white-space: normal; } .questions tr.plain td { display: block; white-space: normal; }
+  .settings { grid-template-columns: minmax(0, 1fr); gap: 16px; } .settings > nav { display: flex; overflow: auto; } .settings > nav h2 { display: none; } .settings > nav a { white-space: nowrap; }
+  .now { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .now > div { border-left: 0; border-top: 1px solid var(--line); } .now > div:nth-child(-n+2) { border-top: 0; } .now > div:nth-child(even) { border-left: 1px solid var(--line); }
+  .head { flex-direction: column; gap: 12px; } .head .end { margin: 0; flex-wrap: wrap; } .hero { font-size: 48px; } .tabs { overflow-x: auto; max-width: 100%; }
+}
+@media (max-width: 1240px) {
+  .app:has(> .details:not([hidden], :empty)) { grid-template-columns: 232px minmax(0, 1fr); }
+  .details { position: fixed; inset: 0 0 0 auto; width: min(400px, 100vw); background: var(--ground); box-shadow: var(--lift); z-index: 10; }
+}
+@media (max-width: 820px) {
+  .app, .app:has(> .details:not([hidden], :empty)) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .rail { display: none; }
+  .small-nav { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); } .small-nav select { flex: 1; font-weight: 600; } .page { padding: 18px 16px 48px; } 
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Only what the new pages add, and the bar of the mockup */
+body { display: flex; flex-direction: column; } #stage { flex: 1; min-height: 0; } #stage > .app { height: 100%; }
+.mockbar { display: flex; align-items: center; gap: 10px; padding: 7px 14px; font-size: 13px; background: var(--warn-soft); color: var(--warn); } .mockbar select, .mockbar .btn { height: 30px; color: var(--ink); } .mockbar .grow { flex: 1; }
+.brand .eye { position: relative; top: -5px; } .defs { position: absolute; width: 0; height: 0; }
+.toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: var(--ink); color: var(--ground); padding: 9px 16px; border-radius: 8px; z-index: 20; }
+.way { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 26px; margin-bottom: 30px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.way button { display: flex; align-items: center; gap: 9px; color: var(--muted); } .way button:disabled { opacity: 1; cursor: default; } .way b { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line-strong); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; } .way b svg { width: 15px; height: 15px; }
+.way .here button { color: var(--ink); font-weight: 600; } .way .here b { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .way .done b { background: var(--picked); border-color: var(--picked); color: var(--accent); } .way .done button:hover { color: var(--ink); }
+.kinds-of { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 10px; max-width: 820px; } .kind { display: flex; gap: 10px; padding: 13px 14px; border: 1px solid var(--line-strong); border-radius: 10px; cursor: pointer; } .kind:hover { background: var(--hover); } .kind:has(:checked) { background: var(--picked); border-color: var(--accent); } .kind b { display: block; font-weight: 600; } .kind small { display: block; color: var(--muted); font-size: 13px; }
+.give { display: grid; gap: 5px; } .give dt { font-weight: 600; } .give dd { margin: 0 0 9px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.todo { padding-left: 20px; display: grid; gap: 6px; max-width: 72ch; } .todo + * { margin-top: 14px; } details .note + .acts { margin-top: 14px; }
+.found strong { display: flex; align-items: center; gap: 8px; } .found svg.i { color: var(--accent); } .settings .savebar { flex-wrap: wrap; } .found code { background: none; padding: 0; }
+.came { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 20px 40px; } .came span, .came small { display: block; color: var(--muted); font-size: 13px; } .came strong { font-size: 18px; font-weight: 650; display: block; margin-top: 2px; } .ids { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; }
+.maps td { vertical-align: middle; } .maps td:first-child { width: 40%; } .maps select, .maps input { height: 32px; } .maps td.t input { width: 100%; max-width: 260px; font-weight: 400; } .sub { display: block; color: var(--muted); font-weight: 400; font-size: 13px; margin-top: 3px; } .sub code { font-size: 12px; background: none; padding: 0; }
+.tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 7px; background: var(--picked); color: var(--ink); } .tag button { font-size: 17px; line-height: 1; width: 22px; height: 22px; margin-right: -6px; display: grid; place-items: center; border-radius: 5px; color: var(--muted); } .tag button:hover { color: var(--ink); background: var(--accent-soft); }
+.plainlist { padding-left: 18px; display: grid; gap: 5px; } .unit { align-self: center; color: var(--muted); } .aside { margin-top: 26px; }
+.message.alone { height: 100%; overflow: auto; } .message .eye { display: block; margin-left: -6px; } .message .ways { display: grid; gap: 10px; } .message .ways .btn { margin: 0; } .message .under { margin: 22px 0 0; } .message .under a { color: var(--muted); font-size: 13px; }
+.message main.wide { width: min(440px, 100%); } .message main.wide h1 { font-size: 22px; letter-spacing: -.01em; } .message .note { margin-bottom: 18px; } .message .note .btn { height: 30px; margin: 0; } .below { margin-top: 12px; }
+</style>
+</head>
+<body>
+<svg class="defs" aria-hidden="true">
+<symbol id="over" viewBox="0 0 18 18"><path d="M2.5 10a6.5 6.5 0 1 1 13 0M9 10l3-3.4M4.5 14h9"/></symbol>
+<symbol id="ask" viewBox="0 0 18 18"><path d="M3 4.7c0-.9.7-1.7 1.7-1.7h8.6c1 0 1.7.8 1.7 1.7v5.6c0 .9-.7 1.7-1.7 1.7H8.2L5 14.8V12h-.3c-1 0-1.7-.8-1.7-1.7z"/></symbol>
+<symbol id="play" viewBox="0 0 18 18"><path d="M5.5 3.5v11l8.5-5.5z"/></symbol>
+<symbol id="set" viewBox="0 0 18 18"><path d="M2.5 5.2c0-.9.7-1.7 1.7-1.7h2.6l1.6 1.9h5.4c1 0 1.7.8 1.7 1.7v5.7c0 .9-.7 1.7-1.7 1.7H4.2c-1 0-1.7-.8-1.7-1.7z"/></symbol>
+<symbol id="file" viewBox="0 0 18 18"><path d="M4.5 2.8h5.7l3.3 3.3v9.1h-9zM10 2.8v3.5h3.5"/></symbol>
+<symbol id="busy" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6" opacity=".25"/><path d="M9 3a6 6 0 0 1 6 6"/></symbol>
+<symbol id="queue" viewBox="0 0 18 18"><path d="M3 4.5h12M3 9h12M3 13.5h7"/></symbol>
+<symbol id="pic" viewBox="0 0 18 18"><rect x="2.8" y="3.5" width="12.4" height="11" rx="1.6"/><path d="m3.5 12.5 3.6-3.7 2.8 2.8 1.7-1.7 3 2.9"/></symbol>
+<symbol id="graph" viewBox="0 0 18 18"><circle cx="5" cy="5" r="2"/><circle cx="13" cy="7" r="2"/><circle cx="7.5" cy="13.5" r="2"/><path d="m6.9 5.5 4.2 1M5.6 6.9l1.3 4.7M11.7 8.5l-2.9 3.6"/></symbol>
+<symbol id="gear" viewBox="0 0 18 18"><path d="M3 5.5h6M13 5.5h2M3 12.5h2M9 12.5h6"/><circle cx="11" cy="5.5" r="1.9"/><circle cx="7" cy="12.5" r="1.9"/></symbol>
+<symbol id="plug" viewBox="0 0 18 18"><path d="M6.5 3v3M11.5 3v3M4.5 6h9v2.5a4.5 4.5 0 0 1-9 0zM9 13v2.5"/></symbol>
+<symbol id="log" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.5"/><path d="M9 5.4V9l2.3 1.5"/></symbol>
+<symbol id="look" viewBox="0 0 18 18"><circle cx="8" cy="8" r="4.8"/><path d="m11.6 11.6 3.4 3.4"/></symbol>
+<symbol id="up" viewBox="0 0 18 18"><path d="M9 11.8V3.2M5.6 6.4 9 3l3.4 3.4M3 11.8v1.7c0 .8.7 1.5 1.5 1.5h9c.8 0 1.5-.7 1.5-1.5v-1.7"/></symbol>
+<symbol id="ok" viewBox="0 0 18 18"><path d="m3.8 9.6 3.3 3.3 7.1-7.6"/></symbol>
+<symbol id="bad" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.5"/><path d="M9 5.8v3.7M9 12h.01"/></symbol>
+<symbol id="odd" viewBox="0 0 18 18"><path d="M9 3 2.3 14.6h13.4zM9 7.6v3.2M9 12.7h.01"/></symbol>
+<symbol id="shut" viewBox="0 0 18 18"><path d="m4.5 4.5 9 9M13.5 4.5l-9 9"/></symbol>
+<symbol id="light" viewBox="0 0 18 18"><path d="M9 2.5a6.5 6.5 0 1 0 0 13z" fill="currentColor"/><circle cx="9" cy="9" r="6.5"/></symbol>
+<symbol id="down" viewBox="0 0 18 18"><path d="m4.5 7 4.5 4.5L13.5 7"/></symbol>
+<symbol id="plus" viewBox="0 0 18 18"><path d="M9 3.8v10.4M3.8 9h10.4"/></symbol>
+<symbol id="out" viewBox="0 0 18 18"><path d="M7 3.5H4.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11M10.5 3h4.5v4.5M15 3 8.5 9.5"/></symbol>
+<symbol id="eye" viewBox="0.1 -4.4 64.0 64.0"><!-- The eye of Sauron. eye.png is this drawing for browsers and home screens that need a picture: rsvg-convert -w 180 -h 180 -->
+  <defs>
+    <radialGradient id="a" gradientUnits="userSpaceOnUse" cx="32" cy="37" r="33">
+      <stop offset=".4" stop-color="#ef4b00"/><stop offset=".72" stop-color="#cf2200"/><stop offset="1" stop-color="#9c1000"/>
+    </radialGradient>
+    <radialGradient id="b" gradientUnits="userSpaceOnUse" cx="32" cy="37" r="26">
+      <stop offset=".35" stop-color="#ffae00"/><stop offset=".75" stop-color="#ff7600"/><stop offset="1" stop-color="#f25000"/>
+    </radialGradient>
+    <radialGradient id="c" gradientUnits="userSpaceOnUse" cx="32" cy="36" r="18">
+      <stop offset=".15" stop-color="#fffbe0"/><stop offset=".5" stop-color="#ffe04a"/><stop offset="1" stop-color="#ffae00"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#a)" d="M56.0 36.1C58.1 32.9 60.2 31.5 63.5 29.4C60.2 29.3 56.8 30.3 54.9 32.9C55.0 28.9 56.5 27.3 59.8 26.1C54.5 24.1 51.0 24.9 50.5 28.0C51.2 21.1 53.4 17.1 59.0 11.6C50.9 13.8 45.7 18.5 44.7 24.3C43.6 19.5 44.0 16.2 46.8 11.6C40.3 14.0 36.8 17.9 37.2 21.9C33.8 15.0 33.7 9.8 36.3 1.3C28.7 8.0 25.8 15.6 28.1 21.8C29.5 17.3 24.6 15.5 17.7 12.4C21.5 15.4 20.7 20.3 19.2 24.4C17.9 18.3 13.0 16.3 5.8 12.5C10.4 16.4 12.3 22.7 13.2 28.2C12.6 24.1 8.8 24.7 3.3 25.2C7.3 25.4 8.9 29.0 9.2 32.7C7.1 29.6 4.5 29.7 0.6 28.9C3.6 30.1 6.2 33.0 8.0 35.9C7.0 34.9 6.5 35.4 6.1 36.0C6.9 36.6 8.6 38.6 9.5 39.6C7.6 39.8 7.5 41.7 7.1 44.1C8.6 43.4 11.4 43.8 13.3 43.9C12.0 44.2 13.1 46.0 14.4 48.2C15.3 47.6 17.9 47.8 19.3 47.7C17.8 48.9 19.6 50.9 21.3 53.5C22.3 52.2 25.2 51.0 26.9 50.1C26.2 51.1 28.9 52.2 31.9 53.5C32.2 52.5 34.4 51.2 35.5 50.3C37.3 51.4 40.0 52.3 41.8 53.8C44.4 51.4 45.9 48.8 44.9 47.6C46.5 47.7 48.4 47.6 49.8 48.1C51.4 45.9 51.9 44.1 50.9 43.8C52.9 43.8 55.1 43.3 57.2 43.7C57.2 41.4 56.3 39.5 54.8 39.2C55.8 38.2 56.8 37.0 57.9 36.0C57.6 35.5 56.8 35.5 56.0 36.1Z"/>
+  <path fill="url(#b)" d="M52.2 34.8C52.0 31.8 53.0 30.8 55.1 30.5C51.2 27.6 48.4 27.0 48.3 29.2C47.7 24.3 49.1 21.6 53.1 18.6C46.0 18.6 41.9 21.1 41.9 25.1C39.1 22.2 39.3 20.2 42.1 18.0C34.5 18.6 31.3 20.6 33.1 23.0C34.6 18.6 31.2 15.7 26.5 10.9C29.0 14.9 27.8 19.8 26.2 23.7C27.4 20.6 23.2 20.2 17.6 19.4C20.7 20.7 20.0 24.0 18.7 26.9C18.4 23.0 14.2 23.6 8.5 23.9C12.0 24.7 13.0 28.7 13.1 32.3C12.8 30.1 11.0 31.9 8.8 33.9C10.4 32.7 11.4 34.0 11.5 36.1C10.6 35.1 10.2 35.8 9.9 36.6C10.6 37.0 12.2 38.7 13.1 39.8C12.0 39.5 13.1 41.6 14.5 43.9C15.1 43.6 17.4 44.6 18.6 45.1C17.3 45.5 19.0 47.2 20.9 49.3C21.5 48.6 24.0 48.3 25.4 48.1C24.5 48.6 27.5 49.7 30.9 50.7C31.0 50.1 33.5 49.2 34.8 48.8C36.0 49.5 37.7 50.0 38.7 50.8C40.8 49.4 42.0 47.8 41.4 47.1C42.9 46.9 44.7 46.6 45.6 46.8C47.9 44.7 49.0 42.9 48.2 42.9C49.5 42.5 51.5 41.5 53.0 41.3C53.6 39.0 53.2 37.2 52.2 37.2C52.7 36.0 53.4 35.6 54.0 35.6C53.5 34.2 52.7 33.9 52.2 34.8Z"/>
+  <path fill="url(#c)" d="M48.5 35.9C48.3 34.2 48.9 33.9 49.8 34.0C48.0 31.6 46.6 30.7 46.5 31.9C45.7 29.3 46.5 28.5 48.6 28.3C44.5 26.2 42.4 26.4 42.8 28.3C40.2 26.3 40.3 25.0 42.6 24.6C36.0 23.1 33.0 23.6 34.7 25.2C36.8 23.6 33.9 22.3 29.5 20.5C32.3 22.0 31.0 23.9 28.9 25.2C31.4 23.4 27.2 23.9 21.3 25.1C25.0 24.6 23.8 26.5 21.4 28.2C21.7 26.0 19.1 26.7 15.7 27.5C17.7 27.6 17.9 29.7 17.5 31.8C17.7 30.1 16.0 32.3 14.2 34.7C15.3 33.5 15.8 34.5 15.5 36.1C15.0 35.6 15.0 36.3 15.0 37.1C15.4 37.4 16.4 38.7 16.8 39.3C16.0 38.9 17.2 40.8 19.0 42.9C19.1 42.6 21.1 43.6 22.1 44.2C21.1 44.3 23.0 45.7 25.4 47.1C25.5 46.7 27.6 46.7 28.8 46.7C29.6 47.0 31.1 47.5 31.9 47.8C34.5 47.5 36.5 46.8 36.2 46.5C37.3 46.5 38.7 46.6 39.4 46.8C41.6 45.5 42.8 44.2 42.2 44.0C43.2 43.4 44.6 42.8 45.1 42.8C47.0 40.6 47.7 39.0 47.2 39.3C47.7 38.6 48.6 37.4 49.1 36.8C49.2 35.8 48.9 35.5 48.5 35.9Z"/>
+  <path fill="none" stroke="#f07400" stroke-width=".7" stroke-linecap="round" opacity=".75" d="M38.2 36.2L46.5 36.3M38.7 34.6L48.7 34.1M37.5 32.3L44.9 31.5M36.6 31.3L42.0 29.6M26.6 31.1L19.9 29.5M26.0 32.2L18.7 31.2M25.4 33.9L19.6 33.2M24.9 36.3L18.0 36.4M24.5 37.9L15.9 38.3M25.7 39.4L19.2 40.0M26.5 40.8L22.8 41.6M36.8 40.6L42.9 41.5M37.7 39.4L44.5 40.4M38.8 38.0L48.3 38.3"/>
+  <path fill="#160300" stroke="#ff8a00" stroke-width="1.1" d="M32 19.5C38.200 29 38.200 44 32 53C25.800 44 25.800 29 32 19.5Z"/>
+</symbol></svg>
+<div class="mockbar"><label for="view">Mockup, with made-up names. Show</label>
+  <select id="view">
+    <optgroup label="The wizard"><option value="connect">1 Connect</option><option value="try">2 Try it</option><option value="map">3 Map groups</option><option value="switch">4 Switch on</option></optgroup>
+    <optgroup label="Once it is on"><option value="on">Single sign-on</option><option value="groups">Groups</option></optgroup>
+    <optgroup label="What people see"><option value="signin">Sign-in page</option><option value="nothing">No access yet</option></optgroup>
+  </select>
+  <span class="grow"></span><button type="button" class="btn small" data-do="theme">Light or dark</button></div>
+<div id="stage"></div>
+<div id="said" role="status" aria-live="polite" class="toast" hidden></div>
+<script>
+const icon = n => `<svg class="i" aria-hidden="true"><use href="#${n}"/></svg>`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const eye = size => `<svg width="${size}" height="${size}" class="eye" aria-hidden="true"><use href="#eye"/></svg>`;
+const full = `<span class="full-name"><b>S</b>tructured <b>A</b>gentic <b>U</b>nified <b>R</b>etrieval <b>O</b>ver <b>N</b>etworks</span>`;
+const badge = (on, text) => `<span class="badge${on === true ? '' : ' ' + on}"><i></i>${text}</span>`;
+
+const SERVICES = {
+  keycloak: {name: 'Keycloak', address: 'https://login.example.org/realms/company', groups: [
+      {id: '/network', to: [], like: 'network'}, {id: '/field-service', to: [], like: ''}, {id: '/sauron-admins', to: [], like: ''}, {id: '/wiki-editors', to: [], like: ''}]},
+  microsoft: {name: 'Microsoft', address: '7c1d0e52-0000-4000-8000-3f5a90b1c2d3', groups: [
+      {id: '3f2a91c4-0000-4000-8000-1b7e55d0a001', name: '', to: [], like: ''}, {id: '9b04e7d8-0000-4000-8000-1b7e55d0a002', name: '', to: [], like: ''}, {id: 'c57d2210-0000-4000-8000-1b7e55d0a003', name: '', to: [], like: ''}]},
+};
+const S = {view: 'connect', service: 'keycloak', checked: false, missing: false, tried: false, admin: [], panel: ['network', 'field', 'security', 'planning']};
+const service = () => SERVICES[S.service];
+const shown = g => g.name || g.id;
+
+const MENU = [['', [['Overview', 'over'], ['Questions', 'ask'], ['Playground', 'play']]],
+  ['Library', [['Datasets', 'set'], ['Documents', 'file'], ['Reading queue', 'queue'], ['Diagrams', 'pic'], ['Knowledge graph', 'graph']]],
+  ['Administration', [['Settings', 'gear'], ['Connectors', 'plug'], ['Audit log', 'log']]]];
+const SETTINGS = [['Settings', ['Single sign-on', 'Groups', 'Security', 'My documents', 'Models', 'Answers', 'Answer profiles', 'Search and reading', 'System', 'Maintenance', 'All settings']],
+  ['Sorting documents', ['Categories', 'Proposed categories', 'Table hints']]];
+
+function frame(here, body, who) {
+  return `<div class="app"><div class="rail"><a class="brand" href="#">${eye(40)}<strong>SAURON</strong> ${full}</a>
+    <nav aria-label="Pages">${MENU.map(([t, items]) => (t ? `<h2>${t}</h2>` : '') + items.map(([n, i]) => `<a href="#"${n === 'Settings' ? ' aria-current="page"' : ''}>${icon(i)}${n}</a>`).join('')).join('')}</nav>
+    <div class="who"><div><strong>${who}</strong><a href="#">Sign out</a></div></div></div>
+    <main class="page"><div class="settings"><nav aria-label="Settings">${SETTINGS.map(([t, items]) => `<h2>${t}</h2>` + items.map(n =>
+      `<a href="#" ${n === 'Single sign-on' ? 'data-go="on"' : n === 'Groups' ? 'data-go="groups"' : ''}${n === here ? ' aria-current="page"' : ''}>${n}</a>`).join('')).join('')}</nav><div>${body}</div></div></main></div>`;
+}
+
+const STEPS = [['connect', 'Connect'], ['try', 'Try it'], ['map', 'Map groups'], ['switch', 'Switch on']];
+function wizard(step, body, foot) {
+  const at = STEPS.findIndex(s => s[0] === step);
+  return frame('Single sign-on', `<div class="head"><div><h1>Set up single sign-on</h1><p>People sign in to Sauron with their company account. Nothing changes for anybody until the last step.</p></div></div>
+    <ol class="way">${STEPS.map(([key, name], i) => `<li class="${i < at ? 'done' : i === at ? 'here' : ''}"${i === at ? ' aria-current="step"' : ''}><button type="button" data-go="${key}"${i > at ? ' disabled' : ''}><b>${i < at ? icon('ok') : i + 1}</b>${name}</button></li>`).join('')}</ol>
+    ${body}<div class="savebar">${foot}</div>`, 'admin');
+}
+
+const VIEWS = {
+  connect() {
+    const ms = S.service === 'microsoft', other = S.service === 'other';
+    const kinds = [['keycloak', 'Keycloak', 'Your own sign-in service'], ['microsoft', 'Microsoft', 'Entra ID, as used by Microsoft 365'], ['other', 'Another one', 'Anything that speaks OpenID Connect']];
+    return wizard('connect', `
+    <section class="part"><h2>Which service signs people in?</h2><p>You can add a second one later, for example Microsoft beside Keycloak.</p>
+      <div class="kinds-of" role="radiogroup" aria-label="Sign-in service">${kinds.map(([k, n, d]) => `<label class="kind"><input type="radio" name="kind" value="${k}"${S.service === k ? ' checked' : ''}><span><b>${n}</b><small>${d}</small></span></label>`).join('')}</div></section>
+    <section class="part"><h2>Enter this in ${ms ? 'Microsoft' : other ? 'the service' : 'Keycloak'}</h2>
+      <p>${ms ? 'In the Entra admin center, under App registrations, create a registration for Sauron.' : other ? 'Create a client for Sauron there, with a secret.' : 'In your realm, create a client for Sauron with “Client authentication” on.'}</p>
+      <dl class="give"><dt>Return address for the control panel</dt><dd><code>https://sauron.example.org/admin/signed-in</code><button type="button" class="btn small" data-do="copy">Copy</button></dd>
+        <dt>Return address for My documents</dt><dd><code>https://chat.example.org/sauron/my-documents/signed-in</code><button type="button" class="btn small" data-do="copy">Copy</button></dd></dl>
+      <details><summary>How to have the groups sent</summary><ol class="todo">${ms ? `<li>Open <b>Token configuration</b> and choose <b>Add groups claim</b>.</li><li>Choose <b>Groups assigned to the application</b>. With more than 200 groups per person, Microsoft would otherwise send none.</li><li>Under <b>Enterprise applications</b>, assign the groups that should use Sauron.</li>`
+        : `<li>Open the client, then <b>Client scopes</b>, and its own scope, which ends in “-dedicated”.</li><li>Choose <b>Add mapper</b>, <b>By configuration</b>, <b>Group Membership</b>.</li><li>Enter <code>groups</code> as the name and as the token claim name.</li>`}</ol></details></section>
+    <section class="part"><h2>Enter this here</h2>
+      <div class="set"><label for="address">${ms ? 'Directory (tenant) ID' : 'Address of the service'}</label><p class="help">${ms ? 'On the overview page of the registration.' : other ? 'The issuer address from its documentation.' : 'The address of your Keycloak with the realm.'}</p>
+        <input id="address" type="text" value="${other ? '' : esc(service().address)}" placeholder="https://login.example.org" spellcheck="false"></div>
+      <div class="set"><label for="client">${ms ? 'Application (client) ID' : 'Client ID'}</label><p class="help">The name of Sauron in the service.</p><input id="client" type="text" value="${ms ? 'e8a4b6f0-0000-4000-8000-5d21c7f0a9e4' : 'sauron'}" spellcheck="false"></div>
+      <div class="set"><label for="secret">Client secret</label><p class="help">Kept like the other keys, and never shown again.</p><input id="secret" type="password" value="made-up-secret" autocomplete="off"></div>
+      <div class="set"><label for="button">Name on the button</label><p class="help">People see “Sign in with …”.</p><input id="button" type="text" value="${ms ? 'Microsoft' : other ? '' : 'Keycloak'}"></div>
+      ${S.checked ? `<div class="note plain found"><strong>${icon('ok')} The connection works</strong>${ms ? 'Microsoft answered for this directory.' : `The service answered as <code>${esc(service().address)}</code>.`} Its keys for checking sign-ins were read. The client ID and secret are used for the first time in the next step.</div>` : ''}</section>`,
+    `<button type="button" class="btn${S.checked ? '' : ' main'}" data-do="check">Check the connection</button><button type="button" class="btn${S.checked ? ' main' : ''}" data-go="try"${S.checked ? '' : ' disabled'}>Continue</button>`);
+  },
+  try() {
+    const g = service().groups, ms = S.service === 'microsoft';
+    const result = !S.tried ? `<p class="muted">Use your own account. A small window opens for it, and you stay signed in here as admin.</p><button type="button" class="btn main" data-do="signin">Sign in with ${service().name}</button>`
+      : S.missing ? `<div class="note"><strong>You were signed in, but no groups arrived</strong>Without groups, nobody would see any documents. ${ms ? 'Add the groups claim under Token configuration.' : 'Add the mapper “Group Membership” to the client in Keycloak.'} The steps are on the page before, under “How to have the groups sent”.</div>
+        <div class="acts"><button type="button" class="btn main" data-do="signin">Sign in again</button></div>`
+      : `<div class="came"><div><span>Signed in as</span><strong>Dana Reyes</strong><small>dana@example.org</small></div>
+          <div><span>${g.length} groups arrived</span><ul class="ids">${g.map(x => `<li><code>${esc(x.id)}</code></li>`).join('')}</ul>${ms ? '<small>Microsoft sends IDs instead of names. You can name them in the next step.</small>' : ''}</div></div>
+        <p class="fine">This test didn't change anything. Sauron keeps the names of the groups, not whose they are.</p>`;
+    return wizard('try', `<section class="part"><h2>Sign in once yourself</h2><p>This shows what the service really tells Sauron about a person.</p>${result}</section>
+      <p class="fine aside">In the mockup: <button type="button" class="link" data-do="missing">${S.missing ? 'show the good case' : 'show what happens when no groups arrive'}</button></p>`,
+      `<button type="button" class="btn" data-go="connect">Back</button><button type="button" class="btn main" data-go="map"${S.tried && !S.missing ? '' : ' disabled'}>Continue</button>`);
+  },
+  map() {
+    const open = service().groups.filter(g => !g.to.length).length;
+    return wizard('map', `<section class="part"><h2>What may each group see?</h2><p>People get the Sauron groups that you choose here. A company group without one gives access to nothing, even if it has the same name.</p>
+      ${mapping()}
+      <details><summary>Add a group that didn't arrive</summary><div class="with short"><input type="text" id="typed" aria-label="${S.service === 'microsoft' ? 'Group ID' : 'Name of the group'}" placeholder="${S.service === 'microsoft' ? 'Object ID of the group' : '/planning'}"><button type="button" class="btn" data-do="addgroup">Add group</button></div>
+        <p class="fine">A sign-in only brings the groups of that person. Groups of others appear here once somebody in them signs in.</p></details></section>`,
+      `<button type="button" class="btn" data-go="try">Back</button><button type="button" class="btn main" data-go="switch">Continue</button><span class="muted">${open ? `${open} of ${service().groups.length} groups give no access yet. That's fine if they shouldn't.` : 'Every group is mapped.'}</span>`);
+  },
+  switch() {
+    const g = service().groups, mine = S.admin.some(i => !g[i].typed);
+    return wizard('switch', `<section class="part"><h2>Who may open the control panel?</h2><p>This is separate from what these people can read in chats.</p>
+        <div class="chips">${g.map((x, i) => `<label class="chip"><input type="checkbox" name="admin" value="${i}"${S.admin.includes(String(i)) ? ' checked' : ''}>${esc(shown(x))}</label>`).join('')}</div>
+        ${!mine ? '<p class="note">Choose at least one group that you are in yourself. Otherwise you would lock yourself out.</p>' : `<p class="st ok">${icon('ok')} You are in one of these groups, so you keep your access.</p>`}</section>
+      <section class="part"><h2>If the sign-in service is down</h2><p>The local account <b>admin</b> stays for that case. It has its own page, and each use is in the audit log.</p>
+        <p class="st ok">${icon('ok')} It has a password of its own.</p></section>
+      <section class="part"><h2>What changes when you switch it on</h2><ul class="plainlist"><li>The control panel and My documents ask for a sign-in with ${service().name}.</li><li>Links from Open WebUI to My documents keep working.</li>
+        <li>Chats in Open WebUI stay as they are. You can switch them over afterwards.</li><li>You can switch it off again at any time.</li></ul></section>`,
+      `<button type="button" class="btn" data-go="map">Back</button><button type="button" class="btn main" data-do="turnon"${mine ? '' : ' disabled'}>Switch on</button>`);
+  },
+  on() {
+    return frame('Single sign-on', `<div class="head"><div><h1>Single sign-on ${badge(true, 'On')}</h1><p>People sign in to the control panel and to My documents with their company account.</p></div><div class="end"><button type="button" class="btn" data-go="connect">Add a service</button></div></div>
+      <section class="part"><h2>Sign-in services</h2><div class="scroll"><table><thead><tr><th>Service</th><th>Address</th><th class="num">Groups mapped</th><th>Last sign-in</th><th>State</th><th><span class="hide">Actions</span></th></tr></thead><tbody>
+        <tr><td class="t">Keycloak</td><td>login.example.org</td><td class="num">3 of 5</td><td>4 minutes ago</td><td>${badge(true, 'On')}</td><td class="num"><div class="acts end"><button type="button" class="btn small" data-go="connect">Change</button><button type="button" class="btn small">Switch off</button></div></td></tr>
+        <tr class="idle"><td class="t">Microsoft</td><td>login.microsoftonline.com</td><td class="num">0 of 3</td><td>Only tried</td><td>${badge('off', 'Being set up')}</td><td class="num"><div class="acts end"><button type="button" class="btn small" data-go="try" data-service="microsoft">Continue</button></div></td></tr></tbody></table></div></section>
+      <section class="part"><h2>Open WebUI ${badge('warn', 'Groups not checked')}</h2><p>Open WebUI tells Sauron which groups a person is in, and Sauron can't check that. If it passes on each person's own sign-in, Sauron checks it and uses the groups mapped here.</p>
+        <details><summary>Switch it over</summary><ol class="todo"><li>In Open WebUI, open <b>Admin Settings, Connections</b> and the connection to Sauron.</li><li>Set <b>Auth</b> to <b>OAuth</b>. The key for Sauron stays where it is, in the headers.</li><li>Let people ask for a few days. Sauron counts here who comes with a sign-in.</li><li>Then switch it on. From that moment, questions without a sign-in are refused.</li></ol>
+          <div class="note"><strong>12 of 14 people came with their own sign-in, 2 without</strong>The 2 probably use a password of their own in Open WebUI. After the switch they can't ask Sauron any more: <b>lee</b>, <b>sam</b>.</div>
+          <div class="acts"><button type="button" class="btn">Require the person's own sign-in</button></div></details></section>
+      <section class="part"><h2>Sessions and emergency account</h2>
+        <div class="set"><label for="again">Check a person again after</label><p class="help">Changed groups and closed accounts reach Sauron at the latest then. People who are still signed in at the service don't notice.</p><div class="with"><input id="again" type="number" value="60" min="5" max="1440"><span class="unit">minutes</span></div></div>
+        <div class="set"><b>Emergency account</b><p class="help">For the case that no service can be reached.</p><div class="stack"><p><b>admin</b>, last used 12 days ago</p><button type="button" class="btn small">Change the password</button></div></div></section>
+      <div class="savebar"><button type="button" class="btn main" data-do="save">Save changes</button></div>`, 'Dana Reyes');
+  },
+  groups() {
+    const rows = [['network', 'Network team', ['/network', '/field-service'], 2, 41], ['field', 'Field service', ['/field-service'], 1, 12], ['security', 'Security', ['/security'], 1, 9], ['planning', 'Planning', [], 0, 3]];
+    return frame('Groups', `<div class="head"><div><h1>Groups</h1><p>A person sees a document if they are in one of its groups. Company groups lead to the groups of Sauron.</p></div><div class="end"><button type="button" class="btn">Add a group</button></div></div>
+      <section class="part"><h2>Waiting ${badge('warn', '2')}</h2><p>People came with these groups, but they lead nowhere yet. Nobody gets access through them.</p>
+        <div class="scroll"><table><thead><tr><th>Company group</th><th>Service</th><th>First seen</th><th>Leads to</th></tr></thead><tbody>
+          <tr><td class="t"><code>/planning</code></td><td>Keycloak</td><td>Today, 09:12</td><td><div class="acts"><button type="button" class="btn small main" data-do="save">Use “planning”</button><button type="button" class="btn small">Choose another</button><button type="button" class="btn small quiet">Ignore</button></div></td></tr>
+          <tr><td class="t"><code>/wiki-editors</code></td><td>Keycloak</td><td>Yesterday</td><td><div class="acts"><button type="button" class="btn small">Choose a group</button><button type="button" class="btn small quiet">Ignore</button></div></td></tr></tbody></table></div></section>
+      <section class="part"><h2>Groups of Sauron</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Company groups that lead here</th><th class="num">Datasets</th><th class="num">Documents</th><th><span class="hide">Actions</span></th></tr></thead><tbody>
+        ${rows.map(([n, d, from, sets, docs]) => `<tr><td class="t"><code>${n}</code><small class="sub">${d}</small></td><td>${from.length ? from.map(f => `<span class="tag">${f}</span>`).join(' ') : '<span class="st warn">Nobody can get in yet</span>'}</td><td class="num">${sets}</td><td class="num">${docs}</td><td class="num"><div class="acts end"><button type="button" class="btn small">Edit</button></div></td></tr>`).join('')}</tbody></table></div></section>
+      <section class="part"><h2>Example groups</h2><p>Sauron came with 11 example groups and 6 example people. 9 of the groups are used by nothing.</p><button type="button" class="btn">Show and remove them</button></section>`, 'Dana Reyes');
+  },
+  signin() {
+    return `<div class="message alone"><main>${eye(96)}<h1>SAURON</h1><p>${full}</p><div class="ways"><button type="button" class="btn main" data-go="on">Sign in with Keycloak</button><button type="button" class="btn" data-go="on">Sign in with Microsoft</button></div>
+      <p class="under"><a href="#">Use the emergency account</a></p></main></div>`;
+  },
+  nothing() {
+    return `<div class="message alone"><main class="wide">${eye(72)}<h1>You're signed in, but have no access yet</h1><p>Your sign-in as <b>dana@example.org</b> worked. None of your groups leads to documents in Sauron.</p>
+      <div class="note plain"><strong>Send this to your administrator</strong>Groups: <code>/wiki-editors</code>, <code>/canteen</code><div class="acts below"><button type="button" class="btn small" data-do="copy">Copy</button></div></div>
+      <div class="ways"><button type="button" class="btn">Try again</button><button type="button" class="btn quiet">Sign out</button></div></main></div>`;
+  },
+};
+
+function mapping() {
+  const ms = S.service === 'microsoft';
+  return `<div class="scroll"><table class="maps"><thead><tr><th>Group in ${service().name}</th><th>Gives these groups in Sauron</th></tr></thead><tbody>${service().groups.map((g, i) => `<tr class="plain"><td class="t">
+      ${ms ? `<input type="text" data-name="${i}" value="${esc(g.name)}" placeholder="Name for this group" aria-label="Name for ${g.id}"><small class="sub"><code>${g.id}</code></small>` : `<code>${esc(g.id)}</code>`}</td>
+    <td><div class="acts">${g.to.map(t => `<span class="tag">${t}<button type="button" data-drop="${i}:${t}" aria-label="Take ${t} away from ${esc(shown(g))}">×</button></span>`).join('')}
+      ${!g.to.length && g.like ? `<button type="button" class="btn small" data-take="${i}:${g.like}">Use “${g.like}”, the same name</button>` : ''}
+      <select data-add="${i}" aria-label="Add a Sauron group for ${esc(shown(g))}"><option value="">${g.to.length ? 'Add another' : 'Choose a group'}</option>${S.panel.filter(p => !g.to.includes(p)).map(p => `<option>${p}</option>`).join('')}</select>
+      ${g.to.length ? '' : '<span class="muted">No access</span>'}</div></td></tr>`).join('')}</tbody></table></div>`;
+}
+
+const stage = document.getElementById('stage'), view = document.getElementById('view'), said = document.getElementById('said');
+let hush;
+const say = t => { said.textContent = t; said.hidden = false; clearTimeout(hush); hush = setTimeout(() => said.hidden = true, 1800); };
+function draw(top) { stage.innerHTML = VIEWS[S.view](); view.value = S.view; if (top) stage.querySelector('.page')?.scrollTo(0, 0); }
+function go(v) { S.view = v; if (S.service === 'other' && v !== 'connect') S.service = 'keycloak'; if (v !== 'connect') S.checked = true; if (['map', 'switch'].includes(v)) { S.tried = true; S.missing = false; } history.replaceState(null, '', '#' + v); draw(true); }
+document.addEventListener('click', e => {
+  const b = e.target.closest('button, a'); if (!b) return; if (b.matches('a')) e.preventDefault();
+  const d = b.dataset;
+  if (d.service) S.service = d.service;
+  if (d.go) return go(d.go);
+  if (d.take || d.drop) { const [i, t] = (d.take || d.drop).split(':'), g = service().groups[i]; g.to = d.take ? [...g.to, t] : g.to.filter(x => x !== t); return draw(); }
+  if (d.do === 'theme') document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  if (d.do === 'copy') say('Copied');
+  if (d.do === 'save') say('Saved');
+  if (d.do === 'check') { S.checked = true; draw(); }
+  if (d.do === 'signin') { S.tried = true; if (S.view === 'try' && b.textContent.startsWith('Sign in again')) S.missing = false; draw(); }
+  if (d.do === 'missing') { S.missing = !S.missing; S.tried = true; draw(); }
+  if (d.do === 'addgroup') { const f = document.getElementById('typed'); if (f.value.trim()) { service().groups.push({id: f.value.trim(), name: '', typed: true, to: [], like: S.panel.find(p => p === f.value.trim().replace(/^\//, '').toLowerCase()) || ''}); draw(); } }
+  if (d.do === 'turnon') { say('Single sign-on is on'); go('on'); }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t === view) return go(t.value);
+  if (t.name === 'kind') { S.service = t.value; S.checked = S.tried = S.missing = false; S.admin = []; if (!SERVICES[t.value]) SERVICES.other = {name: 'the service', address: '', groups: SERVICES.keycloak.groups}; draw(); }
+  if (t.name === 'admin') { S.admin = t.checked ? [...S.admin, t.value] : S.admin.filter(i => i !== t.value); draw(); }
+  if (t.dataset.add && t.value) { service().groups[t.dataset.add].to.push(t.value); draw(); }
+});
+document.addEventListener('input', e => { if (e.target.dataset.name) service().groups[e.target.dataset.name].name = e.target.value; });
+document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+const wish = location.hash.slice(1); if (VIEWS[wish]) go(wish); else draw();
+</script>
+</body>
+</html>
