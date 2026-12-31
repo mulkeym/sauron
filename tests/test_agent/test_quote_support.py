@@ -651,3 +651,22 @@ def test_a_command_can_be_copied():
     source = citation(text='Run show control-connections --all to check it.')
     answer = 'Run `show control\u2011connections --all` [Etext].\n\n```\nshow control\u2010connections --all\n```'
     assert plain(answer, source, require_quotes=True)['answer'] == answer.replace('\u2011', '-').replace('\u2010', '-')
+
+
+def test_a_long_answer_does_not_clean_up_every_passage_for_every_quotation(monkeypatch):
+    """An overview with 60 quotations from 200,000 characters took minutes to check."""
+    import types
+    import unicodedata
+    from src.agent import quote_support
+    cleaned = []
+    monkeypatch.setattr(quote_support, "unicodedata", types.SimpleNamespace(
+        normalize=lambda form, text: cleaned.append(len(text)) or unicodedata.normalize(form, text)))
+    supplied = [Citation(doc_id="guide", filename="guide.pdf", doc_type="pdf", relevance=1, chunk_index=i, chunk_size_tier="large",
+                         source_kind="document", evidence_id=f"E{i}", snippet=f"Passage {i} of the run. " + f"Site {i} has an uplink of {i} Gbps today. " * 40)
+                for i in range(20)]
+    answer = "\n\n".join(f'- "Site {i} has one uplink of {i} Gbps today and nothing else" [E{i}]' for i in range(20))
+    quote_support.correct_quotations(answer, supplied)
+    quote_support.drop_quotation_marks(answer, supplied, supplied)
+    quote_support.credit_quotations(answer, supplied)
+    size = sum(len(c.snippet) for c in supplied)
+    assert sum(cleaned) < 60 * size, f"{sum(cleaned) / size:.0f} times the text of all passages"

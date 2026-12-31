@@ -7,12 +7,18 @@ from __future__ import annotations
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from functools import lru_cache
+
+# The passages of an answer are compared with each of its quotations, so their cleaned-up
+# text is kept. An answer has up to a few hundred of them.
+_remembered = lru_cache(maxsize=1024)
 
 
 # Signs that only look different: a typographic apostrophe, a hyphen that doesn't break, a minus sign.
 _SAME_SIGNS = str.maketrans({"\u2019": "'", "\u2018": "'", "\u2010": "-", "\u2011": "-", "\u2212": "-"})
 
 
+@_remembered
 def normalize_quote(text: str) -> str:
     # PDF extraction may omit spaces or wrap lines. Preserve case, punctuation,
     # negation, numbers and direction; never fuzzy-match a different statement.
@@ -166,6 +172,7 @@ def unsupported_quotes(answer, citations, question="", documents=None, filenames
     return failures
 
 
+@_remembered
 def _wording(text: str) -> str:
     """Only the words, numbers and signs of a text: no capitals, spaces or ordinary
     punctuation. Whatever separates two numbers stays, and so does a minus sign."""
@@ -313,6 +320,11 @@ def _words(text):
     return found
 
 
+@_remembered
+def _vocabulary(text):
+    return frozenset(word for word, *_ in _words(text))
+
+
 def _harmless(extra, missing, length):
     """Whether words a quotation adds and lacks are only fillers and other forms of a word."""
     missing = list(missing)
@@ -329,8 +341,12 @@ def _harmless(extra, missing, length):
 
 def _closest(written, text):
     """The part of the original that a quotation repeats with harmless changes, or ""."""
-    quoted, words = [word for word, *_ in _words(written)], _words(text)
-    if len(quoted) < 5 or len(words) < 5:
+    quoted = [word for word, *_ in _words(written)]
+    # Without most of its words, no part of the text can repeat the quotation (see below).
+    if len(quoted) < 5 or sum(word in _vocabulary(text) for word in quoted) < .8 * len(quoted):
+        return ""
+    words = _words(text)
+    if len(words) < 5:
         return ""
     original = [word for word, *_ in words]
     blocks = [m for m in SequenceMatcher(None, original, quoted, autojunk=False).get_matching_blocks() if m.size]
