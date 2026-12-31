@@ -2,7 +2,15 @@
 {% import "macros.html" as ui %}
 {% block title %}Audit log - Sauron{% endblock %}
 {% block content %}
-{% call ui.head("Audit log", "Who changed which file.") %}{% endcall %}
+{% call ui.head("Audit log", "Who signed in, who changed what people may see, and who changed which file.") %}{% endcall %}
+<section class="part"><h2>Sign-ins and access</h2>
+{% if access %}
+<div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
+<tbody>{% for event in access %}<tr><td class="nowrap">{{ ui.when(event.at) }}</td><td>{{ event.who or "Unknown" }}</td><td class="t">{% if event.kind == "refused" %}<span class="st warn">{{ ui.icon("odd") }}{{ event.what }}</span>{% else %}{{ event.what }}{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+<p class="fine">{% if access|length == 200 %}The latest 200 are shown. {% endif %}{% if kept %}Kept for {{ kept }} days.{% endif %} Failed sign-ins at a service are under <a href="/admin/settings/sign-on">Single sign-on</a>.</p>
+{% else %}<p class="muted">Nobody has signed in since Sauron keeps this record.</p>{% endif %}
+</section>
 <section class="part"><h2>Changes to files</h2>
 {% if changes %}
 <div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>File</th><th>Dataset</th></tr></thead>

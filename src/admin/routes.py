@@ -20,6 +20,7 @@ from src.audit.statistics import KINDS, duration
 from src.config import settings
 from src.ingestion.queue import ingest_queue
 from src.ingestion.uploads import save_upload
+from src.sso import store as sso
 from src.sso.sessions import EMERGENCY
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,11 @@ def _who(request: Request) -> str:
     """The name to put on record for a change. "admin" stands for the emergency account, whatever its name is."""
     person = request.state.person
     return "admin" if person.service_id == EMERGENCY else person.name
+
+
+async def _record(request: Request, what: str) -> None:
+    """Put a change of who may do what into the audit log."""
+    await sso.record(get_metadata_store(), request.state.person.name, what, "change")
 
 
 def _escape_html(s: str) -> str:
@@ -263,7 +269,7 @@ async def audit_page(request: Request):
                 continue
     store = get_metadata_store()
     return templates.TemplateResponse(request, "audit.html", {
-        "entries": entries, "active": "audit", "changes": await store.list_activity(),
+        "entries": entries, "active": "audit", "access": await sso.events(store), "kept": settings.access_log_days, "changes": await store.list_activity(),
         "dataset_names": {d.id: d.name for d in await store.list_datasets(active_only=False)}})
 
 async def _recategorize_uncategorized(store):
@@ -1605,6 +1611,27 @@ def _apply_settings_update(form) -> dict:
     return values
 
 
+ABOUT_ACCESS = ("emergency_account", "wrong_passwords", "session_minutes", "control_panel_address", "access_log_days", "require_own_sign_in")
+
+
+def _access_changes(values: dict) -> list[str]:
+    """What a change of the settings means for the audit log. Passwords and keys stay out of it."""
+    def shown(value):
+        return {True: "on", False: "off", "": "nothing"}.get(value, value) if isinstance(value, (bool, str)) else value
+    changes = [f"Changed “{settings.__class__.model_fields[name].title}” from {shown(getattr(settings, name))} to {shown(values[name])}"
+               for name in ABOUT_ACCESS if values[name] != getattr(settings, name)]
+    changes += [f"Changed the {what} of the emergency account" for name, what in (("admin_username", "user name"), ("admin_password", "password"))
+                if values[name] != getattr(settings, name)]
+    return changes
+
+
+async def _why_not_without(request: Request) -> str:
+    """The emergency account can go when somebody has shown that there is another way in."""
+    if request.state.person.service_id == EMERGENCY:
+        return "Sign in with your company account first. Then you can switch the emergency account off."
+    return ""
+
+
 @router.post("/api/settings")
 async def save_settings(request: Request):
     from src.admin.settings_catalog import prepare_update, persist_settings, apply_live, RESTART_FIELDS
@@ -1617,9 +1644,14 @@ async def save_settings(request: Request):
         return HTMLResponse(_said(f"Not saved. Check the value of: {fields}.", False), status_code=422)
     except ValueError as exc:
         return HTMLResponse(_said(str(exc), False), status_code=422)
+    if settings.emergency_account and not values["emergency_account"] and (problem := await _why_not_without(request)):
+        return HTMLResponse(_said(problem, False), status_code=422)
     pending = [k for k in RESTART_FIELDS if values[k] != getattr(settings, k)]
+    changed = _access_changes(values)
     persist_settings(values)
     apply_live(values)
+    for what in changed:
+        await _record(request, what)
     if not settings.ssl_verify:
         from src.main import apply_ssl_verify_setting
         apply_ssl_verify_setting()

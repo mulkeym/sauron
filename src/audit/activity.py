@@ -120,14 +120,19 @@ class QueryActivitySpan:
 
 
 async def forget_old_questions(store) -> None:
-    """Delete old questions now and every hour, for as long as the server runs."""
+    """Delete old questions and sign-ins now and every hour, for as long as the server runs."""
     from src.config import settings
+    from src.sso import store as sso
     while True:
         try:
             if gone := await store.forget_questions(settings.question_history_days):
                 logger.info("Deleted %s questions older than %s days", gone, settings.question_history_days)
         except Exception:
             logger.warning("Old questions could not be deleted; trying again in an hour", exc_info=True)
+        try:
+            await sso.forget_events(store, settings.access_log_days)
+        except Exception:
+            logger.warning("Old sign-ins could not be deleted from the audit log; trying again in an hour", exc_info=True)
         await asyncio.sleep(3600)
 
 

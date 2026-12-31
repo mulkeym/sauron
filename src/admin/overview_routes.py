@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse
 from src.admin import system_state
 from src.audit import statistics
 from src.audit.answers import ANSWERED, ASKED_BACK, FAILED, GAPS, NO_ANSWER, STOPPED
+from src.auth.emergency import built_in_password
 from src.config import settings
 from src.db.models import QueryActivity
 
@@ -79,7 +80,7 @@ async def overview_page(request: Request):
         return statistics.overview(rows, earlier, days), questions
 
     now, (about, questions) = await asyncio.gather(_now(store), numbers())
-    return _page(request, "overview.html", now=now, about=about, latest=questions[:8], total=len(questions), days=days, place=place)
+    return _page(request, "overview.html", known_password=settings.emergency_account and built_in_password(), now=now, about=about, latest=questions[:8], total=len(questions), days=days, place=place)
 
 
 @router.get("/api/overview/now", response_class=HTMLResponse)

@@ -5,6 +5,7 @@
 {% set before = "the day before" if days == 1 else "the " ~ days ~ " days before" %}
 {% block content %}
 {% call ui.head("Overview", "How well Sauron is answering, and what it is doing right now.") %}{% endcall %}
+{% if known_password %}<div class="alert" role="alert"><strong>The password of this control panel is one that everybody can read</strong>It is part of Sauron's public program code. <a href="/admin/settings/security">Choose another one</a> now.</div>{% endif %}
 <div id="now" hx-get="/admin/api/overview/now" hx-trigger="every 10s">{% include "overview_now.html" %}</div>
 {% include "question_period.html" %}
 <div id="numbers" hx-get="{{ link('/admin/', days, place) }}" hx-select="#numbers" hx-swap="outerHTML" hx-trigger="every 60s [idle()]" hx-disinherit="*">
