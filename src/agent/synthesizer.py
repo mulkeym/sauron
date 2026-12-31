@@ -27,8 +27,9 @@ UNREAD_RULE = ("The table has the columns listed as not read by a query. Don't m
 READING_RULE = ("The reading record above the evidence comes from the service and says which files were read; rely on it. "
                 "A gap is only something the question asks for that these files don't say, or a file the record lists as not "
                 "read or not read completely. A file that was read completely and has nothing on the question is no gap, so "
-                "don't list it as one. Excerpts and parts of a file start and end in the middle of its text. Never call a file "
-                "or passage cut off, truncated or incomplete because of that.")
+                "don't list it as one. The notes about a file that was read completely cover the whole file, also when only parts "
+                "of its text are supplied. Excerpts and parts of a file start and end in the middle of its text. Never call a "
+                "file, a passage or the supplied text partial, cut off, truncated or incomplete because of that.")
 
 FORMAT_REPAIR = "Follow the response format exactly. An answer needs cited Markdown; an abstention has no body."
 QUOTE_REPAIR = ("Correct unsupported quotations and literal commands using their cited original passages. "
