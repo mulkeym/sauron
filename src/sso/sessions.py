@@ -1,0 +1,83 @@
+"""Who is signed in. The database has a keyed hash of each session, never the session itself.
+
+What somebody may do is worked out at every look, from the mapping as it is then.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from src.config import settings
+from src.sso import store as sso
+from src.sso.groups import gives
+
+PANEL, DOCUMENTS = "panel", "documents"
+EMERGENCY = 0  # stands for the emergency account where others have a service
+KEY = Path("data/session.key")
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
+
+
+@dataclass(frozen=True)
+class Person:
+    name: str
+    service_id: int
+    subject: str
+    groups: list[str]  # of Sauron
+    panel: bool
+    expires_at: int
+
+
+def _key() -> bytes:
+    """Sauron's own secret for sessions. Without the file, everybody has to sign in again."""
+    for _ in range(2):
+        try:
+            if len(key := KEY.read_bytes()) >= 32:
+                return key
+            KEY.unlink()
+        except FileNotFoundError:
+            pass
+        KEY.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with os.fdopen(os.open(KEY, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+                file.write(secrets.token_bytes(32))
+        except FileExistsError:
+            pass  # made at the same moment by another request
+    return KEY.read_bytes()
+
+
+def _hash(place: str, token: str) -> str:
+    return hmac.new(_key(), f"sauron-session-v1:{place}:{token}".encode(), hashlib.sha256).hexdigest()
+
+
+async def start(store, place: str, *, name: str, service_id: int, subject: str, company_groups: list[str], seconds: int) -> str:
+    token = secrets.token_urlsafe(32)
+    await sso.add_signed_in(store, token_hash=_hash(place, token), place=place, name=name, service_id=service_id, subject=subject,
+                            company_groups=company_groups, expires_at=int(time.time()) + seconds)
+    return token
+
+
+async def person(store, place: str, token: str) -> Person | None:
+    if not _TOKEN.fullmatch(token):
+        return None
+    row = await sso.signed_in(store, _hash(place, token))
+    if row is None:
+        return None
+    if row.service_id == EMERGENCY:
+        return Person(row.name, EMERGENCY, "", [], True, row.expires_at) if settings.emergency_account and place == PANEL else None
+    service = await sso.service(store, row.service_id)
+    if service is None or service.state != "on":
+        return None
+    mine = list(row.company_groups or [])
+    rights = gives(await sso.matching(store, row.service_id, mine), mine)
+    return Person(row.name, row.service_id, row.subject, rights.groups, rights.panel, row.expires_at)
+
+
+async def end(store, place: str, token: str) -> None:
+    if _TOKEN.fullmatch(token):
+        await sso.end_signed_in(store, token_hash=_hash(place, token))

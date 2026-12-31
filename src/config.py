@@ -101,6 +101,12 @@ class Settings(BaseSettings):
     # Admin UI
     admin_username: str = "admin"
     admin_password: str = "password123"
+    emergency_account: bool = Field(default=True, title="Emergency account", description="The account with a password, for the case that no sign-in service can be reached. If it is off, only a command on the server brings it back.")
+    wrong_passwords: int = Field(default=5, ge=1, le=100, title="Wrong passwords before a wait", description="After this many wrong passwords, the next try has to wait, longer each time.")
+    session_minutes: int = Field(default=60, ge=5, le=1440, title="Check a person again after (minutes)", description="After this time, the next page goes past the sign-in service again. Changed groups and closed accounts reach Sauron at the latest then.")
+    control_panel_address: str = Field(default="", title="Address of the control panel", description="Where administrators' browsers reach the control panel, without /admin. People come back to it after a sign-in.")
+    access_log_days: int = Field(default=365, ge=0, le=3650, title="Keep sign-ins in the audit log for (days)", description="Sign-ins and changes of access are deleted from the audit log after this many days. 0 keeps them.")
+    require_own_sign_in: bool = Field(default=False, title="Require the person's own sign-in for questions", description="Questions then count only if the program hands on the person's sign-in. Group names from Open WebUI are ignored.")
 
     # Auth
     jwt_secret_key: str = "change-me-in-production"
@@ -334,18 +340,18 @@ class Settings(BaseSettings):
             return cls.model_fields[info.field_name].default
         return value
 
-    @field_validator("figure_public_base_url")
+    @field_validator("figure_public_base_url", "control_panel_address")
     @classmethod
     def validate_figure_public_base_url(cls, value):
         from urllib.parse import urlsplit
         if not value:
             return value
         if any(ch.isspace() or ord(ch) < 32 or ch in "\\<>\"'()" for ch in value):
-            raise ValueError("Public address of Sauron must be an absolute HTTP(S) URL without whitespace or Markdown delimiters")
+            raise ValueError("The address must be an absolute HTTP(S) URL without whitespace or Markdown delimiters")
         parsed = urlsplit(value)
         if (parsed.scheme not in {"http", "https"} or not parsed.hostname
                 or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment):
-            raise ValueError("Public address of Sauron must be HTTP(S), without credentials, query or fragment")
+            raise ValueError("The address must be HTTP(S), without credentials, query or fragment")
         parsed.port  # Validate malformed ports as well.
         return parsed.scheme + value[len(parsed.scheme):].rstrip("/")  # links are recognized by "http" in small letters
 
