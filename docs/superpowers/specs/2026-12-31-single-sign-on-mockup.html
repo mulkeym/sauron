@@ -250,7 +250,8 @@ body { display: flex; flex-direction: column; } #stage { flex: 1; min-height: 0;
 .way { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 26px; margin-bottom: 30px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .way button { display: flex; align-items: center; gap: 9px; color: var(--muted); } .way button:disabled { opacity: 1; cursor: default; } .way b { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line-strong); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; } .way b svg { width: 15px; height: 15px; }
 .way .here button { color: var(--ink); font-weight: 600; } .way .here b { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .way .done b { background: var(--picked); border-color: var(--picked); color: var(--accent); } .way .done button:hover { color: var(--ink); }
-.box .todo { margin-top: 14px; } .box .tabs { flex-wrap: wrap; } .sent td { vertical-align: middle; } .sent td span { display: block; overflow-wrap: anywhere; } .sent td:nth-child(2) { color: var(--ink); } .sent .tick { min-height: 20px; }
+.kinds-of { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 10px; max-width: 760px; } .kind { display: flex; gap: 10px; padding: 13px 14px; border: 1px solid var(--line-strong); border-radius: 10px; cursor: pointer; } .kind:hover { background: var(--hover); } .kind:has(:checked) { background: var(--picked); border-color: var(--accent); } .kind b { display: block; font-weight: 600; } .kind small { display: block; color: var(--muted); font-size: 13px; }
+.sent td.t { max-width: 300px; } .sent td.t code { overflow-wrap: anywhere; } .box .todo { margin-top: 14px; } .box .tabs { flex-wrap: wrap; } .sent td { vertical-align: middle; } .sent td span { display: block; overflow-wrap: anywhere; } .sent td:nth-child(2) { color: var(--ink); } .sent .tick { min-height: 20px; }
 .give { display: grid; gap: 5px; } .give dt { font-weight: 600; } .give dd { margin: 0 0 9px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .todo { padding-left: 20px; display: grid; gap: 6px; max-width: 72ch; } .todo + * { margin-top: 14px; } details .note + .acts { margin-top: 14px; }
 .found strong { display: flex; align-items: center; gap: 8px; } .found svg.i { color: var(--accent); } .settings .savebar { flex-wrap: wrap; } .found code { background: none; padding: 0; }
@@ -327,6 +328,8 @@ const SERVICES = {
   microsoft: {name: 'Microsoft', address: 'https://login.microsoftonline.com/7c1d0e52-0000-4000-8000-3f5a90b1c2d3/v2.0', field: 'groups', ids: true, groups: [
       {id: '3f2a91c4-0000-4000-8000-1b7e55d0a001', name: '', to: [], like: ''}, {id: '9b04e7d8-0000-4000-8000-1b7e55d0a002', name: '', to: [], like: ''}, {id: 'c57d2210-0000-4000-8000-1b7e55d0a003', name: '', to: [], like: ''}]},
 };
+SERVICES.saml = {name: 'your company account', saml: true, address: 'https://adfs.example.org/FederationMetadata/2007-06/FederationMetadata.xml', field: 'http://schemas.xmlsoap.org/claims/Group', groups: [
+      {id: 'EXAMPLE\\Network', name: 'Network', to: [], like: 'network'}, {id: 'EXAMPLE\\Field Service', name: 'Field Service', to: [], like: ''}, {id: 'EXAMPLE\\Sauron Admins', name: 'Sauron Admins', to: [], like: ''}]};
 const HELP = {
   keycloak: ['Keycloak', ['In your realm, create a client for Sauron with <b>Client authentication</b> on, and enter the two addresses.', 'Open its <b>Client scopes</b> and the scope that ends in “-dedicated”.', 'Choose <b>Add mapper</b>, <b>By configuration</b>, <b>Group Membership</b>, and enter <code>groups</code> as the token claim name.'], 'The address ends in <code>/realms/</code> and the name of the realm.'],
   ping: ['PingFederate', ['Create an OAuth client for Sauron with the grant type <b>Authorization Code</b> and PKCE, and enter the two addresses.', 'In its OpenID Connect policy, add the attribute with the groups, for example <code>memberOf</code>.', 'Have it sent in the ID token or in the user information.'], 'The address is the base URL of PingFederate.'],
@@ -362,10 +365,25 @@ function wizard(step, body, foot) {
 const VIEWS = {
   connect() {
     const s = service(), help = HELP[S.service];
-    return wizard('connect', `
-    <section class="part"><h2>Your sign-in service</h2><p>Any service that speaks OpenID Connect, such as Keycloak, PingFederate, Microsoft Entra ID or Okta. You can add a second one later.</p>
+    const kind = `<section class="part"><h2>What does your sign-in service speak?</h2><p>If you aren't sure, ask its administrator for OpenID Connect first.</p><div class="kinds-of" role="radiogroup" aria-label="Standard">
+      <label class="kind"><input type="radio" name="kind" value="oidc"${s.saml ? '' : ' checked'}><span><b>OpenID Connect</b><small>Keycloak, PingFederate, Microsoft Entra ID, Okta and most others</small></span></label>
+      <label class="kind"><input type="radio" name="kind" value="saml"${s.saml ? ' checked' : ''}><span><b>SAML 2.0</b><small>For older services that don't offer OpenID Connect</small></span></label></div></section>`;
+    const foot = `<button type="button" class="btn${S.checked ? '' : ' main'}" data-do="check">Check the connection</button><button type="button" class="btn${S.checked ? ' main' : ''}" data-go="try"${S.checked ? '' : ' disabled'}>Continue</button>`;
+    const own = `<div class="set"><b>Certificate</b><p class="help">Only needed if your organization issues its own certificates.</p><div class="stack"><button type="button" class="btn small" data-do="own">${S.own ? 'Choose another file' : 'Add your organization\'s certificate'}</button>${S.own ? `<p class="st ok">${icon('ok')} Example Organization Root CA, valid until 2034</p>` : ''}</div></div>`;
+    if (s.saml) return wizard('connect', `${kind}
+    <section class="part"><h2>Your sign-in service</h2><p>Sauron needs its description, which is usually called “federation metadata”.</p>
+      <div class="set"><label for="address">Address of the description</label><p class="help">Sauron reads it regularly, so a new certificate there arrives by itself.</p><div class="stack"><input id="address" type="text" value="${esc(s.address)}" spellcheck="false"><button type="button" class="btn small">Upload a file instead</button></div></div>
+      ${own}
+      <div class="set"><label for="button">Name on the button</label><p class="help">People see “Sign in with …”. Use the name they know.</p><input id="button" type="text" value="${s.name}"></div></section>
+    <section class="part"><h2>Register Sauron there</h2><p>The administrator of the service needs this address. It describes Sauron, with both return addresses.</p>
+      <dl class="give"><dt>Sauron's own description</dt><dd><code>https://sauron.example.org/admin/saml-metadata</code><button type="button" class="btn small" data-do="copy">Copy</button><button type="button" class="btn small">Save as a file</button></dd></dl>
+      <ol class="todo"><li>Add Sauron as a relying party (or “service provider”) with this description.</li><li>Have the groups sent as an attribute, for example <code>http://schemas.xmlsoap.org/claims/Group</code>.</li><li>Sign with SHA-256, and don't encrypt the sign-in.</li></ol>
+      ${S.checked ? `<div class="note plain found"><strong>${icon('ok')} The description was read</strong>It belongs to <code>http://adfs.example.org/adfs/services/trust</code>. Its certificate is valid until 14 March 2029.</div>` : ''}</section>
+    <section class="part"><h2>What SAML can't do</h2><p>Open WebUI can't pass on a SAML sign-in. For chats there, Sauron keeps relying on the groups that Open WebUI names, as today.</p></section>`, foot);
+    return wizard('connect', `${kind}
+    <section class="part"><h2>Your sign-in service</h2><p>You can add a second one later.</p>
       <div class="set"><label for="address">Address of the service</label><p class="help">${help[2]}</p><input id="address" type="text" value="${esc(s.address)}" spellcheck="false"></div>
-      <div class="set"><b>Certificate</b><p class="help">Only needed if your organization issues its own certificates.</p><div class="stack"><button type="button" class="btn small" data-do="own">${S.own ? 'Choose another file' : 'Add your organization\'s certificate'}</button>${S.own ? `<p class="st ok">${icon('ok')} Example Organization Root CA, valid until 2034</p>` : ''}</div></div></section>
+      ${own}</section>
     <section class="part"><h2>Register Sauron there</h2><p>The administrator of the service needs these two addresses.</p>
       <dl class="give"><dt>Return address for the control panel</dt><dd><code>https://sauron.example.org/admin/signed-in</code><button type="button" class="btn small" data-do="copy">Copy</button></dd>
         <dt>Return address for My documents</dt><dd><code>https://chat.example.org/sauron/my-documents/signed-in</code><button type="button" class="btn small" data-do="copy">Copy</button></dd></dl>
@@ -376,16 +394,16 @@ const VIEWS = {
       <div class="set"><label for="secret">Client secret</label><p class="help">Kept like the other keys, and never shown again.</p><input id="secret" type="password" value="made-up-secret" autocomplete="off"></div>
       <div class="set"><label for="button">Name on the button</label><p class="help">People see “Sign in with …”. Use the name they know.</p><input id="button" type="text" value="${s.name}"></div>
       ${S.checked ? `<div class="note plain found"><strong>${icon('ok')} The connection works</strong>The service answered as <code>${esc(s.address)}</code>. Its keys for checking sign-ins were read. The client ID and secret are used for the first time in the next step.</div>` : ''}</section>`,
-    `<button type="button" class="btn${S.checked ? '' : ' main'}" data-do="check">Check the connection</button><button type="button" class="btn${S.checked ? ' main' : ''}" data-go="try"${S.checked ? '' : ' disabled'}>Continue</button>`);
+    foot);
   },
   try() {
     const s = service(), g = s.groups;
     const fields = [['name', ['Dana Reyes']], ['email', ['dana@example.org']], [s.field, g.map(x => x.id)], ['sub', ['5b1f0c7e-0000-4000-8000-77d0a2c4e911']]];
     const result = !S.tried ? `<p class="muted">Use your own account. A small window opens for it, and you stay signed in here as admin.</p><button type="button" class="btn main" data-do="signin">Sign in with ${service().name}</button>`
-      : S.missing ? `<div class="note"><strong>You were signed in, but no groups arrived</strong>Without groups, nobody would see any documents. The administrator of ${s.name} has to add them. The steps are on the page before, under “Register Sauron there”.</div>
+      : S.missing ? `<div class="note"><strong>You were signed in, but no groups arrived</strong>Without groups, nobody would see any documents. The administrator of ${s.saml ? 'the service' : s.name} has to add them. The steps are on the page before, under “Register Sauron there”.</div>
         <div class="acts"><button type="button" class="btn main" data-do="signin">Sign in again</button></div>`
-      : `<p>Signed in as <b>Dana Reyes</b>. ${s.name} sent these fields:</p>
-        <div class="scroll"><table class="sent"><thead><tr><th>Field</th><th>What arrived</th><th>Holds the groups</th></tr></thead><tbody>${fields.map(([f, v]) => `<tr class="plain"><td class="t"><code>${f}</code></td><td>${v.map(x => `<span>${esc(x)}</span>`).join('')}</td>
+      : `<p>Signed in as <b>Dana Reyes</b>. ${s.saml ? 'The service' : s.name} sent these fields:</p>
+        <div class="scroll"><table class="sent"><thead><tr><th>Field</th><th>What arrived</th><th>Holds the groups</th></tr></thead><tbody>${fields.map(([f, v]) => [s.saml ? {name: 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name', email: 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress', sub: 'NameID'}[f] || f : f, v]).map(([f, v]) => `<tr class="plain"><td class="t"><code>${f}</code></td><td>${v.map(x => `<span>${esc(x)}</span>`).join('')}</td>
           <td><label class="tick"><input type="radio" name="field" aria-label="${f} holds the groups"${f === s.field ? ' checked' : ''}>${f === s.field ? 'Yes, suggested' : ''}</label></td></tr>`).join('')}</tbody></table></div>
         <p class="fine">${s.ids ? 'Microsoft sends IDs instead of names. You can name them in the next step. ' : ''}This test didn't change anything. Sauron keeps the names of the groups, not whose they are.</p>`;
     return wizard('try', `<section class="part"><h2>Sign in once yourself</h2><p>This shows what the service really tells Sauron about a person.</p>${result}</section>
@@ -408,7 +426,7 @@ const VIEWS = {
       <section class="part"><h2>If the sign-in service is down</h2><p>The local account <b>admin</b> stays for that case. It has its own page, and each use is in the audit log.</p>
         <p class="st ok">${icon('ok')} It has a password of its own.</p></section>
       <section class="part"><h2>What changes when you switch it on</h2><ul class="plainlist"><li>The control panel and My documents ask for a sign-in with ${service().name}.</li><li>Links from Open WebUI to My documents keep working.</li>
-        <li>Chats in Open WebUI stay as they are. You can switch them over afterwards.</li><li>You can switch it off again at any time.</li></ul></section>`,
+        <li>Chats in Open WebUI stay as they are.${service().saml ? '' : ' You can switch them over afterwards.'}</li><li>You can switch it off again at any time.</li></ul></section>`,
       `<button type="button" class="btn" data-go="map">Back</button><button type="button" class="btn main" data-do="turnon"${mine ? '' : ' disabled'}>Switch on</button>`);
   },
   on() {
@@ -449,7 +467,7 @@ const VIEWS = {
 
 function mapping() {
   const ms = service().ids;
-  return `<div class="scroll"><table class="maps"><thead><tr><th>Group in ${service().name}</th><th>Gives these groups in Sauron</th></tr></thead><tbody>${service().groups.map((g, i) => `<tr class="plain"><td class="t">
+  return `<div class="scroll"><table class="maps"><thead><tr><th>Group in ${service().saml ? 'the sign-in service' : service().name}</th><th>Gives these groups in Sauron</th></tr></thead><tbody>${service().groups.map((g, i) => `<tr class="plain"><td class="t">
       ${ms ? `<input type="text" data-name="${i}" value="${esc(g.name)}" placeholder="Name for this group" aria-label="Name for ${g.id}"><small class="sub"><code>${g.id}</code></small>` : g.name ? `${esc(g.name)}<small class="sub"><code>${esc(g.id)}</code></small>` : `<code>${esc(g.id)}</code>`}</td>
     <td><div class="acts">${g.to.map(t => `<span class="tag">${t}<button type="button" data-drop="${i}:${t}" aria-label="Take ${t} away from ${esc(shown(g))}">×</button></span>`).join('')}
       ${!g.to.length && g.like ? `<button type="button" class="btn small" data-take="${i}:${g.like}">Use “${g.like}”, the same name</button>` : ''}
@@ -482,6 +500,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t === view) return go(t.value);
+  if (t.name === 'kind') { S.service = t.value === 'saml' ? 'saml' : 'keycloak'; S.checked = S.tried = S.missing = false; S.admin = []; draw(); }
   if (t.name === 'admin') { S.admin = t.checked ? [...S.admin, t.value] : S.admin.filter(i => i !== t.value); draw(); }
   if (t.dataset.add && t.value) { service().groups[t.dataset.add].to.push(t.value); draw(); }
 });
