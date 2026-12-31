@@ -28,8 +28,8 @@ SERVICE_DOWN = ("Sauron can't search the documents right now, because the embedd
                 "Please try again later. If it stays like this, tell the administrator.")
 
 
-def model_family() -> str:
-    model = settings.embedding_model_name.lower()
+def model_family(model: str = "") -> str:
+    model = (model or settings.embedding_model_name).lower()
     return next((name for name in MODEL_PREFIXES if name in model), "default")
 
 
@@ -40,18 +40,22 @@ def _get_prefixes() -> dict:
             "query": settings.embedding_query_prefix or usual["query"]}
 
 
-def _ask_service(texts: list[str]) -> list[list[float]]:
+def ask_service(texts: list[str], *, url: str, model: str, key: str = "", patience: float = 120) -> list[list[float]]:
+    """The vectors an outside service gives, in the order of ``texts``."""
     from src.retrieval.services import headers
     resp = requests.post(
-        f"{settings.embedding_api_url.strip().rstrip('/')}/embeddings",
-        json={"model": settings.embedding_model_name, "input": texts},
-        headers=headers(settings.embedding_api_key), timeout=(5, 120), verify=settings.ssl_verify,
+        f"{url.strip().rstrip('/')}/embeddings", json={"model": model, "input": texts},
+        headers=headers(key), timeout=(5, patience), verify=settings.ssl_verify,
     )
     resp.raise_for_status()
     vectors = [item["embedding"] for item in sorted(resp.json()["data"], key=lambda item: item.get("index", 0))]
     if len(vectors) != len(texts) or not all(vector and all(map(math.isfinite, vector)) for vector in vectors):
         raise ValueError("The service didn't return a vector for every text.")
     return vectors
+
+
+def _ask_service(texts: list[str]) -> list[list[float]]:
+    return ask_service(texts, url=settings.embedding_api_url, model=settings.embedding_model_name, key=settings.embedding_api_key)
 
 
 def _embed_batch(texts: list[str]) -> list[list[float]]:

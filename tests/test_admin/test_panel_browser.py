@@ -216,3 +216,45 @@ def test_someone_who_finds_a_diagram_is_told_to_check_it(open_page):
     page.get_by_role("button", name="Search").click()
     page.wait_for_function("document.querySelector('#diagram-status').textContent.includes('One picture fits')")
     assert "Check the source and the site or version" in page.locator("#diagram-status").inner_text()
+
+
+def _models(open_page, **changed):
+    from src.config import settings
+    values = settings.model_dump() | {"embedding_mode": "local", "rerank_mode": "local"} | changed
+    return open_page("settings_models.html", settings=values, saved_keys={"embedding_api_key"}, active="models", answers={
+        "/admin/api/settings/list-rerank-models": _html('<select name="rerank_api_model" id="rerank_api_model"><option value="big" selected>big</option></select>'),
+        "/admin/api/settings/test-reranker": _html('<span class="status-ok">big works.</span>')})
+
+
+def test_what_a_model_needs_is_shown_for_where_it_runs(open_page):
+    page, _, errors = _models(open_page)
+    assert page.locator("#embedding_batch_size").is_visible() and not page.locator("#embedding_api_url").is_visible()
+    page.select_option("#embedding_mode", "api")
+    assert page.locator("#embedding_api_url").is_visible() and not page.locator("#embedding_batch_size").is_visible()
+    assert not page.locator("#rerank_api_url").is_visible(), "each list only counts for its own fields"
+    page.select_option("#rerank_mode", "api")
+    page.select_option("#embedding_mode", "local")
+    assert page.locator("#rerank_api_url").is_visible() and page.locator("#embedding_batch_size").is_visible()
+    assert not page.locator("#embedding_api_url").is_visible() and errors == []
+
+
+def test_a_model_from_the_list_is_the_one_that_is_tested(open_page):
+    page, _, errors = _models(open_page, rerank_mode="api", rerank_api_url="http://ranks/v1", rerank_api_model="")
+    page.locator("#rerank_api_url").locator("..").get_by_role("button", name="List its models").click()
+    page.wait_for_selector("select#rerank_api_model")
+    with page.expect_request("**/test-reranker") as asked:
+        page.get_by_role("button", name="Test the reranker").click()
+    assert "rerank_api_model=big" in asked.value.post_data and "ranks" in asked.value.post_data
+    page.get_by_text("big works.").wait_for()
+    assert errors == []
+
+
+def test_how_the_models_are_doing_is_said_in_its_own_place(open_page):
+    """The form names the place for what saving says, and everything in the form inherits that."""
+    from src.config import settings
+    page, _, errors = open_page("settings_models.html", settings=settings.model_dump(), saved_keys=set(), active="models", answers={
+        "/admin/api/settings/index-status": _html("Stored for one model."), "/admin/api/settings/embedding-status": _html("The worker sleeps.")})
+    for text in ("Stored for one model.", "The worker sleeps."):
+        page.get_by_text(text).wait_for()
+        assert text not in page.locator("#save-status").inner_text()
+    assert page.locator("#save-status").inner_text() == "" and errors == []

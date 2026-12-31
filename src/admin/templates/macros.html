@@ -26,6 +26,11 @@
 {# A choice between on and off for a yes or no setting. #}
 {% macro on_off(name, on) %}<select id="{{ name }}" name="{{ name }}"><option value="true"{% if on %} selected{% endif %}>On</option><option value="false"{% if not on %} selected{% endif %}>Off</option></select>{% endmacro %}
 
+{# A key. It is never part of the page: a field left empty keeps what was saved. #}
+{% macro secret(name, label, help, saved) %}<div class="set"><label for="{{ name }}">{{ label }}</label><p class="help" id="{{ name }}-help">{{ help }}</p>
+<input type="hidden" name="keep_blank" value="{{ name }}"><div class="stack"><input type="password" id="{{ name }}" name="{{ name }}" value="" autocomplete="new-password" aria-describedby="{{ name }}-help" placeholder="{{ "A key is saved. Leave this empty to keep it" if saved else "None" }}">
+{% if saved %}<label class="tick" for="clear_{{ name }}"><input type="checkbox" id="clear_{{ name }}" name="clear_{{ name }}" value="true">Remove the saved key</label>{% endif %}</div></div>{% endmacro %}
+
 {# A number setting with its label and what it means. #}
 {% macro number(name, label, help, value, least=none, most=none, step=none) %}<div class="set"><label for="{{ name }}">{{ label }}</label><p class="help" id="{{ name }}-help">{{ help }}</p>
 <input type="number" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% if least is not none %} min="{{ least }}"{% endif %}{% if most is not none %} max="{{ most }}"{% endif %}{% if step is not none %} step="{{ step }}"{% endif %} required aria-describedby="{{ name }}-help"></div>{% endmacro %}

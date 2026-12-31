@@ -63,26 +63,31 @@ The LLM analyzes the question and selects a retrieval strategy:
 
 | Strategy | When | Example |
 |----------|------|---------|
-| `lookup` | Specific fact or document | "What does policy 4.2 say?" |
-| `sweep` | Exhaustive "find all" | "What contracts did the army award?" |
+| `lookup`, `sweep` | Anything the documents say, from one fact to a long list | "What does policy 4.2 say?", "What contracts did the army award?" |
 | `analytical` | Numbers, aggregations | "What was Q3 revenue?" |
 | `cross_reference` | Compare across sources | "Does spending comply with policy?" |
 | `temporal` | Time-based | "What changed last month?" |
+| `metadata` | About the files themselves | "Which files are available?" |
 
 The classifier also decomposes complex questions into **sub-tasks** that are searched in parallel.
 
 ### Step 2: Retrieve
 
-Each strategy uses different chunk tiers and search methods:
+Questions about what the documents say all get the same search, however they are worded:
 
-| Strategy | Search Method | Chunk Tier | Approach |
-|----------|--------------|------------|----------|
-| Lookup | Hybrid + CrossEncoder | Medium (2K) | Precision search with window expansion |
-| Sweep | Hybrid discovery, then full fetch | XLarge -> Large | Find docs first, then get all their content |
-| Analytical | Text-to-SQL | N/A | LLM generates SQL, executes against DB |
-| Cross-reference | Parallel sub-task search | Medium (2K) | Each sub-task searched independently |
+1. The closest passages are collected, by meaning and by keywords.
+2. The reranker puts them in order.
+3. The LLM checks them from the top, in small batches, and keeps those with something for the answer. It goes on until nothing more fits.
+4. If useful passages came from far down, twice as many are collected, and so on.
 
-Sub-task decomposition runs all sub-queries concurrently via `asyncio.gather()`.
+So a single fact takes a few dozen passages, and a long list as many as it needs. There is no fixed number of passages that
+would cut a list short, and the whole library is never read for one question. See [what can limit an answer](docs/answer-limits.md).
+
+| Strategy | Search |
+|----------|--------|
+| Lookup, sweep, temporal | As above, together with a query of the stored tables if one of them fits |
+| Analytical | LLM generates SQL, executes against the stored tables. As above if no table fits |
+| Cross-reference | Every part of the comparison is searched on its own, at the same time |
 
 ### Step 3: Enrich
 
@@ -110,11 +115,11 @@ Every document is chunked and embedded at 4 granularities:
 | Tier | Size | Overlap | Purpose |
 |------|------|---------|---------|
 | Small | 1,024 chars | 100 | Precise entity mentions |
-| Medium | 2,048 chars | 200 | Balanced (default for lookup, entity extraction) |
-| Large | 4,096 chars | 400 | Full paragraphs (sweep content retrieval) |
-| XLarge | 8,192 chars | 800 | Complete sections (sweep document discovery) |
+| Medium | 2,048 chars | 200 | Balanced (the search for an answer, entity extraction) |
+| Large | 4,096 chars | 400 | Full paragraphs |
+| XLarge | 8,192 chars | 800 | Complete sections |
 
-Each search query targets the optimal tier for its strategy, avoiding duplicate content across tiers.
+Each search query targets one tier, avoiding duplicate content across tiers.
 
 ## Hybrid Search Engine
 
@@ -122,7 +127,10 @@ SAURON uses LanceDB with three search tiers:
 
 1. **Semantic search** -- vector similarity (dense embeddings)
 2. **Hybrid search** -- semantic + BM25 keyword matching with RRF fusion
-3. **Hybrid + CrossEncoder** -- adds neural reranking for highest quality
+3. **Hybrid + reranker** -- a second model puts the results in order by how well they fit the question
+
+The embedding model and the reranker are built in and need no GPU. Both can also run on a server of your own: see
+[models for finding passages](docs/models.md).
 
 ACL filtering is enforced at the database level using `array_has_any()` on the `acl_groups` field.
 
@@ -177,7 +185,7 @@ Every document gets structured metadata extracted at ingestion time via a single
 - **dates, amounts, identifiers** -- structured data points
 - **topics, procedures, action_items, key_facts** -- semantic content
 
-This metadata speeds up sweep queries -- instead of the LLM reading every discovered document, the system first searches document summaries and metadata to narrow the list, then only reads the truly relevant ones. Documents not fully read still contribute their metadata as lightweight context to the synthesizer. Existing documents can be backfilled from Settings.
+It answers questions about the files themselves, such as which ones there are or which are from March. Existing documents can be backfilled from Settings.
 
 ## Adaptive Retrieval
 
@@ -185,7 +193,7 @@ SAURON learns from past queries to improve future retrieval accuracy:
 
 - **Relevance Feedback** -- after each query, logs which documents were cited, relevant, or irrelevant. Similar future queries boost useful docs and exclude irrelevant ones (~50% speed improvement on repeated patterns)
 - **Pseudo-Relevance Feedback (PRF)** -- expands queries using key terms from top initial results (organizations, identifiers, topics). Improves first-time query recall without needing history
-- **Strategy Memory** -- learns which retrieval strategy (sweep, lookup, etc.) works best for each query pattern. Tracks precision per pattern over time
+- **Strategy Memory** -- learns which retrieval strategy works best for each query pattern. Tracks precision per pattern over time
 - **Decay** -- feedback older than 90 days loses weight, preventing stale patterns from dominating
 - **Overview and Questions** -- the control panel shows the result, the time of each step and the sources of every question, for the Playground, the API and Open WebUI. **Settings → Maintenance** shows what was learned from questions
 
@@ -434,7 +442,7 @@ See [the answer-profile guide](docs/answer-profiles.md) for the workflow and lim
 | Proposed categories | Accept or reject categories that Sauron proposes for new documents |
 | Playground | Query testing with step trace, validated answers, dataset and persona filters |
 | Knowledge Graph | GPU-accelerated (cosmos.gl) or 3D entity visualization with dataset, persona, and type filtering; click-to-highlight connections. Decide here on names that may mean the same thing |
-| Settings | LLM/embedding endpoints (incl. ignore SSL cert errors for private CAs), Security (ACL, personas, application API keys), backup & restore |
+| Settings | Endpoints of the LLM, embedding model and reranker (incl. ignore SSL cert errors for private CAs), Security (ACL, personas, application API keys), backup & restore |
 | Audit Log | JSONL audit trail of all operations |
 
 ## Quick Start
@@ -725,7 +733,7 @@ What you need to know:
 - What the build compiles from source (pikepdf, OpenCV, Inkscape, libvisio) is
   only raised by hand.
 - The models are only changed by hand too. After a change of the embedding model,
-  all documents have to be processed again.
+  Sauron computes all vectors again at its next start, see [docs/models.md](docs/models.md).
 
 Every build also uploads an inventory of the image (CycloneDX,
 `sauron-inventory.cdx.json`, with the scan reports of the workflow run). It
@@ -846,6 +854,7 @@ EMBEDDING_MODEL_NAME=nomic-ai/nomic-embed-text-v1
 # Or point at an external OpenAI-compatible embedding provider:
 # EMBEDDING_MODE=api
 # EMBEDDING_API_URL=http://your-embedding-host:8000/v1
+# The reranker can run on another server too, see docs/models.md
 
 # TLS verification for outbound model API calls (LLM + embeddings).
 # Set false when endpoints use private CAs or self-signed certs.
@@ -871,7 +880,7 @@ If your LLM or embedding API uses an untrusted or private CA certificate:
 2. Check **Ignore SSL certificate errors**
 3. Click **Save**
 
-This sets `ssl_verify=false` for outbound model HTTP clients (LLM chat, embeddings, and admin connection tests). Prefer installing the private CA into the container/host trust store when possible; the ignore option is for trusted private networks only.
+This sets `ssl_verify=false` for outbound model HTTP clients (LLM chat, embeddings, reranking, and admin connection tests). Prefer installing the private CA into the container/host trust store when possible; the ignore option is for trusted private networks only.
 
 Equivalent env/Helm: `SSL_VERIFY=false` or `config.sslVerify: "false"`.
 
@@ -920,6 +929,7 @@ the Sauron route to judge each step independently.
 | Knowledge Graph | LightRAG (file-based, zero infrastructure) |
 | Metadata Store | SQLite + SQLAlchemy (async) |
 | Embeddings | nomic-embed-text-v1 / any OpenAI-compatible |
+| Reranker | ms-marco-MiniLM-L-6-v2 / any with a `/rerank` endpoint |
 | LLM | Any OpenAI-compatible endpoint |
 | Web Crawling | requests + Playwright (headless Chromium fallback) |
 | MCP | FastMCP |

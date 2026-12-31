@@ -7,12 +7,12 @@
 <form id="play-form" class="stack ask">
   <div class="f"><label for="play_question">Question</label><textarea id="play_question" name="question" rows="3" required placeholder="How do we add a new branch site?"></textarea></div>
   <div class="fields">
-    <div class="f"><label for="play_user">Ask as</label><select id="play_user" name="play_user" data-shows="custom-groups" data-shows-for="__custom__">
+    <div class="f"><label for="play_user">Ask as</label><select id="play_user" name="play_user" data-shows>
       {% for p in personas %}<option value="{{ p.name }}">{{ p.display_name or p.name }}{% if p.groups %} ({{ p.groups|join(", ") }}){% endif %}</option>{% else %}<option value="ALL">Someone who may see everything</option>{% endfor %}
       <option value="__custom__">Other groups</option></select></div>
     <div class="f"><label for="play_app">Dataset</label><select id="play_app" name="app_id"><option value="0">All datasets</option>{% for d in datasets %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select></div>
     <div class="f"><label for="play_mode">Search in</label><select id="play_mode" name="mode"><option value="full">Passages and knowledge graph</option><option value="vector_only">Passages only</option><option value="graph_only">Knowledge graph only</option></select></div>
-    <div class="f all" id="custom-groups" hidden><label for="play_custom_groups">Groups, separated by commas</label><input type="text" id="play_custom_groups" name="play_custom_groups" placeholder="engineers, network-ops"></div></div>
+    <div class="f all" data-when="play_user=__custom__" hidden><label for="play_custom_groups">Groups, separated by commas</label><input type="text" id="play_custom_groups" name="play_custom_groups" placeholder="engineers, network-ops"></div></div>
   <div class="acts gap"><button type="submit" id="ask-btn" class="btn main">Ask</button><label class="tick" for="play_skip_cache"><input type="checkbox" id="play_skip_cache" name="skip_cache" value="true">Don't use an earlier answer</label></div>
 </form>
 <section id="play-progress" class="below" aria-live="polite" hidden></section>

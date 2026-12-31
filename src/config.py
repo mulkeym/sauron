@@ -144,7 +144,9 @@ class Settings(BaseSettings):
     max_parallel_async_query: int = 3  # concurrent async query worker slots
     async_query_ttl_seconds: int = 3600  # how long finished async jobs are retained
     max_async_query_jobs: int = 100  # cap on tracked async jobs (reject new submits past this)
-    async_query_timeout_seconds: int = 600  # for everything but the search, see answer_time_limit
+    async_query_timeout_seconds: int = Field(
+        default=600, ge=1, title="Time limit for the rest of an answer (seconds)",
+        description="For everything but the search, which has a limit of its own. It counts for the Playground, previews and questions that programs send in the background.")
     llm_concurrency: int = 4  # concurrent LLM calls (checking and summarizing passages, entity extraction, pictures and tables of a file)
 
     # Knowledge graph (LightRAG) extract tuning

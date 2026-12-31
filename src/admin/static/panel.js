@@ -67,7 +67,9 @@ document.addEventListener('htmx:confirm', event => {
 });
 
 // Fields that only count for one choice of a list.
-function showFields(list) { document.getElementById(list.dataset.shows).hidden = list.value !== list.dataset.showsFor; }
+function showFields(list) {
+  document.querySelectorAll(`[data-when^="${list.id}="]`).forEach(part => { part.hidden = part.dataset.when !== `${list.id}=${list.value}`; });
+}
 document.querySelectorAll('select[data-shows]').forEach(showFields);
 
 document.addEventListener('change', event => {

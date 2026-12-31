@@ -4,6 +4,7 @@ import requests
 
 from src.config import settings
 from src.retrieval import reranker, services
+from src.retrieval.models import ChunkMetadata, RetrievedChunk
 
 
 class Reply:
@@ -92,3 +93,48 @@ def test_the_built_in_reranker_is_the_default(service, monkeypatch):
 
 def test_nothing_to_score_asks_nobody(service):
     assert reranker.scores("q", [], built_in) == ([], False) and not service
+
+
+class Store:
+    """The search of a store without its database."""
+    from src.retrieval.vector_store import VectorStore
+    hybrid_search_reranked = VectorStore.hybrid_search_reranked
+
+    def __init__(self, texts):
+        self.texts, self.asked = texts, []
+
+    def hybrid_search(self, vector, text_query, user_groups, top_k, tier=None, doc_ids=None):
+        self.asked.append((user_groups, top_k, tier, doc_ids))
+        return [RetrievedChunk(text=t, score=0, metadata=ChunkMetadata(doc_id="d", filename="f.pdf", chunk_index=i, start_char=0, doc_type="pdf", acl_groups=["ops"])) for i, t in enumerate(self.texts)][:top_k]
+
+    def fit(self, question, texts):
+        return built_in(question, texts)
+
+    def _get_cross_encoder(self):
+        raise AssertionError("the built-in reranker was asked")
+
+    def _build_filter(self, *args):
+        return ""
+
+
+def test_a_search_of_the_store_uses_the_service(service):
+    store = Store(["a" * 10, "a" * 30, "a" * 20, "a" * 5])
+    found = store.hybrid_search_reranked([1.0], "q", ["ops"], 2, "small", ["d"])
+    assert [len(c.text) for c in found] == [30, 20] and store.asked == [(["ops"], 4, "small", ["d"])], "more are found than used, within the same limits"
+    assert found[0].score > found[1].score
+
+
+def test_rows_of_tables_keep_the_built_in_reranker(service):
+    """Which rows count depends on the size of its scores."""
+    store = Store(["a", "aa"])
+    store.hybrid_search_reranked([1.0], "q", ["ops"], 2, "table_row")
+    assert not service and store.asked == [(["ops"], 2, "table_row", None)]
+
+
+def test_a_search_of_the_store_survives_two_failing_rerankers(service, monkeypatch):
+    def fail(*args, **kwargs):
+        raise requests.ConnectionError("off")
+    monkeypatch.setattr(reranker.requests, "post", fail)
+    store = Store(["a", "aa", "aaa"])
+    store.fit = fail
+    assert [c.text for c in store.hybrid_search_reranked([1.0], "q", ["ops"], 2)] == ["a", "aa"]

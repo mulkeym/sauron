@@ -2,27 +2,27 @@
 {% import "macros.html" as ui %}
 {% block title %}Models - Sauron{% endblock %}
 {% block settings_content %}
-{% call ui.head("Models", "The model that writes the answers, and the one that finds passages by their meaning.") %}{% endcall %}
+{% call ui.head("Models", "The model that writes the answers, and those that find the right passages for them.") %}{% endcall %}
 <form hx-post="/admin/api/settings" hx-target="#save-status">
 <section class="part"><h2>Model server</h2>
   <div class="set"><label for="vllm_base_url">Address</label><p class="help">Any server with an OpenAI-compatible interface.</p>
     <div class="with"><input type="text" id="vllm_base_url" name="vllm_base_url" value="{{ settings.vllm_base_url }}" placeholder="http://gpu-server:8000/v1" spellcheck="false">
       <button type="button" class="btn" hx-post="/admin/api/settings/list-llm-models" hx-include="#vllm_base_url,#vllm_api_key,#vllm_model_name" hx-target="#llm-model-select">List its models</button></div></div>
-  <div class="set"><label for="vllm_api_key">API key</label><p class="help">Leave it empty if your server doesn't ask for one.</p>
-    <input type="password" id="vllm_api_key" name="vllm_api_key" value="{{ settings.vllm_api_key }}" autocomplete="off"></div>
+  {{ ui.secret("vllm_api_key", "API key", "Only if your server asks for one.", "vllm_api_key" in saved_keys) }}
   <div class="set"><b>Certificate</b><p class="help">For servers with a private or self-signed certificate. Only do this on a network you trust.</p>
     {# The hidden field says true. A ticked box says false after it, and the last one counts. #}
     <div><input type="hidden" name="ssl_verify" value="true"><label class="tick" for="ssl_verify_ignore"><input type="checkbox" id="ssl_verify_ignore" name="ssl_verify" value="false"{% if not settings.ssl_verify %} checked{% endif %}>Ignore certificate errors</label></div></div>
   <div class="set"><label for="vllm_model_name">Model for answers</label><p class="help">Testing sends one short question to the model.</p>
-    <div class="stack"><div id="llm-model-select"><select name="vllm_model_name" id="vllm_model_name"><option value="{{ settings.vllm_model_name }}" selected>{{ settings.vllm_model_name }}</option></select></div>
+    <div class="stack"><div id="llm-model-select">{% with field = "vllm_model_name", models = [], chosen = settings.vllm_model_name, problem = "" %}{% include "model_choice.html" %}{% endwith %}</div>
       <button type="button" class="btn" hx-post="/admin/api/settings/test-llm" hx-include="#vllm_base_url,#vllm_api_key,#vllm_model_name" hx-target="#llm-status" hx-disabled-elt="this">Test the model</button><div id="llm-status" role="status" aria-live="polite"></div></div></div>
 </section>
 <section class="part"><h2>Limits</h2>
   {{ ui.number("llm_max_output_tokens", "Longest answer (tokens)", "A longer answer fails, so leave room. What the model thinks before it writes counts too.", settings.llm_max_output_tokens, 1024, 131072, 1024) }}
   {{ ui.number("llm_max_context", "Longest input (characters)", "How much text the model gets at once. 200,000 characters are about 50,000 tokens. Less for small models.", settings.llm_max_context, 10000, 2000000, 10000) }}
-  {{ ui.number("llm_concurrency", "Calls at the same time", "For reading long documents, and for pictures and tables of new files. If your server answers one call at a time, enter 1.", settings.llm_concurrency, 1, 32) }}
+  {{ ui.number("llm_concurrency", "Calls at the same time", "For checking the passages found, and for pictures and tables of new files. If your server answers one call at a time, enter 1.", settings.llm_concurrency, 1, 32) }}
   {{ ui.number("vllm_request_timeout", "Time limit for one call (seconds)", "A call that takes longer fails. Large models and models that think need more.", settings.vllm_request_timeout, 1) }}
-  {{ ui.number("async_query_timeout_seconds", "Time limit for a whole answer (seconds)", "For the Playground, previews and questions that programs send in the background (those after a restart). Half of it is the most any question spends on reading whole documents.", settings.async_query_timeout_seconds, 1) }}
+  {{ ui.number("search_time_limit_seconds", "Time limit for searching (seconds)", "Sauron looks through the documents until nothing more fits the question, and a long list takes longer. If it reaches this limit, it answers with what it found and says so. 0 sets no limit.", settings.search_time_limit_seconds, 0) }}
+  {{ ui.number("async_query_timeout_seconds", "Time limit for the rest of an answer (seconds)", "For everything but the search. It counts for the Playground, previews and questions that programs send in the background. If the search has no limit, this one doesn't count either.", settings.async_query_timeout_seconds, 1) }}
 </section>
 <section class="part"><h2>Final answer generation</h2><p>For answers, their corrections and previews. It doesn't change how documents are read.</p>
   <div class="set"><label for="llm_answer_temperature">Temperature</label><p class="help" id="temperature-help">Higher values vary the wording more. For Gemma 4 with thinking, start at 1.0 and check the answers. It is left out for models that don't allow it.</p>
@@ -35,18 +35,28 @@
     <div class="stack"><select id="llm_reasoning_adapter" name="llm_reasoning_adapter" aria-describedby="adapter-help">{% for value, label in [("auto", "Automatically (asks OpenRouter)"), ("vllm_template", "vLLM template")] %}<option value="{{ value }}"{% if settings.llm_reasoning_adapter == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
       <button type="button" class="btn" hx-post="/admin/api/settings/reasoning-capability" hx-include="#vllm_base_url,#vllm_model_name,#llm_reasoning_adapter" hx-target="#reasoning-status">Check thinking support</button><div id="reasoning-status" aria-live="polite"></div></div></div>
 </section>
-<section class="part"><h2>Embedding model</h2><p>It turns text into numbers, so that passages can be found by their meaning. With another model, all documents have to be read again.</p>
-  <div class="set"><label for="embedding_mode">Where it runs</label>
-    <select id="embedding_mode" name="embedding_mode" data-shows="embedding-api-fields" data-shows-for="api"><option value="api"{% if settings.embedding_mode == "api" %} selected{% endif %}>On another server</option><option value="local"{% if settings.embedding_mode == "local" %} selected{% endif %}>In Sauron</option></select></div>
-  <div id="embedding-api-fields"{% if settings.embedding_mode == "local" %} hidden{% endif %}>
-    <div class="set"><label for="embedding_api_url">Address</label><div class="with"><input type="text" id="embedding_api_url" name="embedding_api_url" value="{{ settings.embedding_api_url }}" placeholder="http://gpu-server:8000/v1" spellcheck="false">
-      <button type="button" class="btn" hx-post="/admin/api/settings/list-embedding-models" hx-include="#embedding_api_url,#embedding_model_name" hx-target="#embed-model-select">List its models</button></div></div>
-    <div class="set"><label for="embedding_model_name">Model</label><div class="stack"><div id="embed-model-select"><select name="embedding_model_name" id="embedding_model_name"><option value="{{ settings.embedding_model_name }}" selected>{{ settings.embedding_model_name }}</option></select></div>
-      <button type="button" class="btn" hx-post="/admin/api/settings/test-embedding" hx-include="#embedding_mode, #embedding_api_url, #embedding_model_name" hx-target="#embed-status" hx-disabled-elt="this">Test the model</button><div id="embed-status" role="status" aria-live="polite"></div></div></div>
+<section class="part"><h2>Embedding model</h2><p>It turns text into numbers, so that passages can be found by their meaning. After a change, Sauron computes the numbers of all passages again. The documents don't have to be read again.</p>
+  <div class="fine" hx-get="/admin/api/settings/index-status" hx-target="this" hx-trigger="load, every 5s" aria-live="polite"></div>
+  <div class="set"><label for="embedding_mode">Where it runs</label><p class="help">Another server gets the text of all documents and questions.</p>
+    <select id="embedding_mode" name="embedding_mode" data-shows><option value="local"{% if settings.embedding_mode == "local" %} selected{% endif %}>In Sauron</option><option value="api"{% if settings.embedding_mode == "api" %} selected{% endif %}>On another server</option></select></div>
+  <div data-when="embedding_mode=api"{% if settings.embedding_mode != "api" %} hidden{% endif %}>
+    <div class="set"><label for="embedding_api_url">Address</label><p class="help">Any server with an OpenAI-compatible interface.</p><div class="with"><input type="text" id="embedding_api_url" name="embedding_api_url" value="{{ settings.embedding_api_url }}" placeholder="http://gpu-server:8000/v1" spellcheck="false">
+      <button type="button" class="btn" hx-post="/admin/api/settings/list-embedding-models" hx-include="#embedding_api_url,#embedding_api_key,#embedding_model_name" hx-target="#embed-model-select">List its models</button></div></div>
+    {{ ui.secret("embedding_api_key", "API key", "Only if your server asks for one.", "embedding_api_key" in saved_keys) }}
+    <div class="set"><label for="embedding_model_name">Model</label><p class="help">Testing sends one short question to the model.</p><div class="stack"><div id="embed-model-select">{% with field = "embedding_model_name", models = [], chosen = settings.embedding_model_name, problem = "" %}{% include "model_choice.html" %}{% endwith %}</div>
+      <button type="button" class="btn" hx-post="/admin/api/settings/test-embedding" hx-include="#embedding_mode,#embedding_api_url,#embedding_api_key,#embedding_model_name,#embedding_query_prefix" hx-target="#embed-status" hx-disabled-elt="this">Test the model</button><div id="embed-status" role="status" aria-live="polite"></div></div></div>
+    <details class="fold"><summary>For models Sauron doesn't know</summary>
+      <p class="fine">Sauron knows what Nomic, E5 and Nemotron models expect. For others, see the description of the model.</p>
+      <div class="set"><label for="embedding_query_prefix">Text in front of a question</label><p class="help" id="query-prefix-help">Some models expect one. A space at the end counts. Empty: Sauron goes by the model's name.</p>
+        <input type="text" id="embedding_query_prefix" name="embedding_query_prefix" value="{{ settings.embedding_query_prefix }}" placeholder="query: " spellcheck="false" aria-describedby="query-prefix-help"></div>
+      <div class="set"><label for="embedding_passage_prefix">Text in front of a passage</label><p class="help" id="passage-prefix-help">The same for the passages of the documents.</p>
+        <input type="text" id="embedding_passage_prefix" name="embedding_passage_prefix" value="{{ settings.embedding_passage_prefix }}" placeholder="passage: " spellcheck="false" aria-describedby="passage-prefix-help"></div>
+      {{ ui.number("embedding_max_chars", "Longest text (characters)", "The rest of a longer passage doesn't count for finding it by its meaning. The answer always gets all of it. 0: Sauron goes by the model's name.", settings.embedding_max_chars, 0) }}
+    </details>
   </div>
 </section>
-<section class="part"><h2>Embedding in Sauron</h2><p>One worker keeps the model in memory. These settings count from the next request, and only if the model runs in Sauron.</p>
-  <div class="fine" hx-get="/admin/api/settings/embedding-status" hx-trigger="load, every 5s" aria-live="polite"></div>
+<section class="part" data-when="embedding_mode=local"{% if settings.embedding_mode != "local" %} hidden{% endif %}><h2>Embedding in Sauron</h2><p>One worker keeps the model in memory. These settings count from the next request.</p>
+  <div class="fine" hx-get="/admin/api/settings/embedding-status" hx-target="this" hx-trigger="load, every 5s" aria-live="polite"></div>
   {% for name, label, least, most, help in [
     ("embedding_batch_size", "Passages at once", 1, 512, "More is faster and needs more memory. The worker tries again with fewer if they don't fit."),
     ("embedding_cpu_threads", "Processor threads", 0, 256, "0 chooses by itself and keeps to the limits of the container. More isn't always faster."),
@@ -56,6 +66,17 @@
     ("embedding_worker_idle_seconds", "Stay loaded for (seconds)", 1, none, "After this time without work, the memory is freed. The next request loads the model again.")] %}
   {{ ui.number(name, label, help, settings[name], least, most, 1) }}
   {% endfor %}
+</section>
+<section class="part"><h2>Reranker</h2><p>It puts the passages found in order by how well they fit the question. The model then checks them from the top. The one in Sauron is small and runs on the processor. A larger one on a graphics card is faster and sorts better.</p>
+  <div class="set"><label for="rerank_mode">Where it runs</label><p class="help">Another server gets the question and the passages found for it.</p>
+    <select id="rerank_mode" name="rerank_mode" data-shows><option value="local"{% if settings.rerank_mode == "local" %} selected{% endif %}>In Sauron</option><option value="api"{% if settings.rerank_mode == "api" %} selected{% endif %}>On another server</option></select></div>
+  <div data-when="rerank_mode=api"{% if settings.rerank_mode != "api" %} hidden{% endif %}>
+    <div class="set"><label for="rerank_api_url">Address</label><p class="help">Sauron adds /rerank to it, as vLLM, Jina and Cohere do. If the server doesn't answer, Sauron uses its own reranker and says so with the answer.</p><div class="with"><input type="text" id="rerank_api_url" name="rerank_api_url" value="{{ settings.rerank_api_url }}" placeholder="http://gpu-server:8001/v1" spellcheck="false">
+      <button type="button" class="btn" hx-post="/admin/api/settings/list-rerank-models" hx-include="#rerank_api_url,#rerank_api_key,#rerank_api_model" hx-target="#rerank-model-select">List its models</button></div></div>
+    {{ ui.secret("rerank_api_key", "API key", "Only if your server asks for one.", "rerank_api_key" in saved_keys) }}
+    <div class="set"><label for="rerank_api_model">Model</label><p class="help">Testing sends a question with a right and a wrong passage.</p><div class="stack"><div id="rerank-model-select">{% with field = "rerank_api_model", models = [], chosen = settings.rerank_api_model, problem = "" %}{% include "model_choice.html" %}{% endwith %}</div>
+      <button type="button" class="btn" hx-post="/admin/api/settings/test-reranker" hx-include="#rerank_api_url,#rerank_api_key,#rerank_api_model" hx-target="#rerank-status" hx-disabled-elt="this">Test the reranker</button><div id="rerank-status" role="status" aria-live="polite"></div></div></div>
+  </div>
 </section>
 {{ ui.save() }}
 </form>

@@ -67,7 +67,7 @@ h1 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em
 .muted { color: var(--muted); } .fine { font-size: 13px; color: var(--muted); } .nowrap { white-space: nowrap; }
 .back { display: inline-block; margin-bottom: 10px; color: var(--muted); text-decoration: none; } .back:hover { color: var(--ink); text-decoration: underline; }
 .part { padding-bottom: 30px; margin-bottom: 28px; border-bottom: 1px solid var(--line); } .part:last-child, .part:has(+ .savebar) { border: 0; margin: 0; padding: 0; } .part:has(+ .savebar) .set:last-child { border: 0; } .part:not(:last-child) > .set:last-child { border: 0; padding-bottom: 0; }
-.part > * + * { margin-top: 14px; } .part > h2 + p { margin-top: 3px; }
+.part > * + *, .part > [data-when] > * + * { margin-top: 14px; } .part > [data-when] > :last-child { border: 0; } .part > h2 + p { margin-top: 3px; }
 .stack > * + * { margin-top: 10px; } .stack.wide > * + * { margin-top: 22px; }
 .stand { max-width: 56ch; padding: 48px 0; color: var(--muted); } .stand h2 { color: var(--ink); margin-bottom: 6px; } .stand .btn { margin-top: 18px; color: var(--ink); } .stand .btn.main { color: var(--on-accent); }
 
@@ -148,7 +148,7 @@ details > summary { cursor: pointer; font-weight: 550; width: fit-content; } det
 .now { display: grid; grid-template-columns: repeat(var(--tiles), minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 34px; }
 .now > div { padding: 13px 18px 14px; border-left: 1px solid var(--line); min-width: 0; position: relative; } .now > div:first-child { border-left: 0; }
 .now span { display: block; color: var(--muted); font-size: 13px; } .now strong { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; margin: 1px 0; } .now strong svg { width: 16px; height: 16px; color: var(--accent); }
-.now .bad strong, .now .bad strong svg { color: var(--bad); } .now .warn strong svg { color: var(--warn); } .now .meter { margin-top: 8px; }
+.now .bad strong, .now .bad strong svg { color: var(--bad); } .now .warn strong svg { color: var(--warn); } .now .meter, p + .meter { margin-top: 8px; }
 .now a { color: inherit; text-decoration: none; } .now a::after { content: ""; position: absolute; inset: 0; border-radius: 11px; } .now a:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* Overview: results and times */
 .two { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 0 56px; margin-bottom: 38px; }

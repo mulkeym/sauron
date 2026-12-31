@@ -14,14 +14,16 @@ SECRET_FIELDS = {"admin_password", "api_keys", "vllm_api_key", "embedding_api_ke
                  "mcp_openwebui_jwt_secret", "source_download_jwt_secret", "figure_link_signing_secret", "sharepoint_client_secret", "registered_databases", "database_url"}
 RESTART_FIELDS = {
     "database_url", "lancedb_path", "lancedb_table_name", "tabular_duckdb_path",
-    "embedding_mode", "embedding_model_name", "embedding_dimension", "embedding_api_url", "embedding_api_key",
+    "embedding_mode", "embedding_model_name", "embedding_api_url", "embedding_api_key",
     "embedding_query_prefix", "embedding_passage_prefix", "embedding_max_chars",
     "rerank_model", "audit_log_path", "mcp_enabled", "mcp_path", "mcp_server_name",
     "mcp_stateless_http", "mcp_port", "mcp_alt_port", "registered_databases",
     "max_parallel_ingestion", "max_parallel_async_query", "max_async_query_jobs",
-    "async_query_timeout_seconds", "async_query_ttl_seconds", "llm_concurrency",
+    "async_query_ttl_seconds", "llm_concurrency",
     "kg_chunk_token_size", "kg_chunk_overlap_token_size",
 }
+MEASURED = {"embedding_dimension"}  # Sauron asks the embedding model at every start
+PREFIXES = {"embedding_query_prefix", "embedding_passage_prefix"}  # a space at their end counts
 
 
 SHORT = {name.lower(): name for name in ("API", "DPI", "DuckDB", "EMF", "HTTP", "ID", "JWT", "KG", "LanceDB", "LDAP", "LLM", "MB", "MCP", "OCR",
@@ -56,17 +58,19 @@ def prepare_update(form):
         if name not in form:
             return None
         return form.getlist(name)[-1] if hasattr(form, "getlist") else form[name]
-    values = configured_values()
+    before = configured_values()
+    values = dict(before)
+    kept = set() if "keep_blank" not in form else set(form.getlist("keep_blank") if hasattr(form, "getlist") else [form["keep_blank"]])
     fields = Settings.model_fields
     for name in fields:
-        if name not in form:
+        if name not in form or name in MEASURED:
             continue
-        raw = form.getlist(name)[-1] if hasattr(form, "getlist") else form[name]
-        raw = str(raw).strip()
+        raw = str(optional(name))
+        raw = raw if name in PREFIXES and raw.strip() else raw.strip()
         if not raw:
             if name in {"admin_username", "admin_password", "api_keys", "vllm_base_url", "vllm_model_name", "embedding_mode", "embedding_api_url", "embedding_model_name"}:
                 continue
-            if name in SECRET_FIELDS and optional("keep_blank_secrets") == "true":
+            if name in SECRET_FIELDS and (name in kept or optional("keep_blank_secrets") == "true"):
                 continue
             if fields[name].annotation in (int, float, bool):
                 continue
@@ -74,8 +78,16 @@ def prepare_update(form):
     for name in SECRET_FIELDS - {"admin_password", "jwt_secret_key", "database_url"}:
         if optional("clear_" + name) == "true":
             values[name] = ""
+    if before["embedding_mode"] == "api" and values["embedding_mode"] == "local":
+        # What was entered for the other server doesn't count for the model in Sauron.
+        for name in ("embedding_model_name", "embedding_max_chars", *PREFIXES):
+            values[name] = fields[name].default
     # Validation happens before any live value or persisted file changes.
     validated = Settings.model_validate(values)
+    if validated.rerank_mode == "api":
+        for name, what in (("rerank_api_url", "address"), ("rerank_api_model", "model")):
+            if not getattr(validated, name):
+                raise ValueError(f"Not saved. Enter the {what} of the reranker, or choose the one in Sauron.")
     if validated.chunk_overlap >= validated.chunk_size:
         raise ValueError("Chunk overlap must be smaller than chunk size.")
     if validated.kg_chunk_overlap_token_size >= validated.kg_chunk_token_size:
@@ -112,6 +124,8 @@ def settings_catalog():
     overrides = diagram_environment_values()
     groups = {}
     for name, info in Settings.model_fields.items():
+        if name in MEASURED:
+            continue
         group = ("Inline diagrams" if name in DIAGRAM_LINK_FIELDS
                  else "Original document downloads" if name.startswith("source_")
                  else "Technical answers" if name.startswith(("revision_selection_", "technical_", "procedure_retrieval_", "troubleshooting_retrieval_"))

@@ -1586,6 +1586,12 @@ async def settings_section_page(request: Request, section: str):
     if section not in ("security", "models", "retrieval", "system", "maintenance", "answers", "advanced", "profiles", "my-documents"):
         raise HTTPException(status_code=404)
     ctx = {"settings": settings, "active": section}
+    if section == "models":
+        # What was saved, also if it only counts after a restart. The keys stay out of the page.
+        from src.admin.settings_catalog import SECRET_FIELDS, configured_values
+        values = configured_values()
+        ctx["settings"] = {name: value for name, value in values.items() if name not in SECRET_FIELDS}
+        ctx["saved_keys"] = {name for name in SECRET_FIELDS if values[name]}
     if section == "my-documents":
         from src.admin import my_documents_routes
         ctx |= await my_documents_routes.context(get_metadata_store(), saved="saved" in request.query_params)
@@ -1646,6 +1652,9 @@ async def save_settings(request: Request):
         from src.main import apply_ssl_verify_setting
         apply_ssl_verify_setting()
     note = " Restart Sauron to apply: " + ", ".join(sorted(pending)) + "." if pending else " Changes are active."
+    if {"embedding_mode", "embedding_model_name", "embedding_passage_prefix"} & set(pending):
+        note += (" After that, Sauron computes the numbers of all passages again. No document has to be uploaded again, but "
+                 "no questions can be answered until it is done. This page shows how far it is.")
     from src.config import diagram_environment_values
     overrides = diagram_environment_values()
     if overrides:
@@ -1660,13 +1669,24 @@ async def embedding_status():
     return HTMLResponse(_part("embedding_status.html", status=status, last=status["last_request"]))
 
 
-async def _model_choice(field: str, url: str, key: str, chosen: str) -> HTMLResponse:
-    """The models of a server to choose from. The current one always stays chosen."""
+@router.get("/api/settings/index-status")
+async def index_status():
+    """Which model the stored vectors belong to, and how far it is if they are computed again."""
+    from src.retrieval import index_model
+    return HTMLResponse(_part("index_status.html", now=index_model.progress(), made=index_model.made_with()))
+
+
+async def _model_choice(field: str, url: str, key: str, chosen: str, *, replace: str = "") -> HTMLResponse:
+    """The models of a server to choose from. The current one stays chosen, unless it is ``replace``. If the
+    server lists none, a name can be typed."""
     import requests as req
     models, problem = [], ""
     try:
-        resp = await asyncio.to_thread(req.get, f"{url}/models", headers={"Authorization": f"Bearer {key}"} if key else {}, timeout=10, verify=settings.ssl_verify)
+        resp = await asyncio.to_thread(req.get, f"{url.strip().rstrip('/')}/models", headers={"Authorization": f"Bearer {key}"} if key else {}, timeout=10, verify=settings.ssl_verify)
+        resp.raise_for_status()
         models = [m["id"] for m in resp.json().get("data", [])]
+        if models and chosen == replace:
+            chosen = models[0]
         problem = "" if models else "This server lists no models."
     except Exception as e:
         problem = f"No list came back: {e}"
@@ -1680,10 +1700,22 @@ async def list_llm_models(vllm_base_url: str = Form(""), vllm_api_key: str = For
                                vllm_api_key or settings.vllm_api_key, vllm_model_name or settings.vllm_model_name)
 
 
+def _saved(name: str) -> str:
+    """A setting as it was saved, also if it only counts after a restart."""
+    from src.admin.settings_catalog import configured_values
+    return configured_values()[name]
+
+
 @router.post("/api/settings/list-embedding-models")
-async def list_embedding_models(embedding_api_url: str = Form(""), embedding_model_name: str = Form("")):
-    return await _model_choice("embedding_model_name", embedding_api_url or settings.embedding_api_url, "",
-                               embedding_model_name or settings.embedding_model_name)
+async def list_embedding_models(embedding_api_url: str = Form(""), embedding_model_name: str = Form(""), embedding_api_key: str = Form("")):
+    return await _model_choice(
+        "embedding_model_name", embedding_api_url or _saved("embedding_api_url"), embedding_api_key or _saved("embedding_api_key"),
+        embedding_model_name or _saved("embedding_model_name"), replace=settings.embedding_model_name if settings.embedding_mode == "local" else "")
+
+
+@router.post("/api/settings/list-rerank-models")
+async def list_rerank_models(rerank_api_url: str = Form(""), rerank_api_model: str = Form(""), rerank_api_key: str = Form("")):
+    return await _model_choice("rerank_api_model", rerank_api_url or settings.rerank_api_url, rerank_api_key or settings.rerank_api_key, rerank_api_model)
 
 
 @router.post("/api/settings/reconcile")
@@ -1728,27 +1760,46 @@ async def test_llm_connection(vllm_base_url: str = Form(""), vllm_api_key: str =
     return HTMLResponse(_said(f"{model} answered in {time.monotonic() - started:.1f}s.{note}"))
 
 
+# What a service is tried with. The second passage answers the question, the first only uses its words.
+TRIAL = ("How do I restart the router?", ["The router was bought last year. Its invoice is in the archive.",
+                                          "Hold the power button for ten seconds. The device then starts again."])
+
+
 @router.post("/api/settings/test-embedding")
 async def test_embedding_connection(
-    embedding_mode: str = Form(""),
-    embedding_api_url: str = Form(""),
-    embedding_model_name: str = Form(""),
+    embedding_mode: str = Form(""), embedding_api_url: str = Form(""), embedding_model_name: str = Form(""),
+    embedding_api_key: str = Form(""), embedding_query_prefix: str = Form(""),
 ):
-    mode = embedding_mode or settings.embedding_mode
-    url = embedding_api_url or settings.embedding_api_url
-    model_name = embedding_model_name or settings.embedding_model_name
+    from src.ingestion.embedder import MODEL_PREFIXES, ask_service, model_family
+    model_name = embedding_model_name or _saved("embedding_model_name")
     try:
-        if mode == "api":
-            import requests as req
-            resp = await asyncio.to_thread(req.post, f'{url}/embeddings', json={"model": model_name, "input": ["test"]}, timeout=10, verify=settings.ssl_verify)
-            dim = len(resp.json()['data'][0]['embedding'])
+        if (embedding_mode or _saved("embedding_mode")) == "api":
+            prefix = embedding_query_prefix or MODEL_PREFIXES[model_family(model_name)]["query"]
+            [vector] = await asyncio.to_thread(
+                ask_service, [prefix + TRIAL[0]], url=embedding_api_url or _saved("embedding_api_url"), model=model_name,
+                key=embedding_api_key or _saved("embedding_api_key"), patience=15)
+            dim = len(vector)
         else:
             from src.ingestion.embedding_model import load_embedding_model
             model = await asyncio.to_thread(load_embedding_model, model_name)
             dim = model.get_embedding_dimension() if hasattr(model, 'get_embedding_dimension') else model.get_sentence_embedding_dimension()
-        return HTMLResponse(_said(f"{model_name} works. It gives {dim} numbers for a text."))
+        return HTMLResponse(_said(f"{model_name} works. It gives {dim:,} numbers for a text."))
     except Exception as e:
         return HTMLResponse(_said(f"{model_name} failed: {e}", False))
+
+
+@router.post("/api/settings/test-reranker")
+async def test_reranker(rerank_api_url: str = Form(""), rerank_api_model: str = Form(""), rerank_api_key: str = Form("")):
+    from src.retrieval import reranker
+    model, started = rerank_api_model or settings.rerank_api_model, time.monotonic()
+    try:
+        wrong, right = await asyncio.to_thread(
+            reranker.ask, *TRIAL, url=rerank_api_url or settings.rerank_api_url, model=model, key=rerank_api_key or settings.rerank_api_key)
+    except Exception as e:
+        return HTMLResponse(_said(f"{model or 'The reranker'} failed: {e}", False))
+    if right <= wrong:
+        return HTMLResponse(_said(f"{model} answered, but put the wrong passage first. Check that it is a reranker, and how it is set up on its server.", False))
+    return HTMLResponse(_said(f"{model} works. It put the right passage first, in {time.monotonic() - started:.1f} s."))
 
 
 @router.get("/api/settings/query-metrics")

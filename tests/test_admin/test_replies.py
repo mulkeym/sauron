@@ -160,7 +160,7 @@ def test_what_was_learned_from_questions(panel):
 
 def test_model_lists_keep_the_choice_and_show_errors(panel, monkeypatch):
     import requests
-    listed = SimpleNamespace(json=lambda: {"data": [{"id": "small"}, {"id": HOSTILE}]})
+    listed = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"data": [{"id": "small"}, {"id": HOSTILE}]})
     monkeypatch.setattr(requests, "get", lambda *a, **k: listed)
     models = panel.post("/admin/api/settings/list-llm-models", data={"vllm_base_url": "http://m", "vllm_model_name": "small"})
     is_text(models)
@@ -175,7 +175,7 @@ def test_model_lists_keep_the_choice_and_show_errors(panel, monkeypatch):
     for path, field, now in (("list-llm-models", "vllm_model_name", "small"), ("list-embedding-models", "embedding_model_name", "other")):
         failed = panel.post(f"/admin/api/settings/{path}", data={field: now})
         is_text(failed)
-        assert f'<option value="{now}" selected>' in failed.text  # a failure must not empty the setting
+        assert f'name="{field}"' in failed.text and f'value="{now}"' in failed.text  # a failure must not empty the setting
     monkeypatch.setattr(requests, "post", refuse)
     is_text(panel.post("/admin/api/settings/test-embedding", data={"embedding_mode": "api", "embedding_api_url": "http://m"}))
 

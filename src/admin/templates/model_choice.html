@@ -1,3 +1,4 @@
-<select name="{{ field }}" id="{{ field }}">{% if chosen not in models %}<option value="{{ chosen }}" selected>{{ chosen }}{% if models %} (not in the list){% endif %}</option>{% endif %}
+{% if models %}<select name="{{ field }}" id="{{ field }}">{% if chosen and chosen not in models %}<option value="{{ chosen }}" selected>{{ chosen }} (not in the list)</option>{% endif %}
 {% for model in models %}<option value="{{ model }}"{% if model == chosen %} selected{% endif %}>{{ model }}</option>{% endfor %}</select>
+{% else %}<input type="text" name="{{ field }}" id="{{ field }}" value="{{ chosen }}" placeholder="The model's name on its server" spellcheck="false">{% endif %}
 {% if problem %}<p class="status-err" role="alert">{{ problem }}</p>{% endif %}

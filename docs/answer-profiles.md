@@ -40,18 +40,21 @@ Routing can use automatic classification or a fixed existing strategy. Fixed
 routing bypasses the classifier and learned strategy overrides. Adding executable
 strategies requires code changes; automatic routing guidance is editable here.
 
-| Retrieval depth | Lookup candidates | Discovery results per search | Subquery results | Neighbor window |
-|---|---:|---:|---:|---:|
-| Focused | 15 | 50 | 5 | 1 |
-| Balanced | 30 | 250 | 10 | 2 |
-| Thorough | 60 | 500 | 20 | 3 |
+| Retrieval depth | Passages a search starts with | Subquery results in a comparison | Neighbor window |
+|---|---:|---:|---:|
+| Focused | 60 | 5 | 1 |
+| Balanced | 120 | 10 | 2 |
+| Thorough | 240 | 20 | 3 |
+
+A search takes twice as many passages again and again, as long as it finds
+something in the later ones. See [how a question is searched](answer-limits.md#how-a-question-is-searched).
 
 Query expansion and date matching can add documents. These limits control search
 size, not completeness. Broader searches can take longer.
 
 Other controls include graph enrichment, structured table lookup, learned
 strategy overrides, and a maximum of 0–8 extra subqueries. Disabling structured
-lookup also disables SQL escalation in lookup/sweep/cross-reference strategies;
+lookup also disables the query of stored tables in all other strategies;
 fixed analytical routing requires it. Learned overrides are disabled in the
 presets and also require the global Strategy Memory setting when enabled.
 

@@ -49,7 +49,7 @@ def test_all_settings_render_labeled_controls_without_secrets(client):
     response = client.get("/admin/settings/advanced")
     assert response.status_code == 200
     assert "do-not-display-this-value" not in response.text
-    for name in Settings.model_fields:
+    for name in set(Settings.model_fields) - catalog.MEASURED:
         assert f'name="{name}"' in response.text, name
         assert f'for="{name}"' in response.text, name
 

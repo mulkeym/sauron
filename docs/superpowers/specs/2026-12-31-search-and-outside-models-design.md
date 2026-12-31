@@ -25,9 +25,10 @@ It answers every question about content: "lookup", "sweep" and "temporal". File 
 and comparisons keep their own ways. Those that fell back to reading every file use this search instead.
 
 1. **Find.** Get the closest passages by meaning and by words, 120 at first (60 for a focused answer profile,
-   240 for a thorough one).
+   240 for a thorough one). Each part of a question with several parts is searched for on its own as well.
 2. **Rank.** The reranker scores each passage with its file name and heading, without the summary that is
-   repeated on every passage.
+   repeated on every passage. Only the order of the scores counts, and where they stop falling fast, because
+   every reranker has its own scale.
 3. **Check.** The chat model gets the passages in batches of 12, best first, and names those that hold
    something for the answer. It goes on past the knee until two batches in a row have nothing.
 4. **Go on or stop.** If something useful came from the second half of what step 1 found, there may be more.
@@ -39,9 +40,9 @@ and comparisons keep their own ways. Those that fell back to reading every file 
 A batch that can't be checked is kept, and the answer says so.
 
 **Time limit.** `search_time_limit_seconds`, 900 by default, 0 for none, on the Models page. When it ends a
-search, the answer uses what was found and says how far the search got. The limit for a whole answer in the
-Playground and for background questions no longer counts the time for searching, so one limit can't cut the
-other short.
+search, the answer uses what was found and says how far the search got. A whole answer in the Playground, in a
+preview or in the background gets this time plus `async_query_timeout_seconds` for everything else, so one limit
+can't cut the other short. Without a limit for the search there is none for the whole answer either.
 
 ## Outside services
 
@@ -62,10 +63,11 @@ other short.
 
 ## Changing the embedding model
 
-- Sauron records which model made the index: its name, the text in front of passages, and the vector of one
-  fixed sentence. An index without a record gets one at the first start, if the vector size fits.
-- If the record and the settings differ at the start, Sauron computes the vectors again from the stored text,
-  for the passages and for the knowledge graph. No file is read again, and no picture is described again.
+- At every start, Sauron embeds a few stored passages again and compares the result with their stored vectors.
+  That works for an index of any age, and also notices if another model answers under the same name. The name of
+  the model is recorded for the control panel, and so that a built-in model needn't be loaded for the check.
+- If they differ, Sauron computes the vectors again from the stored text, for the passages and for the knowledge
+  graph. No file is read again, and no picture is described again.
 - The new index is built beside the old one and replaces it when it is complete. After a failure the old one is
   still there, and going back to the old setting makes it usable at once.
 - Until then, questions get a message with the progress, and uploads wait.
