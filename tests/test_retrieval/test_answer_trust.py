@@ -166,18 +166,6 @@ def test_document_lookup_reads_beyond_global_search_limit(monkeypatch):
     assert lookup_document("d1", ["team"], vs, store)["content"] == ""
 
 
-def test_date_filter_intersects_existing_document_scope(monkeypatch):
-    from src.agent.strategies.lookup import retrieve_lookup
-    monkeypatch.setattr("src.agent.strategies.lookup.embed_query", lambda q: [0.1, 0.2, 0.3])
-    monkeypatch.setattr("src.agent.strategies.sweep._extract_date_filter", lambda *a: ["outside-dataset"])
-    monkeypatch.setattr("src.agent.strategies.lookup.get_feedback_boosts_sync", lambda *a: {})
-    vs = MagicMock()
-    vs.hybrid_search_reranked.return_value = []
-    vs.expand_window.return_value = []
-    retrieve_lookup({"question": "on that date", "user_groups": ["team"], "allowed_doc_ids": ["d1"]}, vs)
-    assert vs.hybrid_search_reranked.call_args.kwargs["doc_ids"] == []
-
-
 def test_structured_tables_are_restricted_to_the_selected_dataset():
     from src.retrieval.query_scope import scoped_schemas
     from src.db.schema_registry import SchemaRegistry, TableSchema

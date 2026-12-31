@@ -1,7 +1,10 @@
 """While the documents can't be searched, a question gets the reason instead of a general error."""
-import pytest
+from types import SimpleNamespace
 
-from tests.test_api import test_openwebui_stream as chat
+import pytest
+from starlette.datastructures import Headers
+
+from src.api import openwebui_stream as stream
 from src.audit import answers
 from src.generation import rag_chain
 from src.retrieval import index_model
@@ -23,7 +26,9 @@ async def test_a_question_is_told_how_far_the_work_is(preparing):
 
 @pytest.mark.asyncio
 async def test_a_streamed_answer_says_it_too(preparing):
-    text = "".join([part async for part in chat.direct()])
+    identity = SimpleNamespace(agent_id="owui", username="ana")
+    text = "".join([part async for part in stream.stream_answer(
+        question="which router?", conversation=[], groups=["engineering"], identity=identity, headers=Headers({}), model="sauron")])
     assert "340 of 1,363" in text
 
 

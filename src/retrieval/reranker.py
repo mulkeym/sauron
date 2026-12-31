@@ -23,6 +23,30 @@ FELL_BACK = ("The reranking service didn't answer, so Sauron put the passages in
              "That takes longer, and the order can be less exact.")
 
 
+def text_of(chunk) -> str:
+    """What a passage is judged by: the names of its file and section, and its own text. The summary of the
+    file, which stands in front of every passage of it, would make them all look alike."""
+    from src.agent.quote_support import primary_text
+    m = chunk.metadata
+    return "\n".join(dict.fromkeys(x for x in (m.filename, m.section_path or m.section_title or "", primary_text(chunk.text)) if x))
+
+
+def to_one(chunks) -> None:
+    """Every reranker has its own scale. After this, 1 is the best of these passages, and 0 the last."""
+    values = [c.score for c in chunks]
+    low, span = min(values, default=0.0), max(values, default=0.0) - min(values, default=0.0)
+    for c in chunks:
+        c.score = (c.score - low) / span if span else 1.0
+
+
+def put_in_order(question: str, chunks: list, built_in) -> None:
+    """Best first, with scores from 1 down to 0."""
+    for chunk, score in zip(chunks, scores(question, [text_of(c) for c in chunks], built_in)[0]):
+        chunk.score = score
+    chunks.sort(key=lambda c: -c.score)
+    to_one(chunks)
+
+
 def outside() -> bool:
     return settings.rerank_mode == "api" and bool(settings.rerank_api_url.strip())
 

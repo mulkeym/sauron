@@ -34,10 +34,11 @@ class AnswerProfile(BaseModel):
         return self
 
 
+# "search" is how many passages a search starts with. It takes more if it keeps finding something.
 DEPTH_LIMITS = {
-    "focused": {"lookup": 15, "discovery": 50, "subtask": 5, "window": 1},
-    "balanced": {"lookup": 30, "discovery": 250, "subtask": 10, "window": 2},
-    "thorough": {"lookup": 60, "discovery": 500, "subtask": 20, "window": 3},
+    "focused": {"search": 60, "subtask": 5, "window": 1},
+    "balanced": {"search": 120, "subtask": 10, "window": 2},
+    "thorough": {"search": 240, "subtask": 20, "window": 3},
 }
 CLARIFICATION_QUESTIONS = {
     "platform": "Which SD-WAN platform or product does this apply to?",

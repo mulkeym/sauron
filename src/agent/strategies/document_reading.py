@@ -170,5 +170,5 @@ def unread_warning(unread: list[tuple[str, int, int]], out_of_time: bool) -> str
     if len(unread) > 10:
         shown += f" and {len(unread) - 10} more"
     return (f"Not everything was read, so this answer may be incomplete: {shown}."
-            + (" Reading stopped to leave time for the answer." if out_of_time else "")
+            + (" The search reached its time limit." if out_of_time else "")
             + f" Ask about {'this file' if len(unread) == 1 else 'one of these files'} alone to cover the rest.")

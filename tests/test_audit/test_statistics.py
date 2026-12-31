@@ -123,7 +123,7 @@ async def test_reasons_are_ranked_and_explained(store):
 def test_every_reason_that_is_recorded_is_explained():
     from src.audit import answers
     recorded = {code for code, _ in answers._GAPS} | set(answers._REFUSED.values()) | {
-        "nothing_found", "excerpts_only", "unreadable", "too_long", "too_slow", "model_unreachable", "model_error", "internal"}
+        "nothing_found", "excerpts_only", "unreadable", "too_long", "too_slow", "model_unreachable", "model_error", "search_unavailable", "internal"}
     assert recorded == set(statistics.REASONS)
 
 

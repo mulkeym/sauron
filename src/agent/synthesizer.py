@@ -23,13 +23,13 @@ UNREAD_RULE = ("The table has the columns listed as not read by a query. Don't m
                "then say only that it was not looked up, never that the source doesn't have it. Say that the source doesn't "
                "have something only if the question asks for it and neither a column nor another passage holds it.")
 
-# Added only when whole files were read for the question. The record stands above the evidence.
-READING_RULE = ("The reading record above the evidence comes from the service and says which files were read; rely on it. "
-                "A gap is only something the question asks for that these files don't say, or a file the record lists as not "
-                "read or not read completely. A file that was read completely and has nothing on the question is no gap, so "
-                "don't list it as one. The notes about a file that was read completely cover the whole file, also when only parts "
-                "of its text are supplied. Excerpts and parts of a file start and end in the middle of its text. Never call a "
-                "file, a passage or the supplied text partial, cut off, truncated or incomplete because of that.")
+# Added when the documents were searched for the question. The record stands above the evidence.
+SEARCH_RULE = ("The search record above the evidence comes from the service and says what was searched; rely on it. "
+               "A gap is only something the question asks for that the evidence doesn't say. That other files, or other parts "
+               "of a file, have nothing on the question is no gap, so don't list it as one. Notes on passages cover all of "
+               "these passages, also when only some of their text is supplied. Excerpts start and end in the middle of a "
+               "file's text. Never call a file, a passage or the supplied text partial, cut off, truncated or incomplete "
+               "because of that.")
 
 FORMAT_REPAIR = "Follow the response format exactly. An answer needs cited Markdown; an abstention has no body."
 QUOTE_REPAIR = ("Correct unsupported quotations and literal commands using their cited original passages. "
@@ -45,7 +45,7 @@ Use the response policy above."""
 
 def _user_prompt(pack, state):
     prompt = USER_PROMPT_TEMPLATE.format(context=pack.model_context or pack.context, question=synthesis_question(state))
-    return f"{pack.reading}\n\n{prompt}" if pack.reading else prompt
+    return f"{pack.record}\n\n{prompt}" if pack.record else prompt
 
 
 def _strip_reasoning_artifacts(text: str) -> str:
@@ -82,9 +82,9 @@ def _filter_relevant_chunks(chunks, question):
     SYNTHETIC_IDS = {"map-reduce", "knowledge-graph", "metadata-context"}
     synthetic = [c for c in chunks if c.metadata.doc_id in SYNTHETIC_IDS]
     # Stored tables were picked by their own scores, which don't compare to those of the page text.
-    # Neighbours were added for passages that stay, and whole files aren't chosen by passage.
-    synthetic += [c for c in chunks if c.original or c.beside or c.whole]
-    regular = [c for c in chunks if c.metadata.doc_id not in SYNTHETIC_IDS and not c.original and not c.beside and not c.whole]
+    # Neighbours were added for passages that stay.
+    synthetic += [c for c in chunks if c.original or c.beside]
+    regular = [c for c in chunks if c.metadata.doc_id not in SYNTHETIC_IDS and not c.original and not c.beside]
 
     if len(regular) <= 10:
         return synthetic + regular
@@ -103,7 +103,7 @@ def _filter_relevant_chunks(chunks, question):
     return synthetic + filtered
 
 
-def get_system_prompt(answer_profile=None, *, technical_intent="", repair="", question="", partly_read_table=False, query_type=None, reading=False):
+def get_system_prompt(answer_profile=None, *, technical_intent="", repair="", question="", partly_read_table=False, query_type=None, searched=False):
     from src.agent.profiles import active_snapshot, AnswerProfile, response_policy
     from src.agent.strategies.technical import GUIDANCE
     snapshot = answer_profile or active_snapshot()
@@ -111,8 +111,8 @@ def get_system_prompt(answer_profile=None, *, technical_intent="", repair="", qu
     parts = [SYSTEM_PROMPT, "Response policy:\n" + response_policy(profile)]
     if partly_read_table:
         parts.append(UNREAD_RULE)
-    if reading:
-        parts.append(READING_RULE)
+    if searched:
+        parts.append(SEARCH_RULE)
     from src.figures.service import image_policy
     if image_policy(question, snapshot, query_type):
         parts.append("When a supplied figure passage directly helps explain the answer, discuss and cite it "
@@ -334,7 +334,7 @@ def _synthesized(state: AgentState) -> dict:
         answers.step("writing")
         answer = generate(
             system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, question=state["question"], partly_read_table=partly_read,
-                                            query_type=state.get("query_type"), reading=bool(pack.reading)),
+                                            query_type=state.get("query_type"), searched=bool(pack.record)),
             user_prompt=_user_prompt(pack, state),
             max_tokens=settings.llm_max_output_tokens, **generation_kwargs,
         )
@@ -375,7 +375,7 @@ def _synthesized(state: AgentState) -> dict:
             activity("rewriting", {"reason": reason})
             answer = generate(
                 system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, repair=repair, question=state["question"], partly_read_table=partly_read,
-                                            query_type=state.get("query_type"), reading=bool(pack.reading)),
+                                            query_type=state.get("query_type"), searched=bool(pack.record)),
                 user_prompt=_user_prompt(pack, state),
                 max_tokens=settings.llm_max_output_tokens, **generation_kwargs,
             )
@@ -579,7 +579,7 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
     # Notes name no passage where the original didn't fit, so a quote cited to them
     # is checked against the document they were taken from.
     from src.agent.strategies.document_reading import SEVERAL
-    readable = set(state.get("read_in_full") or []) | set(state.get("relevant_doc_ids") or [])
+    readable = set(state.get("relevant_doc_ids") or [])
     documents = {
         c.evidence_id: [x.text for x in state.get("retrieved_chunks", []) if x.metadata.doc_id in readable
                         and (x.metadata.filename == c.filename or c.filename == SEVERAL)]
@@ -673,10 +673,10 @@ class EvidencePack:
     citations: list[Citation] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     best_doc_id: str = ""  # the file whose passage fits the question best
-    reading: str = ""  # which files were read for a broad question, for the model
+    record: str = ""  # what was searched, for the model
 
 
-NOTES_LABEL = ("notes from reading the whole document. Paraphrase them, and cite the original passage "
+NOTES_LABEL = ("notes from reading the passages found in this file. Paraphrase them, and cite the original passage "
                "that follows an item where there is one")
 
 
@@ -765,25 +765,21 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
     """Pack exact source passages and construct their citations in one pass."""
     from src.config import settings
     from src.agent.quote_support import edition_note
-    from src.agent.reading_record import completely, notices, record
+    from src.agent.search_record import record, summarized
     from src.agent.state import chunk_key
     synthetic = {"map-reduce", "knowledge-graph", "metadata-context"}
     pack = EvidencePack(warnings=list(state.get("warnings", [])))
     parts = []
-    reading = state.get("reading") or {}
-    files, set_aside = reading.get("files", {}), reading.get("set_aside", {})
-    # The record of what was read stands above the evidence. Which line a file gets is known at the end.
-    record_room = max(len(record(reading, set())), len(record(reading, {*files, *set_aside}))) if reading else 0
-    budget = max(0, settings.llm_max_context - record_room)
+    search = state.get("search") or {}
+    in_notes = set(search.get("in_notes", []))
+    pack.record = record(search)  # stands above the evidence
+    budget = max(0, settings.llm_max_context - len(pack.record))
     used = 0
     omitted = 0
     notes_left_out = overview_left_out = False
     derived_omitted = 0
     protected = {key: i for i, key in enumerate(state.get('technical_context_keys', []))}
     all_chunks = state.get("retrieved_chunks", [])
-    if reading.get("everything") and any(f["found"] for f in files.values()):
-        # Every file itself was read, so an overview of them adds nothing but loose excerpts.
-        all_chunks = [c for c in all_chunks if c.metadata.doc_id != "knowledge-graph"]
     chunks = _filter_relevant_chunks(all_chunks, state["question"])
     present = {chunk_key(c) for c in chunks}
     chunks += [c for c in all_chunks if repr(chunk_key(c)) in protected and chunk_key(c) not in present]
@@ -808,27 +804,13 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
     # Original passages lead, including verified native diagram evidence.
     # Neighbours come last, so they never take the place of a passage that was found.
     # A list of diagrams is in order already, and no kind of file goes before another.
-    # Files passed on as a whole follow what was found: first those with something on the
-    # question, the small ones before the large ones, so that as many as possible fit in full.
-    size = {}
-    for c in chunks:
-        if c.whole:
-            size[c.metadata.doc_id] = size.get(c.metadata.doc_id, 0) + len(c.original or c.text)
-
     def place(c):
-        m, key = c.metadata, repr(chunk_key(c))
-        if key in protected:
-            return 0, protected[key]
-        if not c.whole:
-            return 1, -c.score
-        if m.doc_id in files and (files[m.doc_id]["found"] or not completely(files[m.doc_id])):
-            return 2, size[m.doc_id], m.doc_id, m.chunk_index
-        return 3, -c.score, m.doc_id, m.chunk_index
+        key = repr(chunk_key(c))
+        return (0, protected[key]) if key in protected else (1, -c.score)
     if not state.get("diagram_discovery"):
         chunks.sort(key=lambda c: (c.beside, source_kind(c) == "derived", place(c)))
     # Stored tables and neighbours have scores of their own, which don't compare to the others.
     ranked = [c for c in chunks if c.metadata.doc_id not in synthetic and not c.original and not c.beside]
-    ranked = [c for c in ranked if not c.whole] or ranked
     pack.best_doc_id = max(ranked, key=lambda c: c.score).metadata.doc_id if ranked else ""
     technical = state.get('technical_intent') in {'procedure', 'troubleshooting', 'command_reference'}
     original_chars = sum(len(c.text) for c in chunks if source_kind(c) == "document")
@@ -854,25 +836,22 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             body = _name_tables(body, doc)
         return _evidence_id(trace.get("sql", "database-results"), body), body
     kept_free = min(budget // 2, len(query_part(rows)[1]) + 20) if rows else 0
-    # Notes from reading whole documents cover more than the passages that fit, so
+    # The notes cover more passages than fit, so
     # keep room for them. The allowance is for each one's label.
     reserved = 0 if technical and original_chars else min(budget - kept_free, sum(
         len(c.text) + len(c.metadata.filename) + len(NOTES_LABEL) + 60 for c in chunks if c.metadata.doc_id == "map-reduce"))
     urls = _source_urls({c.metadata.doc_id for c in chunks if c.metadata.doc_id not in synthetic})
     seen_native = set()
-    packed_keys, packed_tables = set(), set()
-    positions = {key: f"part {n} of {len(f['passages'])} of the file" if len(f["passages"]) > 1 else "the whole file"
-                 for f in files.values() for n, key in enumerate(f["passages"], 1)}
+    packed_keys = set()
 
-    def position(c):
-        """Where a passage stands in a file that was read, so its edges are not taken for the file's."""
-        if not reading or c.original or c.metadata.figure_id or c.metadata.doc_id in synthetic:
-            return ""
-        return positions.get(repr(chunk_key(c)), "excerpt")
+    def excerpt(c):
+        """Says that a passage is part of a file, so its edges are not taken for the file's."""
+        return "excerpt" if search and not (c.original or c.metadata.figure_id or c.metadata.doc_id in synthetic) else ""
 
     def counted(c):
-        """The notices about whole files cover their passages, and neighbours are an extra."""
-        return not (c.beside or c.metadata.doc_id in synthetic or c.metadata.doc_id in files or c.metadata.doc_id in set_aside)
+        """The notes cover the passages they were made from. Neighbours, and passages in which the check
+        found nothing for the answer, are an extra."""
+        return not (c.beside or c.unsure or c.metadata.doc_id in synthetic or repr(chunk_key(c)) in in_notes)
     for c in chunks:
         m = c.metadata
         if not c.text.strip():
@@ -886,7 +865,7 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
         kind = source_kind(c)
         locations = [page_label(m.page, m.page_end),
                      m.section_title or "", f"slide {m.slide}" if m.slide is not None else "",
-                     m.source_locator or "", position(c)]
+                     m.source_locator or "", excerpt(c)]
         label = f"[{eid}] Source: {m.filename} ({kind}); " + "; ".join(x for x in locations if x)
         if m.figure_id:
             label += "; source diagram"
@@ -922,7 +901,6 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             continue
         parts.append(part)
         packed_keys.add(repr(chunk_key(c)))
-        packed_tables.add((m.doc_id, c.original))
         if native_text is not None:
             seen_native.add(figure_key)
         used += required
@@ -964,15 +942,8 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
                                  "so it may be incomplete. Ask about a smaller part of the table to see the rest.")
     if derived_omitted:
         pack.warnings.append("Supplemental generated context was limited to prioritize original source passages.")
-    if reading:
-        included = {doc_id for doc_id, f in files.items() if packed_keys.issuperset(f["passages"])
-                    and all((doc_id, table) in packed_tables for table in f["tables"])}
-        for doc_id in set_aside:
-            text = [repr(chunk_key(c)) for c in all_chunks if c.whole and c.metadata.doc_id == doc_id]
-            if text and packed_keys.issuperset(text):
-                included.add(doc_id)
-        pack.reading = record(reading, included)
-        pack.warnings += notices(reading, included)
+    if not packed_keys.issuperset(in_notes):
+        pack.warnings.append(summarized(len(in_notes), search["names"]))
     if notes_left_out and NOTES_CUT not in pack.warnings:
         pack.warnings.append(NOTES_CUT)
     if omitted:

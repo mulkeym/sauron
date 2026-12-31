@@ -2,6 +2,8 @@
 
 A document is cut into passages by length, so a list can go on in the next one.
 """
+import re
+
 import pytest
 
 from src.agent import synthesizer
@@ -13,10 +15,15 @@ QUESTION = "How are pumps replaced?"
 STEPS = ["Pumps are replaced in this order:", "First drain the housing.", "Then undo the bolts.", "The desk is staffed all day."]
 
 
-def add(library, texts, tier="small", first=0, doc_id="guide", **where):
+def add(library, texts, tier="medium", first=0, doc_id="guide", **where):
     library.store.upsert(texts, embed(texts), [ChunkMetadata(
         doc_id=doc_id, filename=f"{doc_id}.pdf", doc_type="pdf", chunk_index=first + i, start_char=i, acl_groups=["team"],
         chunk_size_tier=tier, **{"page": 1, "page_end": 1, **where}) for i in range(len(texts))])
+
+
+def about_pumps(user_prompt, **k):
+    """The model's choice: the passages that say something about replacing pumps."""
+    return ", ".join(re.findall(r"\[Passage (\d+)\]\n(?:.*\n)?.*[Pp]umps are replaced", user_prompt)) or "NONE"
 
 
 def given(pack):
@@ -25,10 +32,11 @@ def given(pack):
 
 @pytest.fixture
 def only_best(library, monkeypatch):  # noqa: F811
-    """Each search finds just the one passage that fits best."""
+    """Each search finds just the one passage that fits best, and only those about replacing pumps are useful."""
     search = library.store.hybrid_search
     monkeypatch.setattr(library.store, "hybrid_search", lambda **k: search(**{**k, "top_k": 1}))
     monkeypatch.setattr(library.store, "hybrid_search_reranked", lambda **k: search(**{**k, "top_k": 1}))
+    monkeypatch.setattr("src.agent.strategies.search.generate", about_pumps)
     return library
 
 
@@ -37,7 +45,7 @@ async def test_a_part_of_the_question_gets_the_rest_of_the_list(only_best):
     add(only_best, ["Pumps, page 3", "Lunch is at noon.", *STEPS])
     pack = await only_best.ask("Tell me about maintenance", parts=[QUESTION])
     assert given(pack)[0] == STEPS[0], "the passage that was found comes first"
-    assert set(given(pack)) == {"Lunch is at noon.", *STEPS[:3]}
+    assert set(given(pack)) == {"Pumps, page 3", "Lunch is at noon.", *STEPS[:3]}, "two before and two after"
 
 
 @pytest.mark.parametrize("tier, after", [("small", 2), ("medium", 1)])
@@ -62,17 +70,17 @@ async def test_the_pieces_of_a_large_drawing_bring_their_neighbours(only_best):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tier", ["small", "medium"])
-async def test_a_description_is_not_the_neighbour_of_the_last_page(only_best, tier):
+async def test_a_description_is_not_the_neighbour_of_the_last_page(only_best):
     """Descriptions follow the text, and pictures follow the descriptions, but none of them goes on where it ends."""
-    add(only_best, ["The desk is staffed.", STEPS[0]], tier, page=8, page_end=9)
-    add(only_best, ["A photo of a skyline."], tier, 2)
-    add(only_best, ["A photo of a harbour."], tier, 3, content_type="figure", figure_id="f1", page=9)
+    add(only_best, ["The desk is staffed.", STEPS[0]], page=8, page_end=9)
+    add(only_best, ["A photo of a skyline."], first=2)
+    add(only_best, ["A photo of a harbour."], first=3, content_type="figure", figure_id="f1", page=9)
     assert set(given(await only_best.ask(QUESTION, parts=[QUESTION + " "]))) == {"The desk is staffed.", STEPS[0]}
 
 
 @pytest.mark.asyncio
 async def test_neighbours_never_take_the_place_of_what_was_found(library, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("src.agent.strategies.search.generate", about_pumps)
     add(library, [f"Pumps are replaced, reason {n}. " + "x" * 400 if n % 3 == 0 else f"Lunch menu {n}. " + "y" * 400 for n in range(30)])
     search = library.store.hybrid_search
     monkeypatch.setattr(library.store, "hybrid_search", lambda **k: search(**{**k, "top_k": 10}))
@@ -82,9 +90,9 @@ async def test_neighbours_never_take_the_place_of_what_was_found(library, monkey
     assert [next((r for r in found if r in text), "") for text in given(pack)[:10]] == found
     assert len(given(pack)) == 30
 
-    monkeypatch.setattr(settings, "llm_max_context", 6200)
+    monkeypatch.setattr(settings, "llm_max_context", 7400)
     pack = await library.ask("Tell me about maintenance", parts=[QUESTION])
-    assert all(any(r in text for text in given(pack)) for r in found) and 10 < len(given(pack)) < 14
+    assert all(any(r in text for text in given(pack)) for r in found) and 10 < len(given(pack)) < 17
     assert not [w for w in pack.warnings if "excluded" in w], "what was found is all there"
 
 
@@ -114,7 +122,6 @@ async def test_what_was_found_stays_when_its_neighbours_cannot_be_read(only_best
     monkeypatch.setattr(only_best.store, "neighbours", unreadable)
     pack = await only_best.ask("Tell me about maintenance", parts=[QUESTION])
     assert STEPS[0] in given(pack) and STEPS[1] not in given(pack)
-    assert only_best.store.expand_window(["found"]) == ["found"]
 
 
 @pytest.mark.asyncio
@@ -125,7 +132,7 @@ async def test_documents_that_were_read_as_a_whole_need_no_neighbours(only_best)
     [found] = only_best.store.hybrid_search(vector=embed([QUESTION])[0], text_query=QUESTION, user_groups=["team"])
     summary = RetrievedChunk(text="Read in full.", score=1.0, metadata=ChunkMetadata(
         doc_id="map-reduce", filename="guide.pdf", doc_type="synthesis", chunk_index=0, start_char=0, acl_groups=["team"]))
-    assert [c.text for c in await _neighbours({"question": QUESTION, "retrieved_chunks": [found]}, only_best.store)] == STEPS[1:3]
+    assert [c.text for c in await _neighbours({"question": QUESTION, "retrieved_chunks": [found]}, only_best.store)] == [STEPS[1]]
     assert await _neighbours({"question": QUESTION, "retrieved_chunks": [found, summary]}, only_best.store) == []
 
 

@@ -785,8 +785,6 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
             # Build graph WITHOUT synthesize — we'll stream that separately
             from src.agent.classifier import classify_query
-            from src.agent.strategies.lookup import retrieve_lookup
-            from src.agent.strategies.sweep import retrieve_sweep
             from src.agent.strategies.analytical import retrieve_analytical
             from src.agent.strategies.cross_reference import retrieve_cross_reference
             from src.agent.state import QueryType
@@ -949,7 +947,6 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                 metrics.docs_discovered = len(all_doc_ids)
 
                 metrics.docs_relevant = len(final_state.get("relevant_doc_ids") or [])
-                metrics.docs_map_read = len(final_state.get("read_in_full") or [])
 
                 # Extract step timings
                 for s in steps_data:
@@ -970,32 +967,16 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
                 cited_ids = [c.doc_id for c in citations]
 
-                doc_fn_map = {did: f["name"] for did, f in (final_state.get("reading") or {}).get("files", {}).items()}
-                doc_fn_map.update({c.metadata.doc_id: c.metadata.filename for c in chunks
-                                   if c.metadata.doc_id not in SYNTHETIC_IDS})
-
-                # A document is only irrelevant if all of it was read and nothing was found.
-                mr_relevant_ids = list(final_state.get("relevant_doc_ids") or [])
-                mr_irrelevant_ids = [did for did in final_state.get("read_in_full") or [] if did not in mr_relevant_ids]
-                if mr_relevant_ids or mr_irrelevant_ids:
-                    import logging as _fb_log
-                    _fb_log.getLogger(__name__).info(
-                        f"Feedback: {len(mr_relevant_ids)} relevant, {len(mr_irrelevant_ids)} irrelevant, {len(cited_ids)} cited"
-                    )
-
-                # Don't log irrelevant docs as cited — they appear in citations
-                # from sweep raw chunks but MAP determined they're irrelevant
-                irrelevant_set = set(mr_irrelevant_ids)
-                clean_cited_ids = [did for did in cited_ids if did not in irrelevant_set]
-
+                doc_fn_map = {c.metadata.doc_id: c.metadata.filename for c in chunks
+                              if c.metadata.doc_id not in SYNTHETIC_IDS}
                 await log_feedback(
                     query_text=question,
                     query_vector=query_vector,
                     query_type=query_type,
                     user_groups=user_groups,
-                    cited_doc_ids=clean_cited_ids,
-                    relevant_doc_ids=mr_relevant_ids,
-                    irrelevant_doc_ids=mr_irrelevant_ids,
+                    cited_doc_ids=cited_ids,
+                    relevant_doc_ids=list(final_state.get("relevant_doc_ids") or []),
+                    irrelevant_doc_ids=[],  # a passage that doesn't fit says nothing about the rest of its document
                     doc_filenames=doc_fn_map,
                 )
             except Exception:
@@ -1009,7 +990,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                     query_type=query_type,
                     strategy_used=query_type,
                     docs_discovered=len({c.metadata.doc_id for c in chunks if c.metadata.doc_id not in {"map-reduce", "knowledge-graph", "metadata-context"}}),
-                    docs_relevant=len(mr_relevant_ids) if mr_relevant_ids else 0,
+                    docs_relevant=len(final_state.get("relevant_doc_ids") or []),
                     docs_cited=len(citations),
                     answer_length=len(answer),
                     total_time_seconds=round(total_time, 2),
@@ -1022,13 +1003,13 @@ async def playground_start(request: Request, question: str = Form(""), play_user
             _playground_jobs[query_id] = {"step": "error", "result_html": "", "error": f"{e}\n{traceback.format_exc()}"}
             span.failed(e)
         except asyncio.CancelledError:  # Only the overall deadline ends it early.
-            span.failed(TimeoutError(f"Stopped after {settings.async_query_timeout_seconds} seconds"))
+            span.failed(TimeoutError(f"Stopped after {settings.answer_time_limit} seconds"))
             raise
         finally:
             _session_cm.__exit__(None, None, None)
             await recording.aclose()
 
-    asyncio.create_task(_run_playground_with_deadline(query_id, run_query(), settings.async_query_timeout_seconds))
+    asyncio.create_task(_run_playground_with_deadline(query_id, run_query(), settings.answer_time_limit))
     return JSONResponse({"query_id": query_id})
 
 

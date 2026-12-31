@@ -65,7 +65,7 @@ class _Reply:
 
 
 def _count(number: int, thing: str) -> str:
-    return f"{number} {thing}" + ("" if number == 1 else "s")
+    return f"{number:,} {thing}" + ("" if number == 1 else "s")
 
 
 def _understood(typed: str, asked: Asked) -> str:
@@ -100,13 +100,16 @@ class _Progress:
             return self._note(safe(_understood(**detail)))
         if name == "classify.done":
             return [_status("Searching your documents")]
+        if name == "checked":
+            fit = f"{detail['useful']:,} {'fits' if detail['useful'] == 1 else 'fit'} your question"
+            return [_status(f"Checked {_count(detail['checked'], 'passage')}, {fit}")]
         if name == "reading":
             now = time.monotonic()
             if now - self.reading_shown < READING_SECONDS:
                 return []
             self.reading_shown = now
             done = f", {detail['done']} of {detail['total']} parts done" if detail["done"] else ""
-            return [_status("Reading your documents in full" + done)]
+            return [_status("Summarizing what was found" + done)]
         if name == "found":
             names, passages = detail["documents"], _count(detail["passages"], "passage")
             if not names:

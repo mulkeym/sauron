@@ -144,8 +144,8 @@ class Settings(BaseSettings):
     max_parallel_async_query: int = 3  # concurrent async query worker slots
     async_query_ttl_seconds: int = 3600  # how long finished async jobs are retained
     max_async_query_jobs: int = 100  # cap on tracked async jobs (reject new submits past this)
-    async_query_timeout_seconds: int = 600  # per-job ceiling so a wedged query can't hold a slot forever
-    llm_concurrency: int = 4  # concurrent LLM calls (map-reduce, entity extraction, pictures and tables of a file)
+    async_query_timeout_seconds: int = 600  # for everything but the search, see answer_time_limit
+    llm_concurrency: int = 4  # concurrent LLM calls (checking and summarizing passages, entity extraction, pictures and tables of a file)
 
     # Knowledge graph (LightRAG) extract tuning
     # Smaller chunks = more extract LLM calls (slower, sometimes better for tiny models).
@@ -349,6 +349,14 @@ class Settings(BaseSettings):
     figure_page_render_dpi_scale: float = 1.5  # pypdfium2 render scale (~108 dpi at 1.5)
     figure_render_text_sparse_pages: bool = True  # full-page render when page text is sparse
     figure_sparse_text_chars: int = 40  # below this, treat page as image-heavy
+
+    @property
+    def answer_time_limit(self) -> int | None:
+        """Seconds for a whole answer where somebody has to give up at some point: the search has a limit
+        of its own, which must not be cut short. None if there is no limit."""
+        if not self.search_time_limit_seconds or not self.async_query_timeout_seconds:
+            return None
+        return self.search_time_limit_seconds + self.async_query_timeout_seconds
 
     @property
     def api_key_list(self) -> list[str]:

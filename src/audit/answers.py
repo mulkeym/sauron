@@ -22,7 +22,8 @@ _GAPS = [(code, re.compile(pattern)) for code, pattern in (
     ("quotes_left_out", r"\d+ quotations? or commands? (?:was|were) left out"),
     ("rows_left_out", r"Only the first \d+ of the \d+ table rows|The table query stopped at \d+ rows"
                       r"|Only the \d+ rows? that match(?:es)? the question best"),
-    ("documents_unread", r"Not everything was read|\d+ of \d+ documents were not looked at"
+    ("search_stopped", r"The search stopped at its time limit"),
+    ("documents_unread", r"Not everything was read|\d+ of the \d+ passages found didn't fit"
                          r"|The summaries of the files were too long to use in full"),
     ("parts_left_out", r"The question has \d+ parts, and only the first"),
     ("search_failed", r"The knowledge graph could not be searched|The lookup in spreadsheet tables failed"

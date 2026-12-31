@@ -255,7 +255,7 @@ class Drawings:
         patch(synthesizer, '_source_urls', lambda ids: {})
         patch(query_scope, 'resolve_query_scope', AsyncMock(return_value=query_scope.QueryScope(('drawing', 'manual'), 'revision')))
         patch(graph_module, '_classify_node_factory', lambda registry: AsyncMock(return_value={'query_type': QueryType.LOOKUP}))
-        patch(graph_module, '_lookup_then_structured', AsyncMock(return_value={'retrieved_chunks': self.text}))
+        patch(graph_module, '_search_text_and_tables', AsyncMock(return_value={'retrieved_chunks': self.text}))
         patch(stored_tables, 'add_stored_tables', AsyncMock())
         patch(graph_sources, 'retrieve_graph_sources', AsyncMock(return_value=self.recovered))
         vectors = SimpleNamespace(fit=self.fit, rerank_chunks=lambda *a, **k: None, neighbours=lambda chunks: [])

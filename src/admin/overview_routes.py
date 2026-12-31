@@ -28,7 +28,7 @@ RESULTS = {  # As a label, in full, and what it means
     statistics.OLDER: ("Not recorded", "Not recorded", "Asked before Sauron recorded results"),
     statistics.TOOL: ("Tool call", "Tool call", "An agent used a tool. It answers no question by itself"),
 }
-STEPS = {"searching": "Searching the documents", "reading": "Reading long documents", "writing": "Writing", "checking": "Checking quotations"}
+STEPS = {"searching": "Searching the documents", "reading": "Checking what was found", "writing": "Writing", "checking": "Checking quotations"}
 
 
 def _admin():

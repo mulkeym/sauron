@@ -31,7 +31,8 @@ KINDS = {
 REASONS = {
     "quotes_left_out": ("A quotation wasn't found in its document and was left out", "The rest of the answer was kept."),
     "rows_left_out": ("Not all rows of a table are in the answer", "A question about fewer rows gets them all."),
-    "documents_unread": ("Not every document was read to the end", "A narrower question needs less reading."),
+    "search_stopped": ("The search reached its time limit", "The limit is under Settings, Models. 0 sets none."),
+    "documents_unread": ("Not everything that was found is in the answer", "A narrower question leaves more room."),
     "parts_left_out": ("The question had more parts than Sauron searches for", "An answer profile sets how many parts get a search."),
     "search_failed": ("A search in tables, diagrams or the knowledge graph failed", "The log of the server says why."),
     "kind_unknown": ("Sauron couldn't tell what kind of question it was", "Only the best matching passages were used."),

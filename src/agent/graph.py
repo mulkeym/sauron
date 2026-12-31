@@ -4,9 +4,7 @@ from langgraph.graph import StateGraph, END
 from src.agent.state import AgentState, QueryType, accumulate, chunk_key
 from src.agent.classifier import _classify_node_factory
 from src.agent.synthesizer import synthesize_answer
-from src.agent.strategies.lookup import retrieve_lookup
-from src.agent.strategies.sweep import retrieve_sweep
-from src.agent.strategies.map_reduce import retrieve_map_reduce
+from src.agent.strategies import search
 from src.agent.strategies.analytical import retrieve_analytical
 from src.agent.strategies.structured import retrieve_structured
 from src.agent.strategies.cross_reference import retrieve_cross_reference
@@ -48,9 +46,8 @@ def _rerank_merge(state, vector_store) -> dict:
     if not settings.rerank_final_enabled:
         return {}
     # Scores end up relative to the best one, so a stored table would lower those of the page text.
-    # Files passed on as a whole aren't put in order by them.
-    chunks = [c for c in state.get("retrieved_chunks", [])
-              if not getattr(c, "original", None) and not getattr(c, "whole", False)]
+    # What stands beside a passage came along for its place, not for how well it fits.
+    chunks = [c for c in state.get("retrieved_chunks", []) if not getattr(c, "original", None) and not getattr(c, "beside", False)]
     if not chunks:
         return {}
     boosts = state.get("feedback_boosts", {}) or {}
@@ -66,7 +63,7 @@ def _rerank_merge(state, vector_store) -> dict:
 
 async def _neighbours(state, vector_store) -> list:
     """The passages right before and after those the answer will be based on, because a list
-    can go on there. Documents that were read as a whole need none. They are not ranked
+    can go on there. Where notes were made there is no room for more. They are not ranked
     with the others, and what was found stays if they can't be read."""
     import asyncio
     import logging
@@ -74,30 +71,30 @@ async def _neighbours(state, vector_store) -> list:
     chunks = state.get("retrieved_chunks", [])
     if any(c.metadata.doc_id == "map-reduce" for c in chunks):
         return []
+    known = {chunk_key(c) for c in chunks}
+    chunks = [c for c in chunks if not c.beside and not c.unsure]
     try:
-        return list(await asyncio.to_thread(vector_store.neighbours, _filter_relevant_chunks(chunks, state.get("question", ""))))
+        beside = await asyncio.to_thread(vector_store.neighbours, _filter_relevant_chunks(chunks, state.get("question", "")))
+        return [c for c in beside if chunk_key(c) not in known]
     except Exception:
         logging.getLogger("retrieval").exception("The passages beside those found could not be read")
         return []
 
 
-async def _lookup_then_structured(retry_state, vector_store, schema_registry) -> dict:
-    """LOOKUP retrieval plus a capability-aware escalation. LOOKUP never queries
-    structured tables, so if no SQL was produced and a registered table is relevant
-    to the question, also run the gated SQL path (retrieve_structured) and merge its
-    results. The relevance gate inside retrieve_structured IS the capability check;
-    it uses the original question and carries domain hints. retrieve_structured
-    returns {} (no-op) when no table is relevant, so plain lookups are unchanged."""
+async def _search_text_and_tables(state, vector_store, schema_registry) -> dict:
+    """Search the documents, and query the registered tables if one fits the question.
+
+    ``retrieve_structured`` decides that itself and returns {} if none does."""
     import asyncio
-    result = await asyncio.to_thread(retrieve_lookup, retry_state, vector_store=vector_store)
-    if structured_enabled(retry_state) and not result.get("sql_results"):
-        struct = await retrieve_structured(retry_state, vector_store, schema_registry)
-        if struct.get("sql_results"):
-            result["sql_results"] = struct["sql_results"]
-            result["structured_trace"] = struct.get("structured_trace")
-            result.setdefault("retrieved_chunks", []).extend(struct.get("retrieved_chunks", []))
-        if struct.get("warnings"):
-            result["warnings"] = result.get("warnings", []) + struct["warnings"]
+    result, tables = await asyncio.gather(
+        search.retrieve(state, vector_store),
+        retrieve_structured(state, vector_store, schema_registry) if structured_enabled(state) else asyncio.sleep(0, result={}))
+    for name in ("sql_results", "structured_trace"):
+        if tables.get(name):
+            result[name] = tables[name]
+    known = {chunk_key(c) for c in result["retrieved_chunks"]}
+    result["retrieved_chunks"] += [c for c in tables.get("retrieved_chunks", []) if chunk_key(c) not in known]
+    result["warnings"] = result["warnings"] + tables.get("warnings", [])
     return result
 
 
@@ -182,90 +179,6 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
         if query_type in (QueryType.PROCEDURE, QueryType.TROUBLESHOOTING):
             from src.agent.strategies.technical import retrieve_technical
             result = await retrieve_technical(retry_state, vector_store, str(query_type))
-        elif query_type == QueryType.LOOKUP:
-            result = await _lookup_then_structured(retry_state, vector_store, schema_registry)
-        elif query_type == QueryType.SWEEP:
-            # Run both sweep (raw chunks) and map-reduce (per-doc extraction), merge results
-            import asyncio as _asyncio
-            sweep_result, mr_result, struct_result = await _asyncio.gather(
-                retrieve_sweep(retry_state, vector_store=vector_store),
-                retrieve_map_reduce(retry_state, vector_store=vector_store, schema_registry=schema_registry),
-                retrieve_structured(retry_state, vector_store=vector_store, schema_registry=schema_registry)
-                if structured_enabled(retry_state) else _asyncio.sleep(0, result={}),
-            )
-            # Merge: map-reduce synthetic chunk + sweep raw chunks (deduplicated). A file that was
-            # read to the end and has nothing on the question would only take the others' place.
-            from src.agent.reading_record import without_findings
-            merged_chunks = mr_result.get("retrieved_chunks", [])
-            seen_keys = {chunk_key(c) for c in merged_chunks}
-            reading = mr_result.get("reading") or {}
-            nothing = without_findings(reading)
-            for c in sweep_result.get("retrieved_chunks", []):
-                key = chunk_key(c)
-                if key not in seen_keys and c.metadata.doc_id not in nothing:
-                    c.whole = bool(reading)
-                    merged_chunks.append(c)
-                    seen_keys.add(key)
-            for c in struct_result.get("retrieved_chunks", []):
-                key = chunk_key(c)
-                if key not in seen_keys:
-                    merged_chunks.append(c)
-                    seen_keys.add(key)
-            # Stamp map-reduce's normalized relevance onto the raw chunks so the
-            # playground and citations show a meaningful score instead of the
-            # 0.0 that fetched-by-doc-id chunks carry.
-            doc_relevance = mr_result.get("doc_relevance", {})
-            if doc_relevance:
-                SYNTHETIC_IDS = {"map-reduce", "knowledge-graph", "metadata-context"}
-                for c in merged_chunks:
-                    did = c.metadata.doc_id
-                    if did not in SYNTHETIC_IDS and did in doc_relevance:
-                        c.score = doc_relevance[did]
-            retrieve_logger.info(f"Sweep+MapReduce merged: {len(merged_chunks)} total chunks")
-            result = {"retrieved_chunks": merged_chunks, "retrieval_attempts": retry_state.get("retrieval_attempts", 0) + 1}
-            if struct_result.get("sql_results"):
-                result["sql_results"] = struct_result["sql_results"]
-            if struct_result.get("structured_trace"):
-                result["structured_trace"] = struct_result["structured_trace"]
-            if mr_result.get("feedback_boosts"):
-                result["feedback_boosts"] = mr_result["feedback_boosts"]
-            result["technical_context_keys"] = mr_result.get("technical_context_keys", [])
-            result["read_in_full"] = mr_result.get("read_in_full", [])
-            result["relevant_doc_ids"] = mr_result.get("relevant_doc_ids", [])
-            result["reading"] = reading
-            result["warnings"] = mr_result.get("warnings", []) + struct_result.get("warnings", [])
-            # Add lightweight metadata context from documents not fully MAP'd
-            try:
-                from src.api.routes_ingest import get_metadata_store
-                _ms = get_metadata_store()
-                sweep_doc_ids = {c.metadata.doc_id for c in sweep_result.get("retrieved_chunks", [])}
-                extra_doc_ids = sweep_doc_ids - set(result["read_in_full"])
-                if extra_doc_ids:
-                    meta_parts = []
-                    for did in list(extra_doc_ids)[:20]:
-                        doc_rec = await _ms.get_document(did)
-                        if doc_rec and getattr(doc_rec, 'metadata_tags', None):
-                            meta = doc_rec.metadata_tags
-                            parts = []
-                            for field in ["entities", "organizations", "amounts", "identifiers", "topics"]:
-                                vals = meta.get(field, [])
-                                if vals:
-                                    parts.append(f"{field}: {', '.join(vals[:5])}")
-                            if parts:
-                                meta_parts.append(f"[{doc_rec.filename}]: {'; '.join(parts)}")
-                    if meta_parts:
-                        meta_chunk = RetrievedChunk(
-                            text=f"Additional document metadata ({len(meta_parts)} docs not fully analyzed):\n" + "\n".join(meta_parts),
-                            score=0.3,
-                            metadata=ChunkMetadata(
-                                doc_id="metadata-context", filename="metadata_context",
-                                doc_type="metadata", chunk_index=0, start_char=0, acl_groups=["ALL"],
-                            ),
-                        )
-                        merged_chunks.append(meta_chunk)
-                        retrieve_logger.info(f"Added metadata context from {len(meta_parts)} additional documents")
-            except Exception as e:
-                retrieve_logger.debug(f"Metadata context enrichment skipped: {e}")
         elif query_type == QueryType.ANALYTICAL:
             result = await retrieve_analytical(retry_state, vector_store=vector_store, schema_registry=schema_registry)
         elif query_type == QueryType.METADATA:
@@ -273,17 +186,15 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             result = await retrieve_metadata_catalog(retry_state, metadata_store=metadata_store)
         elif query_type == QueryType.CROSS_REFERENCE:
             result = await retrieve_cross_reference(retry_state, vector_store=vector_store, schema_registry=schema_registry)
-        elif query_type == QueryType.TEMPORAL:
-            result = await _lookup_then_structured(retry_state, vector_store, schema_registry)
         else:
-            result = await _lookup_then_structured(retry_state, vector_store, schema_registry)
+            result = await _search_text_and_tables(retry_state, vector_store, schema_registry)
 
         # Sub-task decomposition: run additional searches for each sub-task IN PARALLEL.
-        # Skipped for METADATA: catalog answers come entirely from the catalog SQL, so
-        # content vector chunks would only add noise/citations.
+        # Skipped if the documents were searched, which covers the sub-tasks, and for METADATA: catalog
+        # answers come entirely from the catalog SQL, so content vector chunks would only add noise/citations.
         sub_tasks = state.get("sub_tasks", [])
         unique_tasks = [t for t in sub_tasks if t != state["question"]] if sub_tasks else []
-        if unique_tasks and query_type not in (QueryType.METADATA, QueryType.PROCEDURE, QueryType.TROUBLESHOOTING):
+        if unique_tasks and query_type != QueryType.METADATA and "search" not in result:
             from src.ingestion.embedder import embed_texts
             import asyncio
 

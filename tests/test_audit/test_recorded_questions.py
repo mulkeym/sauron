@@ -9,7 +9,7 @@ import pytest_asyncio
 from starlette.requests import Request
 
 from src.agent import synthesizer
-from src.agent.strategies import map_reduce
+from src.agent.strategies import search
 from src.audit.activity import query_activity_span
 from src.db.metadata import MetadataStore
 from src.generation import rag_chain
@@ -100,22 +100,23 @@ async def test_writing_and_checking_are_steps_of_their_own(store, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_reading_long_documents_is_a_step_of_its_own(store, monkeypatch):
+async def test_checking_what_was_found_is_a_step_of_its_own(store, monkeypatch):
     now = [0.0]
     monkeypatch.setattr("src.audit.answers.time.monotonic", lambda: now[0])
 
     def generate(**_):
         now[0] += 7
-        return "Two uplinks."
-    monkeypatch.setattr(map_reduce, "generate", generate)
-    monkeypatch.setattr(map_reduce, "embed_query", lambda q: [1.0, 0.1])
-    monkeypatch.setattr(map_reduce, "get_feedback_boosts", AsyncMock(return_value={}))
-    monkeypatch.setattr(map_reduce, "find_documents", lambda *a, **k: [chunk("Two uplinks.", chunk_size_tier="large")])
-    vectors = MagicMock()
-    vectors.get_chunks_by_doc.return_value = [chunk("Two uplinks.", chunk_size_tier="large")]
+        return "1"
+    monkeypatch.setattr(search, "generate", generate)
+    monkeypatch.setattr(search, "embed_queries", lambda texts: [[1.0, 0.1]])
+    monkeypatch.setattr(search, "get_feedback_boosts", AsyncMock(return_value={}))
+    monkeypatch.setattr("src.retrieval.prf.expand_query_with_prf", AsyncMock(side_effect=lambda q, v, *a: (q, v)))
+    vectors = MagicMock(fit=lambda question, texts: [0.9])
+    vectors.hybrid_search.return_value = [chunk("Two uplinks.")]
+    vectors.neighbours.return_value = []
     async with query_activity_span(source="rest", tool="query", query_text=QUESTION, store=store):
         now[0] += 3
-        await map_reduce.retrieve_map_reduce({"question": QUESTION, "user_groups": ["g"]}, vector_store=vectors)
+        await search.retrieve({"question": QUESTION, "user_groups": ["g"]}, vectors)
         now[0] += 1
     assert (await last(store)).steps == {"searching": 4.0, "reading": 7.0}
 
@@ -218,7 +219,8 @@ async def played(monkeypatch, store, *, mode="full", limit=5, learn=None, **grap
     monkeypatch.setattr(routes, "get_metadata_store", lambda: store)
     monkeypatch.setattr(routes, "get_vector_store", MagicMock())
     monkeypatch.setattr(routes, "get_schema_registry", MagicMock())
-    monkeypatch.setattr(routes.settings, "async_query_timeout_seconds", limit)
+    monkeypatch.setattr(routes.settings, "async_query_timeout_seconds", limit / 2)
+    monkeypatch.setattr(routes.settings, "search_time_limit_seconds", limit / 2)
     before = asyncio.all_tasks()
     lookup = AsyncMock(return_value=SimpleNamespace(accepted=False, cached=None, query_vector=None, cache_time=0,
                                                     judge_time=0, judgment={}, scope_revision=""))

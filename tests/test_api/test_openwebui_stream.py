@@ -368,13 +368,20 @@ async def test_drafts_can_be_turned_off(query, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_reading_long_documents_shows_progress_without_a_flood(query, monkeypatch):
+async def test_checking_passages_shows_how_many_fit(query):
+    query.reports = [("checked", {"checked": 12, "useful": 1}), ("checked", {"checked": 1236, "useful": 90})]
+    seen = [s for s, _ in statuses(events((await post(stream=True)).text))]
+    assert "Checked 12 passages, 1 fits your question" in seen and "Checked 1,236 passages, 90 fit your question" in seen
+
+
+@pytest.mark.asyncio
+async def test_summarizing_shows_progress_without_a_flood(query, monkeypatch):
     query.reports = [("reading", {"document": "a.pdf" if done else "", "done": done, "total": 40}) for done in range(41)]
     seen = [s for s, _ in statuses(events((await post(stream=True)).text))]
-    assert [s for s in seen if "in full" in s] == ["Reading your documents in full"]
+    assert [s for s in seen if "Summarizing" in s] == ["Summarizing what was found"]
     monkeypatch.setattr(stream, "READING_SECONDS", 0)
     seen = [s for s, _ in statuses(events((await post(stream=True)).text))]
-    assert "Reading your documents in full, 17 of 40 parts done" in seen
+    assert "Summarizing what was found, 17 of 40 parts done" in seen
 
 
 @pytest.mark.asyncio

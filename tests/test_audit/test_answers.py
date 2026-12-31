@@ -49,7 +49,8 @@ async def test_the_result_is_what_the_answer_really_was(store, made, result, rea
     ("1 quotation or command was left out of this answer, because it was not found word for word.", "quotes_left_out"),
     ("Only the first 40 of the 90 table rows found fit into this answer, so it may be incomplete.", "rows_left_out"),
     ("The table query stopped at 50 rows, so there may be more.", "rows_left_out"),
-    ("4 of 9 documents were not looked at, because the others matched the question better.", "documents_unread"),
+    ("The search stopped at its time limit of 15 min, so this answer may be incomplete. By then, 36 of the 120 passages found were checked.", "search_stopped"),
+    ("12 of the 30 passages found didn't fit, so this answer may be incomplete. A narrower question leaves more room.", "documents_unread"),
     ("The summaries of the files were too long to use in full, so this answer may be incomplete.", "documents_unread"),
     ("The question has 7 parts, and only the first 4 got a search of their own, so this answer may be incomplete.", "parts_left_out"),
     ("The type of question could not be determined, so only the best matching passages were used.", "kind_unknown"),
@@ -78,7 +79,6 @@ async def test_the_gaps_are_known_by_the_words_the_pipeline_really_uses(store):
 
 
 @pytest.mark.parametrize("note", [
-    "12 of the 30 passages found didn't fit, so this answer may be incomplete. A narrower question leaves more room.",
     "Supplemental generated context was limited to prioritize original source passages.",
     "Mermaid component view: network connections and arrow direction are not reconstructed.",
 ])

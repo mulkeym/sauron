@@ -77,7 +77,7 @@ async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
         db = lancedb.connect(settings.lancedb_path)
         if settings.lancedb_table_name in db.table_names():
             index_revision = db.open_table(settings.lancedb_table_name).version
-    from src.agent.synthesizer import get_system_prompt, USER_PROMPT_TEMPLATE, FORMAT_REPAIR, QUOTE_REPAIR, UNREAD_RULE, READING_RULE
+    from src.agent.synthesizer import get_system_prompt, USER_PROMPT_TEMPLATE, FORMAT_REPAIR, QUOTE_REPAIR, UNREAD_RULE, SEARCH_RULE
     from src.agent.classifier import get_classification_prompt
     from src.agent.profiles import AnswerProfile
     from src.agent.strategies.technical import GUIDANCE
@@ -94,7 +94,7 @@ async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
         "dataset_id": dataset_id, "mode": mode,
         "index_revision": index_revision,
         "settings": settings.model_dump(),
-        "prompts": [get_system_prompt(answer_profile), USER_PROMPT_TEMPLATE, GUIDANCE, FORMAT_REPAIR, QUOTE_REPAIR, UNREAD_RULE, READING_RULE,
+        "prompts": [get_system_prompt(answer_profile), USER_PROMPT_TEMPLATE, GUIDANCE, FORMAT_REPAIR, QUOTE_REPAIR, UNREAD_RULE, SEARCH_RULE,
                     get_classification_prompt(AnswerProfile.model_validate(answer_profile["config"]) if answer_profile else None)],
         "answer_profile": answer_profile,
     }

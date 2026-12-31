@@ -165,11 +165,16 @@ def embed_texts(
 
 
 def embed_query(query: str) -> list[float]:
+    return embed_queries([query])[0]
+
+
+def embed_queries(queries: list[str]) -> list[list[float]]:
     from src.retrieval import index_model, services
     index_model.require_ready()
-    vector = embed_texts([query], mode="query")[0]
-    if settings.embedding_mode == "api" and settings.embedding_dimension not in (0, len(vector)):
-        raise services.NotAvailable(
-            f"The embedding service now returns {len(vector)} numbers for a text, but the documents were stored with "
-            f"{settings.embedding_dimension}. The administrator has to restart Sauron, so that it can adapt.")
-    return vector
+    vectors = embed_texts(queries, mode="query")
+    for vector in vectors:
+        if settings.embedding_mode == "api" and settings.embedding_dimension not in (0, len(vector)):
+            raise services.NotAvailable(
+                f"The embedding service now returns {len(vector)} numbers for a text, but the documents were stored with "
+                f"{settings.embedding_dimension}. The administrator has to restart Sauron, so that it can adapt.")
+    return vectors

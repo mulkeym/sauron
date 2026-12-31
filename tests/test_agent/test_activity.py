@@ -7,7 +7,8 @@ from src.agent import quote_support, synthesizer
 from src.agent.profiles import AnswerProfile, snapshot
 from src.agent.synthesizer import EvidencePack, synthesize_answer
 from tests.test_agent.test_quote_support import citation
-from tests.test_agent.test_strategies.test_long_documents import QUESTION, document, library  # noqa: F401
+from tests.test_agent.test_strategies.test_notes import document, reading  # noqa: F401
+from tests.test_agent.test_strategies.test_search import library  # noqa: F401
 
 
 def recorder():
@@ -54,17 +55,16 @@ def test_without_a_watcher_the_model_is_asked_as_before(state, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_long_documents_report_each_section_read(library):  # noqa: F811
-    from src.agent.strategies import map_reduce
-    library.docs["guide"] = document("guide", 12)
+async def test_notes_report_each_section_read(reading):  # noqa: F811
+    reading.passages = document("guide", 24)
     seen, activity = recorder()
-    await map_reduce.retrieve_map_reduce(
-        {"question": QUESTION, "user_groups": ["ALL"], "activity": activity}, vector_store=library.store)
-    reading = [detail for name, detail in seen if name == "reading"]
-    total = reading[0]["total"]
+    await reading.run(activity=activity)
+    told = [detail for name, detail in seen if name == "reading"]
+    total = told[0]["total"]
     assert total > 1
-    assert [r["done"] for r in reading] == list(range(total + 1))
-    assert {r["document"] for r in reading[1:]} == {"guide.pdf"}
+    assert [r["done"] for r in told] == list(range(total + 1))
+    assert {r["document"] for r in told[1:]} == {"guide.pdf"}
+    assert [name for name, _ in seen].index("checked") < [name for name, _ in seen].index("reading")
 
 
 @pytest.mark.asyncio
