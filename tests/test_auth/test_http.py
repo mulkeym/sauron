@@ -47,7 +47,7 @@ def test_every_registered_endpoint_denies_anonymous_requests(client, headers):
                 yield route, prefix + getattr(route, "path", "")
 
     for route, path in endpoints(client.app.routes):
-        if path == "/admin/login" or path == "/admin/static":
+        if path in ("/admin/login", "/admin/static", "/favicon.ico"):
             continue
         path = re.sub(r"\{[^}]+\}", "1", path)
         for method in getattr(route, "methods", None) or {"GET", "POST", "DELETE"}:

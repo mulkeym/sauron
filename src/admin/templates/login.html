@@ -1,17 +1,19 @@
+{% import "macros.html" as ui %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in - Sauron</title>
-<link rel="icon" type="image/svg+xml" href="/admin/static/favicon.svg">
+{{ ui.tab_icon() }}
 <script src="/admin/static/theme.js"></script>
 <link rel="stylesheet" href="/admin/static/style.css">
 </head>
 <body class="message">
 <main>
-  <h1>Sauron</h1>
-  <p>Control panel</p>
+  <img src="/admin/static/eye.svg" alt="" width="96" height="96">
+  <h1>SAURON</h1>
+  <p>{{ ui.full_name() }}</p>
   <form method="post" action="/admin/login">
     {% if error %}<div class="note bad" role="alert">{{ error }}</div>{% endif %}
     <div class="f"><label for="username">User name</label><input type="text" id="username" name="username" autocomplete="username" autofocus required></div>

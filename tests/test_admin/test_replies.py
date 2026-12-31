@@ -13,7 +13,7 @@ import pytest
 
 from src.admin import routes
 from src.db.models import QueryFeedback, StrategyMemory
-from tests.test_admin.test_overview import panel, seen  # noqa: F401  (a fixture)
+from tests.test_admin.test_overview import panel, seen, smuggled_pictures  # noqa: F401  (a fixture)
 
 HOSTILE = '<img src=x onerror="alert(1)">'
 SHOWN = html.escape(HOSTILE, quote=False).split('"')[0]  # up to the quote, which can be written in two ways
@@ -21,7 +21,7 @@ SHOWN = html.escape(HOSTILE, quote=False).split('"')[0]  # up to the quote, whic
 
 def is_text(answer, times=1):
     assert answer.status_code == 200, answer.text
-    assert "<img" not in answer.text
+    assert not smuggled_pictures(answer.text)
     assert answer.text.count(SHOWN) >= times, answer.text
 
 
@@ -50,7 +50,7 @@ def test_a_category_can_be_edited_and_the_change_dropped(panel):
     is_text(row)
     assert "/admin/api/categories/site%20plans/edit" in row.text
     form = panel.get("/admin/api/categories/site%20plans/edit")
-    assert "<img" not in form.text and 'hx-post="/admin/api/categories/site%20plans/update"' in form.text
+    assert not smuggled_pictures(form.text) and 'hx-post="/admin/api/categories/site%20plans/update"' in form.text
     saved = panel.post("/admin/api/categories/site%20plans/update", data={"description": "Plans", "acl_groups": "ops", "routing_keywords": "a, b"})
     assert "Plans" in seen(saved.text) and "ops" in seen(saved.text) and "a, b" in seen(saved.text)
     assert panel.get("/admin/api/categories/missing/row").status_code == 404
@@ -134,7 +134,7 @@ def test_looking_for_the_same_names(panel, monkeypatch, state, words):
     vars(status).update(state)
     monkeypatch.setattr(reconciler, "_status", status)
     answer = panel.get("/admin/api/settings/reconcile-status")
-    assert words in seen(answer.text) and "<img" not in answer.text
+    assert words in seen(answer.text) and not smuggled_pictures(answer.text)
     assert ("every 2s" in answer.text) == bool(state.get("running"))  # it asks again only while there is something to wait for
 
 
@@ -190,7 +190,7 @@ def test_backups(panel, tmp_path, monkeypatch):
     assert "2.9 MB" in listed.text and f"/admin/api/backup/download/{name}" in listed.text and 'data-yes="Delete"' in listed.text
     assert "No backups yet" in panel.post(f"/admin/api/backup/delete/{name}").text
     wrong = panel.post("/admin/api/backup/restore", files={"backup_file": (HOSTILE, b"no archive")})
-    assert "status-err" in wrong.text and "<img" not in wrong.text
+    assert "status-err" in wrong.text and not smuggled_pictures(wrong.text)
     routes._backup_status.update(state="error", message=HOSTILE)
     is_text(panel.get("/admin/api/backup/status"))
     assert panel.get("/admin/api/backup/status").status_code == 204, "nothing new, so what was said before stays"
@@ -213,7 +213,7 @@ def _chunk(text, name, doc="d1", index=1, score=.8):
 ])
 def test_a_step_of_the_playground_shows_what_was_found_as_text(step, output, words):
     detail = routes._step_detail(step, output)
-    assert words in seen(detail) and "<img" not in detail
+    assert words in seen(detail) and not smuggled_pictures(detail)
     if "3 passages" in words:
         assert "Page 3" in detail and "noted" in detail
 

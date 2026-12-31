@@ -14,7 +14,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Sauron{% endblock %}</title>
-<link rel="icon" type="image/svg+xml" href="/admin/static/favicon.svg">
+{{ ui.tab_icon() }}
 <script src="/admin/static/theme.js"></script>
 <link rel="stylesheet" href="/admin/static/style.css">
 <script src="/admin/static/vendor/htmx.min.js" defer></script>
@@ -24,7 +24,7 @@
 <a class="skip" href="#page">Skip to the page</a>
 <div class="app">
 <div class="rail">
-  <strong class="brand">Sauron</strong>
+  <a class="brand" href="/admin/"><img src="/admin/static/eye.svg" alt="" width="40" height="40"><strong>SAURON</strong> {{ ui.full_name() }}</a>
   <nav aria-label="Pages">
   {% for title, items in menu %}
     {% if title %}<h2>{{ title }}</h2>{% endif %}
@@ -36,7 +36,7 @@
   <div class="who"><div><strong>{{ admin_name() if admin_name else "" }}</strong><a href="/admin/logout">Sign out</a></div>
     <button type="button" class="square" data-theme-switch aria-label="Light or dark" title="Light or dark">{{ ui.icon("light") }}</button></div>
 </div>
-<div class="small-nav"><label class="hide" for="small-menu">Page</label>
+<div class="small-nav"><img src="/admin/static/eye.svg" alt="Sauron" width="34" height="34"><label class="hide" for="small-menu">Page</label>
   <select id="small-menu" data-go autocomplete="off">
   {% for title, items in menu %}{% for href, name, _ in items %}<option value="{{ href }}"{% if is_here(href) %} selected{% endif %}>{{ name }}</option>{% endfor %}{% endfor %}
   <option value="/admin/logout">Sign out</option></select>

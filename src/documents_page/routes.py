@@ -32,7 +32,9 @@ from src.sources.storage import CHUNK_SIZE, OriginalStore
 
 COOKIE = "sauron_my_documents"
 STATIC = Path(__file__).parent / "static"
-FILES = {"page.css": "text/css", "page.js": "text/javascript", "theme.js": "text/javascript"}
+# The eye is the control panel's own file, so that both always show the same.
+ICONS = {"eye.svg": "image/svg+xml", "eye.png": "image/png"}
+FILES = {"page.css": "text/css", "page.js": "text/javascript", "theme.js": "text/javascript", **ICONS}
 TYPES = (".pdf .docx .pptx .xlsx .xlsm .xls .csv .tsv .vsdx .emf .txt .md .conf .cfg .ini .yaml .yml .json .xml .log .sh .bat .ps1 "
          ".py .html .htm").split()
 SHOTS = 4
@@ -121,11 +123,15 @@ async def page(request: Request):
     return FileResponse(STATIC / "page.html", media_type="text/html")
 
 
+def file_of(name: str) -> Path:
+    return (Path(__file__).parents[1] / "admin/static" if name in ICONS else STATIC) / name
+
+
 @router.get("/static/{name}")
 async def static(name: str):
     if name not in FILES:
         raise HTTPException(404)
-    return FileResponse(STATIC / name, media_type=FILES[name])
+    return FileResponse(file_of(name), media_type=FILES[name])
 
 
 # What a person may see

@@ -28,7 +28,7 @@ def same_origin(source: str, target: str) -> bool:
 class EndpointAuthenticationMiddleware:
     """Admin sessions are confined to /admin; service endpoints require keys.
 
-    Sign-in and read-only admin assets are public; one exact PNG link route
+    Sign-in, the icon for browser tabs and read-only admin assets are public; one exact PNG link route
     delegates authorization to its expiring-signature verifier, and the page
     "My documents" to the sessions that its one-time links open. CORS
     preflight responses are handled by the outer CORSMiddleware, which never
@@ -54,6 +54,9 @@ class EndpointAuthenticationMiddleware:
         import re
         if (scope["type"] == "http" and method in {"GET", "HEAD"}
                 and re.fullmatch(re.escape(LINK_PATH) + TOKEN_ROUTE_PATTERN, path)):
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "http" and path == "/favicon.ico" and method in {"GET", "HEAD"}:
             await self.app(scope, receive, send)
             return
         from src.documents_page import links as documents_page

@@ -51,6 +51,11 @@ def seen(html):
     return " ".join(re.sub(r"<[^>]+>", " ", html).split())
 
 
+def smuggled_pictures(html):
+    """Every picture tag that isn't the eye of the page itself."""
+    return re.findall(r'<img(?! src="/admin/static/eye\.svg\?v=[0-9a-f]{12}" alt="(?:Sauron)?" width="\d+" height="\d+">)[^>]*', html, re.I)
+
+
 def chart(html):
     return json.loads(re.search(r'<script type="application/json" id="chart">(.*?)</script>', html, re.S)[1])
 
@@ -193,7 +198,7 @@ def test_what_people_type_is_shown_as_text(panel):
     number = panel.add(query_text=HOSTILE, username=HOSTILE, result="no_answer", reason="nothing_found", notes=[HOSTILE], error=HOSTILE,
                        user_groups=[HOSTILE], sources=[{"name": HOSTILE, "pages": []}])
     for path in ("/admin/", "/admin/questions", f"/admin/api/questions/{number}", "/admin/questions?words=%22%3E%3Cimg%20src%3Dx%3E"):
-        assert "<img" not in panel.get(path).text, path
+        assert not smuggled_pictures(panel.get(path).text), path
     assert chart(panel.get("/admin/").text)["points"][0]["question"] == HOSTILE
 
 
