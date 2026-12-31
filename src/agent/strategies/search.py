@@ -47,6 +47,7 @@ class Found:
     vector: list[float] = field(default_factory=list)            # of the question
     useful: list[RetrievedChunk] = field(default_factory=list)   # best first
     unsure: list[RetrievedChunk] = field(default_factory=list)   # above the knee, but the model found nothing in them
+    unread: list[RetrievedChunk] = field(default_factory=list)   # above the knee, but there was no time to check them
     ranked: int = 0
     checked: int = 0
     unchecked: int = 0        # used without a check, because the model's reply was no use
@@ -120,7 +121,7 @@ async def _check_all(question, passages, at_least, until, found: Found, report) 
             unsure += [c for i, c in enumerate(batch) if i not in yes]
         report(found.checked, len(found.useful) + len(useful))
     if found.stopped:
-        unsure += passages[at:at_least]
+        found.unread += passages[at:at_least]
     above = {chunk_key(c) for c in passages[:at_least]}
     found.unsure += [c for c in unsure if chunk_key(c) in above]
     return useful
@@ -238,7 +239,9 @@ async def retrieve(state: AgentState, vector_store, *, may_summarize: bool = Tru
     if may_summarize and not found.stopped and sum(len(c.text) for c in useful) > NOTES_FROM * settings.llm_max_context:
         notes, useful, warnings = await make_notes(question, useful, until, activity)
     answers.step("searching")
-    unsure = [c.model_copy(update={"unsure": bool(useful)}) for c in found.unsure]
+    # A few of the best others come along, in case the model was wrong about them. More would only distract.
+    others = found.unread + found.unsure[:max(BATCH, len(useful))]
+    unsure = [c.model_copy(update={"unsure": bool(useful)}) for c in others]
     around = [] if notes else await asyncio.to_thread(_around, useful, state, vector_store, doc_ids)
     try:
         boosts = await get_feedback_boosts(found.vector, user_groups)

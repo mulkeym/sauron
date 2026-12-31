@@ -135,6 +135,14 @@ def test_a_question_that_mentions_a_diagram_keeps_every_document(monkeypatch):
     assert "drawn uplink" in context(chunks) and "FACT-north-001" in context(chunks)
 
 
+def test_the_overview_goes_before_passages_in_which_nothing_was_found(monkeypatch):
+    monkeypatch.setattr(settings, "llm_max_context", 6_000)
+    useful, overview = passage("a", 0, "FACT " * 100), passage("knowledge-graph", 0, "GRAPH " * 300)
+    unsure = [passage("a", i, "OTHER " * 300).model_copy(update={"unsure": True}) for i in range(1, 6)]
+    pack = synthesizer.build_evidence_pack({"question": "q", "retrieved_chunks": [useful, *unsure, overview], "technical_context_keys": [repr(chunk_key(useful))]})
+    assert "GRAPH" in pack.context and pack.context.index("FACT") < pack.context.index("GRAPH") < pack.context.index("OTHER") and pack.warnings == []
+
+
 def test_an_overview_that_did_not_fit_is_not_taken_for_text_of_a_file(monkeypatch):
     monkeypatch.setattr(synthesizer, "_source_urls", lambda ids: {})
     monkeypatch.setattr(settings, "llm_max_context", 5_000)

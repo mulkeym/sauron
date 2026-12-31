@@ -172,13 +172,24 @@ async def test_useful_passages_lead_the_evidence_and_the_others_follow(library):
     assert names[:3] == ["c", "b", "a"] and "d" not in names
 
 
+@pytest.mark.parametrize("useful", [5, 20])
+@pytest.mark.asyncio
+async def test_what_the_model_found_nothing_in_never_outweighs_what_it_did(library, useful):
+    """A few of the best ones come along, in case the model was wrong about them. More would only take time and distract."""
+    library.passages = [passage("a", i, f"FITS {0.9 - i / 1000:.3f} {'HIT' if i % 2 == 0 and i < 2 * useful else ''}") for i in range(60)]
+    library.passages += [passage("b", i, "FITS 0.01") for i in range(60)]
+    unsure = [c.metadata.chunk_index for c in (await library.run())["retrieved_chunks"] if c.unsure]
+    nothing = [i for i in range(60) if i % 2 or i >= 2 * useful]
+    assert unsure == nothing[:max(search.BATCH, useful)]
+
+
 @pytest.mark.asyncio
 async def test_only_useful_passages_that_did_not_fit_are_a_gap(library, monkeypatch):
     library.passages = [passage("a", i, f"FITS {0.9 - i / 1000:.3f} {'HIT' if i < 5 else ''}", 1000) for i in range(30)]
     library.passages += [passage("b", i, "FITS 0.01") for i in range(60)]
     result = await library.run()
     state = {**result, "question": QUESTION}
-    assert sum(c.unsure for c in result["retrieved_chunks"]) >= 20
+    assert sum(c.unsure for c in result["retrieved_chunks"]) == search.BATCH
     monkeypatch.setattr(settings, "llm_max_context", 8_000)
     assert synthesizer.build_evidence_pack(state).warnings == []
     monkeypatch.setattr(settings, "llm_max_context", 4_000)
@@ -215,6 +226,17 @@ async def test_a_day_in_the_question_limits_the_search_to_its_documents(library,
 
 
 # --- Limits and failures ---------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_likely_passages_that_were_not_checked_in_time_are_used_anyway(library, monkeypatch):
+    clock = iter(range(0, 100_000, 100))
+    monkeypatch.setattr(search, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    monkeypatch.setattr(settings, "search_time_limit_seconds", 350)
+    library.passages = [passage("a", i, f"FITS {0.9 - i / 1000:.3f} HIT") for i in range(60)] + [passage("b", i, "FITS 0.01") for i in range(60)]
+    result = await library.run()
+    assert result["search"]["checked"] == 36
+    assert {c.metadata.chunk_index for c in result["retrieved_chunks"] if c.unsure} == set(range(36, 60))
+
 
 @pytest.mark.asyncio
 async def test_the_time_limit_ends_the_search_and_the_answer_says_so(library, monkeypatch):

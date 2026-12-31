@@ -802,13 +802,13 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             or (m.content_type == "figure" and (m.doc_id, m.figure_id, c.text) not in native)) else "document"
 
     # Original passages lead, including verified native diagram evidence.
-    # Neighbours come last, so they never take the place of a passage that was found.
+    # Passages in which nothing was found, and then neighbours, come last, so they never take the place of others.
     # A list of diagrams is in order already, and no kind of file goes before another.
     def place(c):
         key = repr(chunk_key(c))
         return (0, protected[key]) if key in protected else (1, -c.score)
     if not state.get("diagram_discovery"):
-        chunks.sort(key=lambda c: (c.beside, source_kind(c) == "derived", place(c)))
+        chunks.sort(key=lambda c: (c.beside, c.unsure, source_kind(c) == "derived", place(c)))
     # Stored tables and neighbours have scores of their own, which don't compare to the others.
     ranked = [c for c in chunks if c.metadata.doc_id not in synthetic and not c.original and not c.beside]
     pack.best_doc_id = max(ranked, key=lambda c: c.score).metadata.doc_id if ranked else ""
