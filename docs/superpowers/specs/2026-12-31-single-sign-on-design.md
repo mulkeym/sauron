@@ -1,6 +1,6 @@
 # Single sign-on and group mapping
 
-**Status:** proposed 2026-12-31, not approved. Mockup next to this file: `2026-12-31-single-sign-on-mockup.html`.
+**Status:** approved 2026-12-31. Mockup next to this file: `2026-12-31-single-sign-on-mockup.html`.
 
 ## Why
 
