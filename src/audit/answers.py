@@ -20,7 +20,8 @@ _REFUSED = {"unsupported_quote": "quotes_unverified", "sources_unverified": "sou
 # come with about half of all complete answers, so counting them would tell nobody anything.
 _GAPS = [(code, re.compile(pattern)) for code, pattern in (
     ("quotes_left_out", r"\d+ quotations? or commands? (?:was|were) left out"),
-    ("rows_left_out", r"Only the first \d+ of the \d+ table rows|The table query stopped at \d+ rows"),
+    ("rows_left_out", r"Only the first \d+ of the \d+ table rows|The table query stopped at \d+ rows"
+                      r"|Only the \d+ rows? that match(?:es)? the question best"),
     ("documents_unread", r"Some documents were not read to the end|\d+ of \d+ documents were not looked at"
                          r"|The notes from the documents were too long to use in full"),
     ("parts_left_out", r"The question has \d+ parts, and only the first"),

@@ -9,8 +9,10 @@ import time
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import List
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Request, Form, UploadFile, File, HTTPException, Depends
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from src.api.routes_ingest import get_metadata_store, get_vector_store, get_schema_registry
 from src.audit.statistics import KINDS, duration
@@ -282,8 +284,11 @@ async def audit_page(request: Request):
         lines = log_path.read_text().strip().split("\n")
         for line in reversed(lines[-100:]):
             try:
-                entries.append(json.loads(line))
-            except json.JSONDecodeError:
+                entry = json.loads(line)
+                if isinstance(at := entry.get("timestamp"), (int, float)):
+                    entry["timestamp"] = datetime.fromtimestamp(at, timezone.utc)
+                entries.append(entry)
+            except (ValueError, AttributeError, OverflowError, OSError):
                 continue
     store = get_metadata_store()
     return templates.TemplateResponse(request, "audit.html", {
@@ -1845,15 +1850,15 @@ async def purge_orphan_chunks():
 
 @router.post("/api/settings/purge-feedback")
 async def purge_feedback():
-    """Clear all feedback and metrics data to start fresh."""
-    from src.db.models import QueryFeedback, QueryMetrics
+    """Forget which documents and which ways of searching helped."""
+    from src.db.models import QueryFeedback, QueryMetrics, StrategyMemory
     from sqlalchemy import delete
     store = get_metadata_store()
     async with store.session_factory() as session:
-        await session.execute(delete(QueryFeedback))
-        await session.execute(delete(QueryMetrics))
+        for table in (QueryFeedback, QueryMetrics, StrategyMemory):
+            await session.execute(delete(table))
         await session.commit()
-    return HTMLResponse(_said("Forgotten. The list of questions is unchanged."))
+    return HTMLResponse(_said("Forgotten. The list of questions is unchanged."), headers={"HX-Trigger": "forgotten"})
 
 
 @router.post("/api/settings/backfill-metadata")
@@ -1998,11 +2003,13 @@ async def create_backup():
 
 @router.get("/api/backup/status")
 async def backup_status():
-    """Return current backup status as HTML."""
+    """What the backup does. Nothing new is 204, so what the page says already stays."""
     state, message = _backup_status["state"], _backup_status["message"]
+    if state == "idle":
+        return Response(status_code=204)
     if state in ("done", "error"):
         _backup_status["state"] = "idle"
-    return HTMLResponse("" if state == "idle" else _escape_html(message) if state == "running" else _said(message, state == "done"))
+    return HTMLResponse(_escape_html(message) if state == "running" else _said(message, state == "done"))
 
 
 @router.get("/api/backup/list")

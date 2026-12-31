@@ -25,15 +25,15 @@
 <p id="document-delete-error" data-shows-errors class="note bad" role="alert"></p>
 {% if documents %}
 <div class="scroll"><table id="doc-table"><thead><tr><th><input type="checkbox" id="select-all" aria-label="Select all"></th>
-  {% for name in ["Name", "Dataset", "Category", "Who can use it", "Passages", "Added by", "Added"] %}<th{% if name == "Passages" %} class="num"{% endif %}><button type="button" data-sorts="{{ loop.index }}">{{ name }}{{ ui.icon("down") }}</button></th>{% endfor %}
+  {% for name in ["Name", "Dataset", "Type", "Category", "Groups", "Passages", "Added by", "Added"] %}<th{% if name == "Passages" %} class="num"{% endif %}><button type="button" data-sorts="{{ loop.index }}">{{ name }}{{ ui.icon("down") }}</button></th>{% endfor %}
   <th><span class="hide">Actions</span></th></tr></thead>
 <tbody id="doc-table-body">
 {% for doc in documents %}
 {% include "document_row.html" %}
-<tr id="meta-{{ doc.doc_id }}" class="more-of" hidden><td></td><td colspan="8">{% set meta = doc.metadata_tags or {} %}
+<tr id="meta-{{ doc.doc_id }}" class="more-of" hidden><td></td><td colspan="9">{% set meta = doc.metadata_tags or {} %}
   {% if meta and meta.get("summary") %}<p>{{ meta.get("summary", "") }}</p>
-  <dl class="facts below"><dt>Type</dt><dd>{{ doc.doc_type }}</dd>{% for field, name in [("entities", "Names"), ("people", "People"), ("organizations", "Organizations"), ("locations", "Places"), ("dates", "Dates"), ("amounts", "Amounts"), ("identifiers", "Numbers and codes"), ("topics", "Subjects"), ("procedures", "Procedures"), ("action_items", "To do"), ("key_facts", "Key facts")] %}{% set found = meta.get(field, []) %}{% if found %}<dt>{{ name }}</dt><dd>{{ found|join(", ") }}</dd>{% endif %}{% endfor %}</dl>
-  {% else %}<p>Type: {{ doc.doc_type }}. Sauron hasn't looked for names, dates and subjects in it. You can start that under <a href="/admin/settings/maintenance">Settings, Maintenance</a>.</p>{% endif %}</td></tr>
+  <dl class="facts below">{% for field, name in [("entities", "Names"), ("people", "People"), ("organizations", "Organizations"), ("locations", "Places"), ("dates", "Dates"), ("amounts", "Amounts"), ("identifiers", "Numbers and codes"), ("topics", "Subjects"), ("procedures", "Procedures"), ("action_items", "To do"), ("key_facts", "Key facts")] %}{% set found = meta.get(field, []) %}{% if found %}<dt>{{ name }}</dt><dd>{{ found|join(", ") }}</dd>{% endif %}{% endfor %}</dl>
+  {% else %}<p>Sauron hasn't looked for names, dates and subjects in it. You can start that under <a href="/admin/settings/maintenance">Settings, Maintenance</a>.</p>{% endif %}</td></tr>
 {% endfor %}
 </tbody></table></div>
 <p id="doc-none" class="muted" hidden>No document fits this search.</p>

@@ -4,6 +4,7 @@
   <td><input type="checkbox" class="doc-select" name="doc_ids" value="{{ doc.doc_id }}" aria-label="Select {{ doc.filename }}"></td>
   <td class="t">{{ doc.filename }}{% if doc.source_url %} <a class="fine" href="{{ doc.source_url }}" target="_blank" rel="noopener noreferrer">Source</a>{% endif %}</td>
   <td>{% if dataset %}<a class="plain-link" href="/admin/datasets/{{ dataset.id }}">{{ dataset.name }}</a>{% if not dataset.active %} (off){% endif %}{% else %}None{% endif %}</td>
+  <td>{{ doc.doc_type }}</td>
 {% if editing %}
   <td><select name="category" form="edit-{{ doc.doc_id }}" aria-label="Category">{% for name in ["uncategorized"] + categories %}<option value="{{ name }}"{% if name == (doc.category or "uncategorized") %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></td>
   <td><input type="text" name="acl_groups" form="edit-{{ doc.doc_id }}" value="{{ doc.acl_groups|join(', ') }}" aria-label="Groups, separated by commas" placeholder="engineers, support"></td>

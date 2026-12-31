@@ -46,7 +46,7 @@
   {% if about.reasons %}<ul class="why">{% for r in about.reasons %}<li><a href="{{ link('/admin/questions', days, place, reason=r.reason) }}"><span class="row"><b>{{ r.title }}</b><span>{{ r.count }}</span></span><span class="bar {{ r.result }}" style="--share: {{ r.share|round(1) }}%"></span><small>{{ r.advice }}</small></a></li>{% endfor %}</ul>
   {% else %}<p class="muted">Nothing fell short in this period.</p>{% endif %}</section>
 <section><h2>Not in your documents</h2><p>Questions that no document answers. A good list of what to upload next.</p>
-  {% if about.missing %}<ul class="why">{% for m in about.missing %}<li><button type="button" class="row" data-question="{{ m.id }}"><b>{{ m.question }}</b><span>{{ "once" if m.count == 1 else m.count ~ " times" }}</span></button></li>{% endfor %}</ul>
+  {% if about.missing %}<ul class="why">{% for m in about.missing %}<li><button type="button" class="row" data-question="{{ m.id }}"><b>{{ shorten(m.question) }}</b><span>{{ "once" if m.count == 1 else m.count ~ " times" }}</span></button></li>{% endfor %}</ul>
   {% else %}<p class="muted">None in this period.</p>{% endif %}</section>
 </div>
 <section><h2>Latest questions</h2>

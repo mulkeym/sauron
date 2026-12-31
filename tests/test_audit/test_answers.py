@@ -70,10 +70,11 @@ async def test_the_gaps_are_known_by_the_words_the_pipeline_really_uses(store):
     from src.agent.graph import GRAPH_UNAVAILABLE
     from src.agent.strategies.document_reading import unread_warning
     from src.agent.strategies.structured import LOOKUP_FAILED, stopped_early
-    from src.retrieval.stored_tables import UNREADABLE
+    from src.retrieval.stored_tables import UNREADABLE, only_matching_rows
     assert answers.gap(GRAPH_UNAVAILABLE) == answers.gap(LOOKUP_FAILED) == answers.gap(UNREADABLE) == "search_failed"
     assert answers.gap(unread_warning([("Routing design.pdf", 1, 3)], True)) == "documents_unread"
     assert answers.gap(stopped_early("SELECT 1 LIMIT 2", [{}, {}], "which?")) == "rows_left_out"
+    assert answers.gap(only_matching_rows(12, "Sites.xlsx, table 1", 4300)) == "rows_left_out"
 
 
 @pytest.mark.parametrize("note", [

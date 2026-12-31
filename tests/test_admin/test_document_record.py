@@ -17,6 +17,31 @@ async def test_the_audit_page_lists_changes_to_files(page, tmp_path, monkeypatch
     assert "raj" in text and "Deleted" in text and "WAN" in text and "Guide &lt;b&gt;.pdf" in html
 
 
+async def test_the_list_of_documents_names_and_sorts_their_types(page):  # noqa: F811
+    import re
+    html = (await page.client.get("/admin/documents")).text
+    names = [words(name) for name in re.findall(r"<th[ >].*?</th>|<th>.*?</th>", html, re.S)]
+    row = re.search(r"<tr>\s*<td><input type=\"checkbox\" class=\"doc-select\".*?</tr>", html, re.S)[0]
+    cells = re.findall(r"<td.*?</td>", row, re.S)
+    assert len(names) == len(cells) and 'data-sorts="%d"' % names.index("Type") in html
+    [doc] = [d for d in await page.store.list_documents() if d.filename == words(cells[names.index("Name")])]
+    assert words(cells[names.index("Type")]) == doc.doc_type
+
+
+async def test_old_records_of_agents_are_still_shown(page, tmp_path, monkeypatch):  # noqa: F811
+    from src.audit.logger import AuditEntry, AuditLogger
+    log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr("src.config.settings.audit_log_path", str(log))
+    empty = words((await page.client.get("/admin/audit")).text)
+    assert "No agent has asked" not in empty, "newer questions are under Questions"
+    AuditLogger(str(log)).log(AuditEntry(agent_id="planner", tool="ask", query="Which hub?", timestamp=1767225600.0))
+    with log.open("a") as more:
+        more.write('{"agent_id": "older", "timestamp": "2025-12-31T08:00:00+00:00", "query": "Which VLAN?"}\n')
+    answer = await page.client.get("/admin/audit")
+    assert answer.status_code == 200 and "2026-01-01 00:00 UTC" in answer.text and "2025-12-31 08:00 UTC" in answer.text
+    assert "planner" in answer.text
+
+
 async def test_the_queue_page_names_uploads_that_were_broken_off(page):  # noqa: F811
     await page.store.open_upload(job_id="j1", filename="Plan.pdf", dataset_id=page.dataset.id, acl_groups=["ops"], follows=True,
                                  uploaded_by="ana", size=5, action="add")

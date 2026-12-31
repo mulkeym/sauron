@@ -1,5 +1,6 @@
 {% import "macros.html" as ui %}
-<header><h2 id="details-title" tabindex="-1">{{ asked.question or "No text recorded" }}</h2><button type="button" class="square" data-close aria-label="Close">{{ ui.icon("shut") }}</button></header>
+<header><h2 id="details-title" tabindex="-1">{{ shorten(asked.question) or "No text recorded" }}</h2><button type="button" class="square" data-close aria-label="Close">{{ ui.icon("shut") }}</button></header>
+{% if shorten(asked.question) != asked.question %}<details><summary>The whole question</summary><pre class="tall-text">{{ asked.question }}</pre></details>{% endif %}
 <div class="stack"><p>{{ ui.result(asked.result, full_names) }}</p>
 {% if why %}<div class="note{% if asked.result == 'failed' %} bad{% elif asked.result != 'gaps' %} plain{% endif %}"><strong>{{ why[0] }}</strong>{{ why[1] }}</div>
 {% elif asked.result in ("older", "asked_back", "stopped", "tool") %}<div class="note plain">{% if asked.result == "older" %}Its result wasn't recorded yet when it was asked.{% else %}{{ meanings[asked.result] }}.{% endif %}</div>{% endif %}

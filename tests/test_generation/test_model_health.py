@@ -138,3 +138,41 @@ async def test_a_server_that_does_not_list_models_is_asked_for_a_word(server, mo
     assert server.asked == 2
     server.writes = False
     assert (await model_health.state())["working"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_is_busy_writing_is_not_down(server, monkeypatch):
+    """Some servers do one thing at a time, so their list of models has to wait."""
+    monkeypatch.setattr(model_health, "CHECK_AGAIN", 0)
+    monkeypatch.setattr(model_health.requests, "get", MagicMock(side_effect=requests.ReadTimeout("busy")))
+    with model_health.listening():
+        assert (await model_health.state())["working"] is True
+    assert (await model_health.state())["working"] is False, "nothing is running, so nothing explains the silence"
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_goes_away_while_it_writes_is_down(server, monkeypatch):
+    server.lists = False
+    with model_health.listening():
+        assert (await model_health.state())["working"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_late_answer_about_the_old_server_says_nothing_about_the_new_one(server, monkeypatch):
+    monkeypatch.setattr(model_health, "PATIENCE", 0.05)
+    good = model_health.requests.get
+
+    def get(url, **_):
+        if "models.example.org" in url:
+            time.sleep(0.3)
+            raise requests.ConnectionError("gone")
+        return good(url)
+    monkeypatch.setattr(model_health.requests, "get", get)
+    await model_health.state()
+    with pytest.raises(LLMConnectionError), model_health.listening():
+        monkeypatch.setattr(settings, "vllm_base_url", "http://other.example.org/v1")
+        assert (await model_health.state())["working"] is True
+        await asyncio.sleep(0.4)
+        assert (await model_health.state())["working"] is True
+        raise LLMConnectionError("the call to the old server failed")
+    assert (await model_health.state())["working"] is True

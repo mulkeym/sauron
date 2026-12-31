@@ -16,7 +16,7 @@
     <span id="cache-status" role="status" hx-get="/admin/api/settings/cache-stats" hx-trigger="load"></span></div>
 </section>
 <section class="part"><h2>What Sauron learned from questions</h2><p>Which documents and which ways of searching helped. How questions were answered is under <a href="/admin/questions">Questions</a>.</p>
-  <div id="metrics-dashboard" hx-get="/admin/api/settings/query-metrics" hx-trigger="load"></div>
+  <div id="metrics-dashboard" hx-get="/admin/api/settings/query-metrics" hx-trigger="load, forgotten from:body"></div>
   <div class="acts gap"><button type="button" class="btn" hx-post="/admin/api/settings/purge-feedback" hx-target="#purge-fb-status" hx-confirm="Forget everything Sauron learned from questions?" data-yes="Forget">Forget it</button><span id="purge-fb-status" role="status"></span></div>
 </section>
 <section class="part"><h2>Documents</h2>

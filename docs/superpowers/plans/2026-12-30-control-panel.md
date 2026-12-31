@@ -61,4 +61,4 @@ All other templates and the HTML that `src/admin/routes.py` builds. Test: `tests
 - [x] Every page converted, every function still there
 
 ### 8. Check everything
-- [ ] Whole suite; every page in light, dark, wide and narrow windows; keyboard; one independent review, findings fixed
+- [x] Whole suite; every page in light, dark, wide and narrow windows; keyboard; one independent review, findings fixed

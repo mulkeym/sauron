@@ -42,7 +42,7 @@
         caption.append(title, from, description, notices);
         figure.append(link, caption); return figure;
       }));
-      $('diagram-status').textContent = refs.length ? refs.length === 1 ? 'One picture fits.' : `${refs.length} pictures fit, the best first.` : 'No picture fits in the documents that these groups can use.';
+      $('diagram-status').textContent = refs.length ? `${refs.length === 1 ? 'One picture fits.' : `${refs.length} pictures fit, the best first.`} Check the source and the site or version before you rely on it.` : 'No picture fits in the documents that these groups can use.';
     } catch (error) { $('diagram-status').textContent = error.message; }
     finally { button.disabled = false; }
   });

@@ -76,12 +76,12 @@ def question(row) -> Question:
                     KINDS.get(row.strategy, "Other"), row.duration_seconds or 0.0, result, row.reason or "", row.steps or {}, row.result is not None)
 
 
-async def load(store, days: int, place: str = "", *, now: datetime | None = None) -> tuple[list[Question], list[Question]]:
-    """The questions of the last days and those of as many days before, newest first."""
+async def load(store, days: int, place: str = "", *, compare: bool = False, now: datetime | None = None) -> tuple[list[Question], list[Question]]:
+    """The questions of the last days, newest first, and to compare them those of as many days before."""
     now = now or datetime.now(timezone.utc)
     q = QueryActivity
     wanted = select(q.id, q.created_at, q.source, q.tool, q.query_text, q.username, q.strategy, q.duration_seconds, q.status,
-                    q.result, q.reason, q.steps).where(q.created_at > now - timedelta(days=2 * days), q.created_at <= now)
+                    q.result, q.reason, q.steps).where(q.created_at > now - timedelta(days=2 * days if compare else days), q.created_at <= now)
     if place:
         wanted = wanted.where(q.source == place)
     async with store.session_factory() as session:
@@ -102,6 +102,11 @@ def duration(seconds: float) -> str:
         return f"{seconds:.1f} s"
     minutes, rest = divmod(round(seconds), 60)
     return f"{rest} s" if not minutes else f"{minutes} min {rest} s" if rest else f"{minutes} min"
+
+
+def shorten(question: str) -> str:
+    """For lists. Some people paste whole logs into their question."""
+    return question if len(question) <= 300 else question[:300].rstrip() + "…"
 
 
 def _written(rows: list[Question]) -> list[Question]:
@@ -173,7 +178,7 @@ def _missing(rows, most=6):
 def _chart(rows, days, now):
     if len(rows) <= MOST_MARKS:
         return {"every": "", "line": [], "points": [
-            {"id": r.id, "at": r.at.isoformat(), "seconds": r.seconds, "result": r.result, "question": r.question} for r in rows]}
+            {"id": r.id, "at": r.at.isoformat(), "seconds": r.seconds, "result": r.result, "question": shorten(r.question)} for r in rows]}
     length, every = PARTS[days]
     parts: list[list[Question]] = [[] for _ in range(math.ceil(timedelta(days=days) / length))]
     for r in rows:

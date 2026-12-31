@@ -17,6 +17,12 @@ from src.retrieval.models import RetrievedChunk
 logger = logging.getLogger(__name__)
 
 UNREADABLE = "The tables stored from the documents could not be read in full, so details from them may be missing."
+
+
+def only_matching_rows(shown: int, table: str, of: int) -> str:
+    return f"Only the {shown} rows that match the question best were used from {table}. It has {of:,} rows."
+
+
 _SHARE = 0.2  # of the text for one answer: what all tables together may take up
 
 
@@ -174,8 +180,7 @@ async def add_stored_tables(result, questions, state, vector_store, schema_regis
         if source.metadata.source_locator and table.schema.table not in queried:
             name = table_source(table.schema.table[len(duckdb_table_name(table.doc_id, "")):])[0]
             shown = source.original.count("\n")
-            warnings.append(f"Only the {shown} rows that match the question best were used from "
-                            f"{source.metadata.filename}, {name}. It has {len(table.lines):,} rows.")
+            warnings.append(only_matching_rows(shown, f"{source.metadata.filename}, {name}", len(table.lines)))
 
     # The sentences about a table's rows give way to the table, unless it could not be read.
     replaced = shown_whole | {chunk_key(c) for c in added}

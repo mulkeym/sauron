@@ -153,6 +153,9 @@ def test_what_was_learned_from_questions(panel):
     answer = panel.get("/admin/api/settings/query-metrics")
     is_text(answer)
     assert "2 documents in 1 question" in seen(answer.text)
+    forgotten = panel.post("/admin/api/settings/purge-feedback")
+    assert "Forgotten" in forgotten.text and forgotten.headers["HX-Trigger"] == "forgotten"  # the page then asks again what is known
+    assert "Nothing yet" in panel.get("/admin/api/settings/query-metrics").text
 
 
 def test_model_lists_keep_the_choice_and_show_errors(panel, monkeypatch):
@@ -190,6 +193,7 @@ def test_backups(panel, tmp_path, monkeypatch):
     assert "status-err" in wrong.text and "<img" not in wrong.text
     routes._backup_status.update(state="error", message=HOSTILE)
     is_text(panel.get("/admin/api/backup/status"))
+    assert panel.get("/admin/api/backup/status").status_code == 204, "nothing new, so what was said before stays"
 
 
 def _chunk(text, name, doc="d1", index=1, score=.8):

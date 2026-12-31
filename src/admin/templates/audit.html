@@ -2,7 +2,7 @@
 {% import "macros.html" as ui %}
 {% block title %}Audit log - Sauron{% endblock %}
 {% block content %}
-{% call ui.head("Audit log", "Who changed which file, and what agents asked. All questions and how they were answered are under Questions.") %}{% endcall %}
+{% call ui.head("Audit log", "Who changed which file.") %}{% endcall %}
 <section class="part"><h2>Changes to files</h2>
 {% if changes %}
 <div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>File</th><th>Dataset</th></tr></thead>
@@ -11,12 +11,12 @@
 {% if changes|length == 200 %}<p class="fine">The latest 200 are shown.</p>{% endif %}
 {% else %}<p class="muted">Nobody has added, replaced or deleted a file since Sauron keeps this record.</p>{% endif %}
 </section>
-<section class="part"><h2>Questions asked by agents</h2>
-{% if entries %}
+<section class="part"><h2>Questions</h2><p>Who asked what, and how it was answered, is under <a href="/admin/questions">Questions</a>, also for agents.</p>
+{% if entries %}<h3>Older records of agents</h3>
 <div class="scroll"><table><thead><tr><th>When</th><th>Agent</th><th>Person</th><th>Tool</th><th>Question</th></tr></thead>
 <tbody>{% for entry in entries %}<tr><td class="nowrap">{{ ui.when(entry.timestamp) }}</td><td>{{ entry.agent_id }}</td><td>{{ entry.username }}</td><td>{{ entry.tool }}</td><td class="t">{{ entry.query }}</td></tr>
 {% endfor %}</tbody></table></div>
 {% if entries|length == 100 %}<p class="fine">The latest 100 are shown.</p>{% endif %}
-{% else %}<p class="muted">No agent has asked anything yet.</p>{% endif %}
+{% endif %}
 </section>
 {% endblock %}

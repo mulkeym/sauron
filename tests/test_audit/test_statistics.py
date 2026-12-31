@@ -26,7 +26,7 @@ async def store():
 
 
 async def overview(store, days=7, place=""):
-    return statistics.overview(*await statistics.load(store, days, place, now=NOW), days, now=NOW)
+    return statistics.overview(*await statistics.load(store, days, place, compare=True, now=NOW), days, now=NOW)
 
 
 @pytest.mark.asyncio

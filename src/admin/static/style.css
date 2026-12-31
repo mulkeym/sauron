@@ -121,7 +121,7 @@ th { text-align: left; font-weight: 500; color: var(--muted); font-size: 13px; h
 td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); color: var(--muted); font-variant-numeric: tabular-nums; vertical-align: top; overflow-wrap: break-word; } th:last-child, td:last-child { padding-right: 0; }
 tbody tr:hover > td { background: var(--hover); } tbody tr.on > td { background: var(--picked); } tr.plain:hover > td, .plain tbody tr:hover > td { background: none; }
 td.t { color: var(--ink); font-weight: 550; min-width: 130px; overflow-wrap: anywhere; } td code { overflow-wrap: break-word; } td > form { color: var(--ink); } td.t a, td.t button { color: inherit; font-weight: inherit; text-decoration: none; } td.t a:hover, td.t button:hover { text-decoration: underline; text-underline-offset: 3px; }
-th button { color: inherit; display: inline-flex; align-items: center; gap: 4px; } th button svg.i { width: 13px; height: 13px; opacity: 0; } th button:hover, th[aria-sort] button { color: var(--ink); } th[aria-sort] button svg.i { opacity: 1; } th[aria-sort="descending"] button svg.i { transform: rotate(180deg); }
+th button { color: inherit; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; } th button svg.i { width: 13px; height: 13px; opacity: 0; } th button:hover, th[aria-sort] button { color: var(--ink); } th[aria-sort] button svg.i { opacity: 1; } th[aria-sort="descending"] button svg.i { transform: rotate(180deg); }
 td.num, th.num { text-align: right; white-space: nowrap; }
 .scroll { position: relative; overflow-x: auto; }
 .more { display: inline-block; margin-top: 14px; } .plain-link { color: inherit; text-underline-offset: 3px; } .plain-link:not(:hover) { text-decoration: none; }

@@ -26,11 +26,24 @@ document.addEventListener('htmx:beforeSwap', event => {
   const {xhr} = event.detail;
   if ((xhr.status === 409 || xhr.status === 422) && (xhr.getResponseHeader('Content-Type') || '').startsWith('text/html')) Object.assign(event.detail, {shouldSwap: true, isError: false});
 });
-// Sessions end when the server restarts. Pages with [data-shows-errors] say themselves what went wrong.
+// What renews itself waits while a question is open, because the button that asked may be part of it.
+const renews = element => element.matches('[hx-trigger*="every"]');
+for (const kind of ['htmx:beforeRequest', 'htmx:beforeSwap']) document.addEventListener(kind, event => {
+  if (document.getElementById('sure').open && renews(event.detail.elt)) event.preventDefault();
+});
+
+// Sessions end when the server restarts. Another tab to sign in keeps what was typed here.
+let told = false;
+function signedOut(byItself) {
+  if (byItself && told) return;
+  told = true;
+  sure('You have been signed out. Sign in again in the new tab, then repeat this here.', 'Sign in').then(yes => { if (yes) open('/admin/login', '_blank', 'noopener'); });
+}
+// Pages with [data-shows-errors] say themselves what went wrong.
 for (const kind of ['htmx:responseError', 'htmx:sendError']) document.addEventListener(kind, event => {
   const {xhr, elt} = event.detail;
-  if (xhr.status === 401) { location.href = '/admin/login'; return; }
-  if (document.querySelector('[data-shows-errors]') || elt.matches('[hx-trigger*="every"]')) return;
+  if (xhr.status === 401) { signedOut(renews(elt)); return; }
+  if (document.querySelector('[data-shows-errors]') || renews(elt)) return;
   let reason = '';
   try { reason = JSON.parse(xhr.responseText).detail; } catch { /* Not every error explains itself. */ }
   sure(typeof reason === 'string' && reason ? reason : xhr.status ? 'That did not work. Try again, and look at the log of Sauron if it happens again.' : 'Sauron does not answer. Check the connection and try again.', '');

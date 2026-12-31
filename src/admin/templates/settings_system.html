@@ -5,7 +5,7 @@
 {% call ui.head("System") %}{% endcall %}
 <form hx-post="/admin/api/settings" hx-target="#save-status">
 <section class="part"><h2>Recorded questions</h2>
-  {{ ui.number("question_history_days", "Keep questions for (days)", "Older questions and the names of the people who asked are deleted, checked every hour. 0 keeps them for ever.", settings.question_history_days, 0, 3650) }}
+  {{ ui.number("question_history_days", "Keep questions for (days)", "Older questions and the names of the people who asked are deleted, checked every hour. 0 keeps them for ever. What Sauron learned from questions, with their wording, and backups stay until you delete them under Maintenance.", settings.question_history_days, 0, 3650) }}
 </section>
 <section class="part"><h2>Interface for agents (MCP)</h2><p>Set when Sauron is started, in its environment.</p>
   <dl class="facts"><dt>State</dt><dd>{{ "On" if settings.mcp_enabled else "Off" }}</dd><dt>Path</dt><dd><code>{{ settings.mcp_path }}</code>, on the same port as this page</dd><dt>Users of Open WebUI</dt><dd>{{ "Recognized" if settings.mcp_openwebui_jwt_secret else "Not set up" }}</dd></dl>

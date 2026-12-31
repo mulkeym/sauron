@@ -41,7 +41,7 @@ def _page(request: Request, name: str, **context):
     return _admin().templates.TemplateResponse(request, name, {
         "names": {k: v[0] for k, v in RESULTS.items()}, "full_names": {k: v[1] for k, v in RESULTS.items()},
         "meanings": {k: v[2] for k, v in RESULTS.items()}, "step_names": STEPS, "places": statistics.PLACES,
-        "periods": statistics.PERIODS, "duration": statistics.duration, "link": _link, **context})
+        "periods": statistics.PERIODS, "duration": statistics.duration, "shorten": statistics.shorten, "link": _link, **context})
 
 
 def _link(path: str, days: int, place: str, **more) -> str:
@@ -70,7 +70,8 @@ async def overview_page(request: Request):
 
     async def numbers():
         try:
-            rows, earlier = await statistics.load(store, days, place)
+            kept = settings.question_history_days  # Days that were deleted in part would compare badly.
+            rows, earlier = await statistics.load(store, days, place, compare=not kept or kept >= 2 * days)
         except Exception:
             logger.exception("The recorded questions could not be read")
             return None, []
@@ -94,11 +95,12 @@ async def _questions(request: Request) -> dict:
     rows, _ = await statistics.load(_admin().get_metadata_store(), days, place)
     questions = [r for r in rows if r.result != statistics.TOOL]
     found = statistics.find(rows if asked["result"] == statistics.TOOL else questions, **asked)
-    number = statistics.counts(rows)
+    fitting = statistics.find(rows, words=asked["words"])
+    number = statistics.counts(fitting)
     return {"days": days, "place": place, **asked, "rows": found[skip:skip + AT_ONCE], "found": len(found),
             "next": skip + AT_ONCE if len(found) > skip + AT_ONCE else 0, "skip": skip,
             "reason_title": statistics.REASONS.get(asked["reason"], (asked["reason"],))[0],
-            "tabs": [("", "All", len(questions))] + [(k, RESULTS[k][0], number.get(k, 0)) for k in RESULTS if number.get(k) or k in statistics.COUNTED]}
+            "tabs": [("", "All", sum(r.result != statistics.TOOL for r in fitting))] + [(k, RESULTS[k][0], number.get(k, 0)) for k in RESULTS if number.get(k) or k in statistics.COUNTED]}
 
 
 @router.get("/questions", response_class=HTMLResponse)

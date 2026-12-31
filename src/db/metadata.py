@@ -15,6 +15,7 @@ from src.db.schema_registry import TableSchema, ColumnSchema
 from src.db.hint_store import SchemaHint
 
 # Defaults seeded when the tables are empty (lab / local testing)
+LONGEST_QUESTION = 20_000  # letters that are recorded; what is cut ends in […]
 DEFAULT_ACL_GROUPS = [
     {"name": "it_support", "display_name": "IT Support", "description": "IT help desk and support staff"},
     {"name": "devops", "display_name": "DevOps", "description": "DevOps and infrastructure team"},
@@ -885,12 +886,13 @@ class MetadataStore:
         **about_the_answer,
     ):
         """``about_the_answer``: result, reason, steps, sources, notes and pictures, if they are known."""
+        text = query_text or ""
         record = QueryActivity(
             source=source,
             tool=tool,
             username=username or "",
             user_groups=list(user_groups or []),
-            query_text=(query_text or "")[:500],
+            query_text=text if len(text) <= LONGEST_QUESTION else text[:LONGEST_QUESTION] + " […]",
             strategy=strategy or "",
             duration_seconds=duration_seconds,
             status=status or "ok",

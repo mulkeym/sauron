@@ -8,11 +8,11 @@
 <div class="tools">
   <form class="find" role="search">{{ ui.icon("look") }}{% for name, value in {"days": days, "from": place, "result": result, "reason": reason}.items() if value %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
     <label class="hide" for="words">Search questions and names</label>
-    <input id="words" name="words" type="search" placeholder="Search questions and names" value="{{ words }}" autocomplete="off" hx-get="/admin/api/questions" hx-trigger="input changed delay:300ms" hx-include="closest form" hx-target="#rows" hx-sync="this:replace"></form>
-  <nav class="tabs" aria-label="Result">{% for key, name, count in tabs %}<a href="{{ link('/admin/questions', days, place, result=key, words=words) }}"{% if key == result and not reason %} aria-current="true"{% endif %}>{{ name }}<span class="n">{{ count }}</span></a>{% endfor %}</nav>
+    <input id="words" name="words" type="search" placeholder="Search questions and names" value="{{ words }}" autocomplete="off" hx-get="/admin/questions" hx-trigger="input changed delay:300ms" hx-include="closest form" hx-target="#rows" hx-select="#rows" hx-select-oob="#period,#results,#only" hx-swap="outerHTML" hx-sync="this:replace"></form>
+  <nav class="tabs" id="results" aria-label="Result">{% for key, name, count in tabs %}<a href="{{ link('/admin/questions', days, place, result=key, words=words) }}"{% if key == result and not reason %} aria-current="true"{% endif %}>{{ name }}<span class="n">{{ count }}</span></a>{% endfor %}</nav>
 </div>
-{% if reason %}<p class="only">Only: <b>{{ reason_title }}</b> <a href="{{ link('/admin/questions', days, place, result=result, words=words) }}">Show all</a></p>{% endif %}
+{% if reason %}<p class="only" id="only">Only: <b>{{ reason_title }}</b> <a href="{{ link('/admin/questions', days, place, result=result, words=words) }}">Show all</a></p>{% endif %}
 <div id="rows">{% include "question_rows.html" %}</div>
-<p class="fine kept">{% if kept %}Questions and the names of the people who asked are kept for {{ kept }} days.{% else %}Questions and the names of the people who asked are never deleted.{% endif %} <a href="/admin/settings/system">Change this</a></p>
+<p class="fine kept">{% if kept %}Questions and the names of the people who asked are kept for {{ kept }} days.{% else %}Questions and the names of the people who asked are never deleted.{% endif %} <a href="/admin/settings/system">Change this</a><br>{% if kept %}What Sauron learned from questions, with their wording, and backups are kept until you delete them under <a href="/admin/settings/maintenance">Maintenance</a>.{% endif %}</p>
 {% endblock %}
 {% block beside %}<aside class="details" id="details" aria-label="About this question"></aside><script src="/admin/static/overview.js" defer></script>{% endblock %}

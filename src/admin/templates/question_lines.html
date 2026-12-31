@@ -1,6 +1,6 @@
 {% import "macros.html" as ui %}
 {% for row in rows %}
-<tr data-question="{{ row.id }}"><td class="t"><button type="button">{{ row.question or "No text recorded" }}</button></td>
+<tr data-question="{{ row.id }}"><td class="t"><button type="button">{{ shorten(row.question) or "No text recorded" }}</button></td>
   <td class="w-out">{{ ui.result(row.result, names) }}</td><td class="w-time">{{ duration(row.seconds) }}</td><td class="w-who">{{ row.who }}</td>
   <td class="w-from">{{ places.get(row.place, row.place) }}</td><td class="w-when">{{ ui.when(row.at) }}</td></tr>
 {% endfor %}

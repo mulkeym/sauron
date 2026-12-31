@@ -47,7 +47,7 @@ A refused answer ("I could not find enough usable evidence", "I could not verify
 
 ## Deleting
 
-Questions, names and sources are deleted after `question_history_days` (default 90, 0 keeps them). This covers `query_activity` and `query_metrics`, at each start and then every hour. What Sauron learned from answers (`query_feedback`, `strategy_memory`) influences searches and is not part of this.
+Questions, names and sources are deleted after `question_history_days` (default 90, 0 keeps them). This covers `query_activity` and `query_metrics`, at each start and then every hour. What Sauron learned from answers (`query_feedback`, `strategy_memory`) influences searches and is not part of this; the pages say so, and it can be deleted under Maintenance.
 
 ## Overview
 
@@ -59,7 +59,7 @@ Questions, names and sources are deleted after `question_history_days` (default 
 6. **Why answers fell short**, with what to do about it. **Not in your documents**: questions without an answer, grouped by their text.
 7. **Latest questions.**
 
-Comparisons with the period before are shown only if that period has questions. Older questions without a recorded result aren't counted as results; the page says how many there are. Their times are used.
+Comparisons with the period before are shown only if that period has at least five questions and nothing of it was deleted yet, so by default not for 90 days. Older questions without a recorded result aren't counted as results; the page says how many there are. Their times are used.
 
 Calls of tools that only look something up (search, list files) are listed under Questions as tool calls and never counted as questions.
 

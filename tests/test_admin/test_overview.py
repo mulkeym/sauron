@@ -106,6 +106,15 @@ def test_a_comparison_with_the_days_before(panel):
     assert "20 s faster than the 7 days before" in text
 
 
+@pytest.mark.parametrize("kept, compared", [(0, True), (14, True), (13, False), (90, True)])
+def test_no_comparison_with_days_that_were_deleted_in_part(panel, monkeypatch, kept, compared):
+    monkeypatch.setattr(overview_routes.settings, "question_history_days", kept)
+    for n in range(10):
+        panel.add()
+        panel.add(created_at=NOW - timedelta(days=8), result="failed")
+    assert ("than the 7 days before" in seen(panel.get("/admin/").text)) is compared
+
+
 def test_period_and_place_are_kept_in_every_link(panel):
     panel.add(source="playground", tool="playground", created_at=NOW - timedelta(days=20))
     page = panel.get("/admin/?days=30&from=playground")
@@ -188,8 +197,20 @@ def test_what_people_type_is_shown_as_text(panel):
     assert chart(panel.get("/admin/").text)["points"][0]["question"] == HOSTILE
 
 
+def test_a_pasted_log_is_short_in_lists_and_whole_in_the_details(panel):
+    log = "Why does this fail? " + "line " * 200 + "the end"
+    number = panel.add(query_text=log, result="no_answer", reason="nothing_found")
+    for path in ("/admin/", "/admin/questions"):
+        text = panel.get(path).text
+        assert "Why does this fail?" in text and "the end" not in text, path
+    details = panel.get(f"/admin/api/questions/{number}").text
+    assert "The whole question" in details and f'data-ask-again="{log}"' in details
+    assert "Why does this" in panel.get("/admin/questions?words=the%20end").text
+
+
 def test_how_long_questions_are_kept_is_said(panel, monkeypatch):
     monkeypatch.setattr(overview_routes.settings, "question_history_days", 30)
     assert "kept for 30 days" in panel.get("/admin/questions").text
+    assert "What Sauron learned from questions" in seen(panel.get("/admin/questions").text), "that isn't deleted with them"
     monkeypatch.setattr(overview_routes.settings, "question_history_days", 0)
     assert "never deleted" in panel.get("/admin/questions").text
