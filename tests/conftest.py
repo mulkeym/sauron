@@ -18,3 +18,15 @@ settings.jwt_secret_key = os.environ["JWT_SECRET_KEY"]
 @pytest.fixture(autouse=True)
 def no_waiting_between_model_retries(monkeypatch):
     monkeypatch.setattr("src.generation.llm_client.RETRY_DELAYS", (0, 0, 0))
+
+
+@pytest.fixture(autouse=True)
+def a_signed_in_administrator(monkeypatch):
+    """The session tests.panel.TOKEN always counts. Others are looked up like in the real Sauron."""
+    from src.admin import sign_in_routes
+    from tests.panel import ADMINISTRATOR, TOKEN
+    real = sign_in_routes.person_here
+
+    async def person_here(connection):
+        return ADMINISTRATOR if connection.cookies.get(sign_in_routes.SESSION) == TOKEN else await real(connection)
+    monkeypatch.setattr(sign_in_routes, "person_here", person_here)

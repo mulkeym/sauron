@@ -1,0 +1,9 @@
+{% extends "sign_in_message.html" %}
+{% set title = "You're signed in, but have no access yet" %}
+{% set text = "Your sign-in as " ~ came.name ~ " worked. None of your groups opens " ~ place ~ "." %}
+{% set ways = [("Try again", again), ("Use another account", again ~ "?again=1")] %}
+{% block more %}<div class="note plain"><strong>Send this to your administrator</strong>
+{%- if came.groups %}Groups at {{ came.service.name }}: {% for group in came.groups[:50] %}<code>{{ group }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if came.groups|length > 50 %} and {{ came.groups|length - 50 }} more{% endif %}
+{%- elif came.state == "too_many" %}{{ came.service.name }} left out my groups, because I am in too many groups. It should only send the groups that matter for Sauron.
+{%- elif came.state == "missing" %}{{ came.service.name }} sent no groups. It has to be told to send them to Sauron.
+{%- else %}{{ came.service.name }} says that I am in no group.{% endif %}</div>{% endblock %}

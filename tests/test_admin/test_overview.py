@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from src.admin import overview_routes, system_state
 from src.db.metadata import MetadataStore
 from src.db.models import QueryActivity
+from tests.panel import TOKEN
 
 NOW = datetime.now(timezone.utc)
 HOSTILE = '<img src=x onerror=alert(1)> "quoted" </script>'
@@ -27,8 +28,7 @@ def panel(tmp_path, monkeypatch):
     monkeypatch.setattr(routes, "get_metadata_store", lambda: store)
     monkeypatch.setattr(system_state.model_health, "state", AsyncMock(return_value={"working": True, "since": None, "last_answer": None}))
     monkeypatch.setattr(system_state, "running_questions", lambda: [])
-    token = routes._create_session()
-    client = TestClient(create_app(), cookies={"sauron_session": token})
+    client = TestClient(create_app(), cookies={"sauron_session": TOKEN})
 
     def add(**about):
         async def save():
@@ -41,8 +41,7 @@ def panel(tmp_path, monkeypatch):
                 return row.id
         return asyncio.run(save())
     client.add, client.store = add, store
-    yield client
-    routes._active_sessions.discard(token)
+    return client
 
 
 def seen(html):
@@ -63,7 +62,7 @@ def chart(html):
 @pytest.mark.parametrize("path", ["/admin/", "/admin/questions"])
 def test_pages_need_a_login(panel, path):
     panel.cookies.clear()
-    assert panel.get(path, follow_redirects=False).headers["location"] == "/admin/login"
+    assert panel.get(path, follow_redirects=False).headers["location"].startswith("/admin/login")
 
 
 @pytest.mark.parametrize("path", ["/admin/api/overview/now", "/admin/api/questions", "/admin/api/questions/1"])

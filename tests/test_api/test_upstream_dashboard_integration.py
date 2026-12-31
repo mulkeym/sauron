@@ -11,6 +11,7 @@ from src.agent import profile_store
 from src.api import routes_ingest, routes_openai_compat as compat, routes_query
 from src.auth.http import EndpointAuthenticationMiddleware
 from src.auth.jwt import create_token
+from tests.panel import TOKEN
 from src.config import settings
 from src.db.metadata import MetadataStore
 from src.generation.rag_chain import RAGResponse
@@ -77,18 +78,14 @@ def test_queries_keep_evidence_and_reappear_on_dashboard_after_restart(tmp_path,
 
     # Open the same SQLite file through a new store/app lifespan.
     store = MetadataStore(f"sqlite+aiosqlite:///{tmp_path / 'metadata.db'}")
-    token = admin._create_session()
-    try:
-        with TestClient(app) as client:
-            assert client.get("/admin/", follow_redirects=False).status_code == 302
-            client.cookies.set("sauron_session", token)
-            assert client.get("/admin/").status_code == 200
-            page = client.get("/admin/questions")
-            assert page.status_code == 200
-            for text in ("Deploy site A", "Deploy site B", "alice", "bob"):
-                assert text in page.text
-            details = client.get("/admin/api/questions/" + re.search(r'data-question="(\d+)"', page.text)[1])
-            assert "engineering" in details.text
-            assert client.get("/admin/settings/profiles").status_code == 200
-    finally:
-        admin._active_sessions.discard(token)
+    with TestClient(app) as client:
+        assert client.get("/admin/", follow_redirects=False).status_code == 302
+        client.cookies.set("sauron_session", TOKEN)
+        assert client.get("/admin/").status_code == 200
+        page = client.get("/admin/questions")
+        assert page.status_code == 200
+        for text in ("Deploy site A", "Deploy site B", "alice", "bob"):
+            assert text in page.text
+        details = client.get("/admin/api/questions/" + re.search(r'data-question="(\d+)"', page.text)[1])
+        assert "engineering" in details.text
+        assert client.get("/admin/settings/profiles").status_code == 200

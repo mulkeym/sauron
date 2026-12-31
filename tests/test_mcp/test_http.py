@@ -58,13 +58,11 @@ def test_native_mcp_rejects_missing_application_key():
 
 
 def test_native_mcp_does_not_intercept_admin_redirect_or_unknown_routes():
-    from src.admin.routes import _create_session, _active_sessions
-    token = _create_session()
+    from tests.panel import TOKEN
     with TestClient(_app(), follow_redirects=False) as client:
-        client.cookies.set("sauron_session", token)
+        client.cookies.set("sauron_session", TOKEN)
         admin = client.get("/admin")
         unknown = client.get("/not-an-mcp-route", headers=_headers())
-    _active_sessions.discard(token)
     assert admin.status_code == 307
     assert admin.headers["location"].endswith("/admin/")
     assert unknown.status_code == 404

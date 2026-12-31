@@ -1,6 +1,7 @@
 import re
 from src.admin.routes import _apply_settings_update
 from src.config import settings
+from tests.panel import TOKEN
 
 
 def test_apply_settings_update_is_partial():
@@ -82,13 +83,12 @@ def test_apply_settings_update_blank_numeric_kept():
 def _client():
     from fastapi.testclient import TestClient
     from src.main import create_app
-    return TestClient(create_app())
+    return TestClient(create_app(), cookies={"sauron_session": TOKEN})
 
 
 def test_settings_redirects_to_first_section():
     from unittest.mock import patch
-    with patch("src.admin.routes._is_authenticated", return_value=True):
-        resp = _client().get("/admin/settings", follow_redirects=False)
+    resp = _client().get("/admin/settings", follow_redirects=False)
     assert resp.status_code in (302, 307)
     assert resp.headers["location"].endswith("/admin/settings/security")
 
@@ -104,8 +104,7 @@ def test_each_config_section_renders_with_active_marker():
     store.uncovered_document_groups.return_value = []
     store.get_acl_group_names.return_value = []
     for key in ["security", "models", "retrieval", "system", "maintenance"]:
-        with patch("src.admin.routes._is_authenticated", return_value=True), \
-             patch("src.admin.routes.get_metadata_store", return_value=store):
+        with patch("src.admin.routes.get_metadata_store", return_value=store):
             resp = c.get(f"/admin/settings/{key}")
         assert resp.status_code == 200, key
         assert re.search(rf'href="/admin/settings/{key}"\s+aria-current="page"', resp.text), key
@@ -114,8 +113,7 @@ def test_each_config_section_renders_with_active_marker():
 def test_management_pages_render_in_shell():
     from unittest.mock import patch, AsyncMock
     c = _client()
-    with patch("src.admin.routes._is_authenticated", return_value=True), \
-         patch("src.admin.routes.get_metadata_store") as mg:
+    with patch("src.admin.routes.get_metadata_store") as mg:
         store = AsyncMock()
         store.load_all_hints.return_value = []
         store.list_datasets.return_value = []
@@ -141,8 +139,7 @@ def test_apply_settings_update_partial_other_direction():
 def test_categories_page_renders_in_shell():
     from unittest.mock import patch, AsyncMock
     c = _client()
-    with patch("src.admin.routes._is_authenticated", return_value=True), \
-         patch("src.admin.routes.get_metadata_store") as mg:
+    with patch("src.admin.routes.get_metadata_store") as mg:
         store = AsyncMock()
         store.list_categories.return_value = []
         mg.return_value = store

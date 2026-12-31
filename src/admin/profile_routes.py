@@ -7,7 +7,7 @@ import sqlite3
 import time
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.agent import profile_store
@@ -48,6 +48,11 @@ def preview_prompt(profile_id: str, request: PromptRequest):
             "routing_prompt": get_classification_prompt(request.config)}
 
 
+def _who(http: Request) -> str:
+    from src.admin import routes  # it includes this router
+    return routes._who(http)
+
+
 def _store_call(fn, *args):
     try:
         return fn(*args)
@@ -77,13 +82,13 @@ def save_draft(profile_id: str, request: DraftRequest):
 
 
 @router.post("/api/answer-profiles/{profile_id}/publish")
-def publish_profile(profile_id: str, request: VersionRequest):
-    return _store_call(profile_store.publish, profile_id, request.expected_version, settings.admin_username)
+def publish_profile(profile_id: str, request: VersionRequest, http: Request):
+    return _store_call(profile_store.publish, profile_id, request.expected_version, _who(http))
 
 
 @router.post("/api/answer-profiles/{profile_id}/revisions/{revision}/activate")
-def activate_revision(profile_id: str, revision: int, request: VersionRequest):
-    return _store_call(profile_store.activate_revision, profile_id, revision, request.expected_version, settings.admin_username)
+def activate_revision(profile_id: str, revision: int, request: VersionRequest, http: Request):
+    return _store_call(profile_store.activate_revision, profile_id, revision, request.expected_version, _who(http))
 
 
 async def run_preview(profile_id: str, request: PreviewRequest):

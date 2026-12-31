@@ -4,10 +4,12 @@ from unittest.mock import patch, AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.panel import TOKEN
+
 
 def _client():
     from src.main import create_app
-    return TestClient(create_app())
+    return TestClient(create_app(), cookies={"sauron_session": TOKEN})
 
 
 def _group(name="finance", display_name="Finance", description="Budget", active=True):
@@ -55,8 +57,7 @@ def _store():
 
 def test_security_page_renders_access_sections():
     c = _client()
-    with patch("src.admin.routes._is_authenticated", return_value=True), \
-         patch("src.admin.routes.get_metadata_store", return_value=_store()):
+    with patch("src.admin.routes.get_metadata_store", return_value=_store()):
         resp = c.get("/admin/settings/security")
     assert resp.status_code == 200
     assert "ACL Groups" in resp.text
@@ -69,8 +70,7 @@ def test_add_acl_group():
     c = _client()
     store = _store()
     store.get_acl_group.return_value = None  # not existing
-    with patch("src.admin.routes._is_authenticated", return_value=True), \
-         patch("src.admin.routes.get_metadata_store", return_value=store):
+    with patch("src.admin.routes.get_metadata_store", return_value=store):
         resp = c.post("/admin/api/acl-groups/add", data={
             "name": "clinical",
             "display_name": "Clinical",
@@ -85,8 +85,7 @@ def test_add_persona():
     c = _client()
     store = _store()
     store.get_persona.return_value = None
-    with patch("src.admin.routes._is_authenticated", return_value=True), \
-         patch("src.admin.routes.get_metadata_store", return_value=store):
+    with patch("src.admin.routes.get_metadata_store", return_value=store):
         resp = c.post("/admin/api/personas/add", data={
             "name": "rita",
             "display_name": "Rita",
@@ -100,8 +99,7 @@ def test_add_persona():
 
 def test_persona_edit_form():
     c = _client()
-    with patch("src.admin.routes._is_authenticated", return_value=True), \
-         patch("src.admin.routes.get_metadata_store", return_value=_store()):
+    with patch("src.admin.routes.get_metadata_store", return_value=_store()):
         resp = c.get("/admin/api/personas/mike/edit")
     assert resp.status_code == 200
     assert 'name="display_name"' in resp.text
@@ -111,8 +109,7 @@ def test_persona_edit_form():
 def test_playground_uses_personas():
     c = _client()
     store = _store()
-    with patch("src.admin.routes._is_authenticated", return_value=True), \
-         patch("src.admin.routes.get_metadata_store", return_value=store):
+    with patch("src.admin.routes.get_metadata_store", return_value=store):
         resp = c.get("/admin/playground")
     assert resp.status_code == 200
     assert "Mike" in resp.text

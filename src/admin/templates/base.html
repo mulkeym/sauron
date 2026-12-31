@@ -33,7 +33,7 @@
     {% endfor %}
   {% endfor %}
   </nav>
-  <div class="who"><div><strong>{{ admin_name() if admin_name else "" }}</strong><a href="/admin/logout">Sign out</a></div>
+  <div class="who"><div><strong>{{ request.state.person.name if request and request.state.person else "" }}</strong><a href="/admin/logout">Sign out</a></div>
     <button type="button" class="square" data-theme-switch aria-label="Light or dark" title="Light or dark">{{ ui.icon("light") }}</button></div>
 </div>
 <div class="small-nav"><img src="/admin/static/eye.svg" alt="Sauron" width="34" height="34"><label class="hide" for="small-menu">Page</label>

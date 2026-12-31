@@ -3,7 +3,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import secrets
 import tempfile
 import time
 from contextlib import AsyncExitStack
@@ -14,23 +13,27 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Request, Form, UploadFile, File, HTTPException, Depends
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from src.admin import sign_in_routes
 from src.admin.assets import Marked
 from src.api.routes_ingest import get_metadata_store, get_vector_store, get_schema_registry
 from src.audit.statistics import KINDS, duration
 from src.config import settings
 from src.ingestion.queue import ingest_queue
 from src.ingestion.uploads import save_upload
+from src.sso.sessions import EMERGENCY
 
 logger = logging.getLogger(__name__)
 
 
 async def _require_admin_api(request: Request):
+    if getattr(request.state, "person", None) is None:  # src/auth/http.py has looked already, if it stands in front
+        request.state.person = await sign_in_routes.person_here(request)
     if request.url.path.startswith("/admin/api/"):
-        if not _is_authenticated(request):
+        if request.state.person is None:
             raise HTTPException(status_code=401, detail="Admin login required")
-        from src.auth.http import same_origin
+        from src.auth.http import from_here
         origin = request.headers.get("origin")
-        if origin and not same_origin(origin, str(request.url)):
+        if origin and not from_here(origin, request):
             raise HTTPException(status_code=403, detail="Admin requests must use the same origin")
 
 
@@ -38,31 +41,21 @@ router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(_requi
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 templates.env.add_extension(Marked)
-templates.env.globals["admin_name"] = lambda: settings.admin_username
 templates.env.globals["duration"] = duration
 templates.env.globals["page_label"] = page_label
-
-# Session management — simple signed cookie
-_session_secret = secrets.token_hex(32)
-_active_sessions: set[str] = set()
-
-
-def _create_session() -> str:
-    token = secrets.token_hex(32)
-    _active_sessions.add(token)
-    return token
-
-
-def _is_authenticated(request: Request) -> bool:
-    token = request.cookies.get("sauron_session", "")
-    return token in _active_sessions
 
 
 def _require_login(request: Request):
     """Check if request is authenticated, redirect to login if not."""
-    if not _is_authenticated(request):
+    if request.state.person is None:
         return RedirectResponse(url="/admin/login", status_code=302)
     return None
+
+
+def _who(request: Request) -> str:
+    """The name to put on record for a change. "admin" stands for the emergency account, whatever its name is."""
+    person = request.state.person
+    return "admin" if person.service_id == EMERGENCY else person.name
 
 
 def _escape_html(s: str) -> str:
@@ -127,30 +120,6 @@ async def _play_result(store, question, answer, citations, user_groups, facts, *
     text = render_citations(inline_images(answer, images, url_field="content_url"), citations or [], local_links=True)
     return _part("play_result.html", answer=text, figures=preview_html(images), citations=None if citations is None else cards, warnings=warnings,
                  groups=user_groups, facts=facts, steps=steps, names=STEPS_OF_ANSWERING), images
-
-
-@router.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request):
-    return templates.TemplateResponse(request, "login.html", {"error": ""})
-
-
-@router.post("/login")
-async def login_submit(request: Request, username: str = Form(""), password: str = Form("")):
-    if username == settings.admin_username and password == settings.admin_password:
-        token = _create_session()
-        response = RedirectResponse(url="/admin/", status_code=302)
-        response.set_cookie("sauron_session", token, httponly=True, samesite="lax", max_age=86400)
-        return response
-    return templates.TemplateResponse(request, "login.html", {"error": "Invalid username or password"})
-
-
-@router.get("/logout")
-async def logout(request: Request):
-    token = request.cookies.get("sauron_session", "")
-    _active_sessions.discard(token)
-    response = RedirectResponse(url="/admin/login", status_code=302)
-    response.delete_cookie("sauron_session")
-    return response
 
 
 async def kept_originals(docs) -> set[str]:
@@ -341,15 +310,15 @@ async def _category_row(name: str, editing: bool = False) -> HTMLResponse:
 
 
 @router.post("/api/proposals/{proposal_id}/approve")
-async def approve_proposal(proposal_id: int):
+async def approve_proposal(request: Request, proposal_id: int):
     store = get_metadata_store()
-    await store.approve_proposal(proposal_id, approved_by="admin")
+    await store.approve_proposal(proposal_id, approved_by=_who(request))
     return HTMLResponse(_part("decided.html", columns=7, text="Accepted." + _sorted_now(await _recategorize_uncategorized(store))))
 
 @router.post("/api/proposals/{proposal_id}/reject")
-async def reject_proposal(proposal_id: int):
+async def reject_proposal(request: Request, proposal_id: int):
     store = get_metadata_store()
-    await store.reject_proposal(proposal_id, rejected_by="admin")
+    await store.reject_proposal(proposal_id, rejected_by=_who(request))
     return HTMLResponse(_part("decided.html", columns=7, text="Rejected."))
 
 @router.post("/api/categories/add")
@@ -455,19 +424,19 @@ async def delete_hint_impl(hint_id):
 
 
 @router.post("/api/hints")
-async def create_hint_route(body: dict):
+async def create_hint_route(request: Request, body: dict):
     hid = await create_hint_impl(
         scope_type=body["scope_type"], scope_value=body["scope_value"],
         hint_type=body["hint_type"], target_column=body.get("target_column"),
         payload=body.get("payload") or {}, provenance=body.get("provenance", "curated"),
-        confidence=body.get("confidence", 1.0), created_by=body.get("created_by", "admin"))
+        confidence=body.get("confidence", 1.0), created_by=body.get("created_by") or _who(request))
     return {"id": hid}
 
 
 @router.post("/api/hints/bulk")
-async def bulk_import_hints_route(body: dict):
+async def bulk_import_hints_route(request: Request, body: dict):
     return {"imported": await bulk_import_hints_impl(body.get("hints", []),
-                                                     created_by=body.get("created_by", "admin"))}
+                                                     created_by=body.get("created_by") or _who(request))}
 
 
 @router.get("/api/hints")
@@ -531,7 +500,7 @@ async def delete_hint_route(hint_id: int):
 
 
 @router.post("/api/documents/read-again")
-async def read_documents_again(doc_ids: list[str] = Form([])):
+async def read_documents_again(request: Request, doc_ids: list[str] = Form([])):
     """Queue documents to be read from their kept originals. They stay the same documents."""
     chosen = set(doc_ids)
     docs = [d for d in await get_metadata_store().list_documents() if d.doc_id in chosen]
@@ -541,7 +510,7 @@ async def read_documents_again(doc_ids: list[str] = Form([])):
         await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
     for doc in ready:
         if not ingest_queue.changing(doc.doc_id):
-            await ingest_queue.submit(get_metadata_store(), action="read again", doc=doc, uploaded_by="admin")
+            await ingest_queue.submit(get_metadata_store(), action="read again", doc=doc, uploaded_by=_who(request))
     return HTMLResponse(_part("read_again.html", ready=ready, missing=[d.filename for d in docs if d.doc_id not in kept]))
 
 
@@ -586,12 +555,12 @@ async def update_document(request: Request, doc_id: str, category: str = Form(""
 
 
 @router.delete("/api/documents/{doc_id}")
-async def delete_document(doc_id: str):
+async def delete_document(request: Request, doc_id: str):
     from src.datasets import removal
     # Do not return success while a background cleanup may still fail silently.
     # The next insertion also reconciles stale IDs if this request is interrupted.
     try:
-        await removal.delete_document(get_metadata_store(), get_vector_store(), get_schema_registry(), doc_id, "admin")
+        await removal.delete_document(get_metadata_store(), get_vector_store(), get_schema_registry(), doc_id, _who(request))
     except removal.GraphNotCleaned as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     return HTMLResponse("")
@@ -1131,6 +1100,7 @@ async def playground_query(question: str = Form(""), play_user: str = Form("mike
 
 @router.post("/api/documents/upload")
 async def bulk_upload(
+    request: Request,
     files: List[UploadFile] = File(...),
     acl_groups: str = Form(""),
     category: str = Form(""),
@@ -1156,7 +1126,7 @@ async def bulk_upload(
         tmp_path = await save_upload(file)
         await ingest_queue.submit(
             get_metadata_store(), filename=file.filename, file_path=str(tmp_path), size=tmp_path.stat().st_size,
-            acl_groups=groups, uploaded_by="admin",
+            acl_groups=groups, uploaded_by=_who(request),
             category=category, dataset_id=dataset_id,
             auto_categorize=do_auto_cat, build_graph=do_build_graph, inherited_groups=inherited,
         )
@@ -1211,7 +1181,7 @@ async def knowledge_graph_page(request: Request):
 
 
 @router.post("/api/knowledge-graph/rebuild")
-async def rebuild_knowledge_graph():
+async def rebuild_knowledge_graph(request: Request):
     """Queue graph-only recovery for the current catalog; source/index data are retained."""
     if ingest_queue.has_active_jobs():
         raise HTTPException(status_code=409, detail="Wait for current ingestion or graph rebuild jobs to finish")
@@ -1221,7 +1191,7 @@ async def rebuild_knowledge_graph():
     if ingest_queue.has_active_jobs():
         raise HTTPException(status_code=409, detail="Ingestion or a graph rebuild has just started")
     await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
-    job_ids = [ingest_queue.enqueue_graph_rebuild(doc) for doc in docs]
+    job_ids = [ingest_queue.enqueue_graph_rebuild(doc, _who(request)) for doc in docs]
     return {"queued": len(job_ids), "job_ids": job_ids}
 
 
@@ -2131,6 +2101,7 @@ from src.admin.dataset_routes import router as dataset_router
 router.include_router(dataset_router)
 from src.admin.my_documents_routes import router as my_documents_router
 router.include_router(my_documents_router)
+router.include_router(sign_in_routes.router)
 from src.admin.overview_routes import router as overview_router
 router.include_router(overview_router)
 

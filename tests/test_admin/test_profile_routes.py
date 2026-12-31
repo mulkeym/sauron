@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from src.admin import routes, profile_routes
 from src.agent import profile_store
 from src.agent.profiles import active_snapshot
+from tests.panel import TOKEN
 
 
 @pytest.fixture
@@ -18,7 +19,7 @@ def client(tmp_path, monkeypatch):
 
 
 def login(client):
-    client.cookies.set("sauron_session", routes._create_session())
+    client.cookies.set("sauron_session", TOKEN)
 
 
 def test_profile_page_and_every_api_require_admin_session(client):

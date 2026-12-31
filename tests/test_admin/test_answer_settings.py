@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from src.admin import routes
 from src.admin import settings_catalog as catalog
 from src.config import settings, Settings, _load_persisted_settings
+from tests.panel import TOKEN
 
 
 @pytest.fixture
@@ -23,7 +24,7 @@ def client(monkeypatch, tmp_path):
 
 
 def login(client):
-    client.cookies.set("sauron_session", routes._create_session())
+    client.cookies.set("sauron_session", TOKEN)
 
 
 def test_admin_api_rejects_unauthenticated_read_and_write(client, monkeypatch):

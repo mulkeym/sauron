@@ -211,6 +211,8 @@ dialog h2 { font-size: 18px; font-weight: 650; letter-spacing: -.01em; margin-bo
 
 /* Signing in */
 .message { display: grid; place-items: center; padding: 24px; } .message main { width: min(340px, 100%); } .message h1 { font-size: 28px; letter-spacing: .03em; margin-top: 10px; } .message main > img { display: block; margin-left: -6px; } .message main > p { color: var(--muted); margin: 6px 0 24px; } .message form { display: grid; gap: 16px; } .message .btn { height: 42px; margin-top: 4px; }
+.message .ways { display: grid; gap: 10px; } .message .ways .btn { margin: 0; } .message .under { margin: 22px 0 0; } .message .under a { color: var(--muted); font-size: 13px; } .message .note { margin-bottom: 18px; } .message form .note { margin: 0; } .message .note code { overflow-wrap: anywhere; }
+.message main.wide { width: min(440px, 100%); } .message main.wide h1 { font-size: 22px; letter-spacing: -.01em; } .message main.wide > p { margin-bottom: 14px; }
 
 @container (max-width: 900px) {
   .now { grid-template-columns: repeat(3, minmax(0, 1fr)); } .now > div:nth-child(4) { border-left: 0; } .now > div:nth-child(n+4) { border-top: 1px solid var(--line); }

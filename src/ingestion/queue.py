@@ -144,7 +144,7 @@ class IngestQueue:
             inherited_groups=None if doc.own_groups else list(doc.acl_groups or []),
             progress="Waiting to be read again" if action == "read again" else "Waiting to be read", **fields)
 
-    def enqueue_graph_rebuild(self, doc) -> str:
+    def enqueue_graph_rebuild(self, doc, uploaded_by: str = "admin") -> str:
         """Rebuild one existing document without uploading, parsing, or reindexing it."""
         for job in self._jobs.values():
             if job.graph_only and job.doc_id == doc.doc_id and job.step not in TERMINAL:
@@ -152,7 +152,7 @@ class IngestQueue:
         job_id = str(uuid.uuid4())[:8]
         job = IngestJob(
             job_id=job_id, filename=doc.filename, file_path="",
-            acl_groups=list(doc.acl_groups), uploaded_by="admin", doc_id=doc.doc_id,
+            acl_groups=list(doc.acl_groups), uploaded_by=uploaded_by, doc_id=doc.doc_id,
             dataset_id=doc.dataset_id, graph_only=True, chunk_count=doc.chunk_count,
         )
         self._jobs[job_id] = job
@@ -160,11 +160,11 @@ class IngestQueue:
             self._queue.put_nowait(job_id)
         return job_id
 
-    def enqueue_read_again(self, doc) -> str:
+    def enqueue_read_again(self, doc, uploaded_by: str = "admin") -> str:
         """Read a document's kept original again. It stays the same document, with new content."""
         if active := self.changing(doc.doc_id):
             return active.job_id
-        job = self._about(doc, "read again", uploaded_by="admin")
+        job = self._about(doc, "read again", uploaded_by=uploaded_by)
         self._jobs[job.job_id] = job
         return self._start(job)
 

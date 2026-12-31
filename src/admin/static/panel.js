@@ -32,12 +32,12 @@ for (const kind of ['htmx:beforeRequest', 'htmx:beforeSwap']) document.addEventL
   if (document.getElementById('sure').open && renews(event.detail.elt)) event.preventDefault();
 });
 
-// Sessions end when the server restarts. Another tab to sign in keeps what was typed here.
+// Sessions end after a while. Another tab to sign in keeps what was typed here.
 let told = false;
 function signedOut(byItself) {
   if (byItself && told) return;
   told = true;
-  sure('You have been signed out. Sign in again in the new tab, then repeat this here.', 'Sign in').then(yes => { if (yes) open('/admin/login', '_blank', 'noopener'); });
+  sure('You have been signed out. Sign in again in the new tab, then repeat this here.', 'Sign in').then(yes => { if (yes) open('/admin/', '_blank', 'noopener'); });
 }
 // Pages with [data-shows-errors] say themselves what went wrong.
 for (const kind of ['htmx:responseError', 'htmx:sendError']) document.addEventListener(kind, event => {

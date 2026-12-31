@@ -11,6 +11,7 @@ from src.admin import routes
 from src.admin import settings_catalog as catalog
 from src.config import DIAGRAM_LINK_FIELDS, Settings, _load_persisted_settings, settings
 from src.documents_page import links
+from tests.panel import TOKEN
 from tests.test_admin.test_dataset_access import library  # noqa: F401
 from tests.test_admin.test_dataset_page import words
 
@@ -32,7 +33,7 @@ async def panel(library, monkeypatch, tmp_path):  # noqa: F811
     app = FastAPI()
     app.include_router(routes.router)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://sauron.test") as client:
-        client.cookies.set("sauron_session", routes._create_session())
+        client.cookies.set("sauron_session", TOKEN)
         library.client = client
 
         async def save(address=None, **fields):
@@ -213,7 +214,7 @@ async def test_only_administrators_see_or_change_it(panel):
     panel.client.cookies.clear()
     assert (await panel.client.get(PAGE)).status_code == 302
     assert (await panel.save_address("https://evil.example")).status_code == 401
-    panel.client.cookies.set("sauron_session", routes._create_session())
+    panel.client.cookies.set("sauron_session", TOKEN)
     assert (await panel.client.post(SAVE, data={"address": "https://evil.example"}, headers={"Origin": "https://evil.example"})).status_code == 403
     assert not catalog.SETTINGS_PATH.exists()
 

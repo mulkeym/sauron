@@ -1,4 +1,5 @@
 """Exercise the real application boundary, including the settings-reset exploit."""
+import asyncio
 import json
 import re
 from unittest.mock import AsyncMock, patch
@@ -6,10 +7,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from src.admin import routes as admin
+from src.auth import emergency
 from src.auth.api_key import ApiKeyContext, hash_api_key
 from src.auth.jwt import create_token
 from src.config import settings
+from src.db.metadata import MetadataStore
 from src.main import create_app
 
 
@@ -17,11 +19,14 @@ from src.main import create_app
 def client(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "data").mkdir()
+    store = MetadataStore(f"sqlite+aiosqlite:///{tmp_path}/meta.db")
+    asyncio.run(store.init())
+    monkeypatch.setattr("src.api.routes_ingest._metadata_store", store)
+    emergency.forget()
     monkeypatch.setattr(settings, "admin_username", "auth-test-admin")
     monkeypatch.setattr(settings, "admin_password", "auth-test-password")
     monkeypatch.setattr(settings, "api_keys", "test-key-1,test-key-2")
     monkeypatch.setattr(settings, "ssl_verify", True)
-    monkeypatch.setattr(admin, "_active_sessions", set())
     return TestClient(create_app(), follow_redirects=False)
 
 
@@ -47,7 +52,7 @@ def test_every_registered_endpoint_denies_anonymous_requests(client, headers):
                 yield route, prefix + getattr(route, "path", "")
 
     for route, path in endpoints(client.app.routes):
-        if path in ("/admin/login", "/admin/static", "/favicon.ico"):
+        if path in ("/admin/login", "/admin/emergency", "/admin/sign-in/{service_id}", "/admin/signed-in", "/admin/static", "/favicon.ico"):
             continue
         path = re.sub(r"\{[^}]+\}", "1", path)
         for method in getattr(route, "methods", None) or {"GET", "POST", "DELETE"}:
@@ -88,7 +93,7 @@ def test_admin_login_save_and_logout(client, tmp_path):
 
 def test_wrong_password_and_forged_cookie_are_rejected(client):
     response = client.post("/admin/login", data={"username": settings.admin_username, "password": "wrong"})
-    assert "Invalid username or password" in response.text
+    assert response.status_code == 401 and "Wrong user name or password" in response.text
     assert not client.cookies.get("sauron_session")
     client.cookies.set("sauron_session", "forged")
     assert client.post("/admin/api/settings", data={"admin_password": "attacker"}).status_code == 401
@@ -172,6 +177,20 @@ def test_cross_origin_admin_reads_and_writes_are_denied(client, tmp_path, source
     assert client.get("/admin/api/backup/list", headers=headers).status_code == 403
     assert client.post("/admin/api/settings", headers=headers, data={"admin_password": "attacker"}).status_code == 403
     assert not (tmp_path / "data/settings.json").exists()
+
+
+@pytest.mark.parametrize("host, source, status", [
+    ("sauron.example.org", "https://sauron.example.org", 200),  # encrypted by a proxy in front
+    ("sauron.example.org:8443", "https://sauron.example.org:8443", 200),
+    ("inside:8080", "https://sauron.example.org", 200),  # the saved address, a proxy that changes the host
+    ("inside:8080", "https://sauron.example.org.evil.example", 403),
+    ("inside:8080", "https://inside", 403), ("inside:8080", "http://sauron.example.org", 403), ("sauron.example.org", "https://sauron.example.org:8443", 403),
+])
+def test_saving_behind_a_proxy(client, monkeypatch, host, source, status):
+    monkeypatch.setattr(settings, "control_panel_address", "https://sauron.example.org")
+    sign_in(client)
+    cookie = {"Cookie": f"sauron_session={client.cookies['sauron_session']}"}
+    assert client.post("/admin/api/settings", headers={"Host": host, "Origin": source, **cookie}, data={"admin_password": "new-password"}).status_code == status
 
 
 def test_same_origin_admin_save_and_external_navigation(client):

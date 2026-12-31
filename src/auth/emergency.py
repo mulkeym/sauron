@@ -16,7 +16,7 @@ import os
 import secrets
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic
 
@@ -33,6 +33,7 @@ REMEMBERED = 1000  # addresses
 class Checked:
     ok: bool
     wait: int  # seconds until the next try counts
+    looked: bool = field(default=True, compare=False)  # False if it was too early, so the password wasn't even compared
 
 
 @dataclass
@@ -57,7 +58,7 @@ def check(name: str, password: str, where: str) -> Checked:
     """``where`` is the address somebody comes from. Others don't have to wait for their mistakes."""
     now, before = monotonic(), mistakes.get(where)
     if before and now < before.until:
-        return Checked(False, math.ceil(before.until - now))
+        return Checked(False, math.ceil(before.until - now), looked=False)
     right = _same(name, settings.admin_username) & _same(password, settings.admin_password)
     if right and settings.admin_password and settings.emergency_account:
         mistakes.pop(where, None)
