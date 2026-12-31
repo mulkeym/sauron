@@ -71,6 +71,7 @@ class AgentState(TypedDict, total=False):
     warnings: Annotated[list[str], _merge_warnings]
     read_in_full: list[str]  # doc_ids a broad question read to the end
     relevant_doc_ids: list[str]  # doc_ids that reading found something in
+    reading: dict  # what a broad question read of every file, see reading_record
     answer_profile: dict  # immutable request snapshot of one published/draft profile
     response_kind: str  # answer, clarification, or insufficient_evidence
     conversation: list[dict]

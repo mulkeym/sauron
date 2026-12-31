@@ -102,7 +102,7 @@ People who look after documents can upload, replace and delete them without Saur
 |---|---|
 | **sauron** isn't in the list for some people | The model isn't shared with their group (step 3) |
 | Every answer fails after a model change | The model refuses something Sauron needs. **Settings → Models → Test the model** shows its reason |
-| "Some documents were not read to the end" | The model failed or was too slow for part of a document. Ask again, or ask about fewer documents |
+| "Not everything was read, so this answer may be incomplete" | The model failed or was too slow for part of the files named there. Ask again, or ask about one of them alone |
 | Error 403 | The key is wrong, revoked, or its application is inactive |
 | Error 401 | Auth isn't **None**, or `X-Sauron-Username` is missing |
 | "I could not find enough usable evidence in the documents you have access to" for some people | Their group names don't match the documents, or they are in no group |

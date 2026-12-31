@@ -12,6 +12,7 @@ import math
 import time
 from itertools import chain, zip_longest
 
+from src.agent.reading_record import shortened_again
 from src.agent.state import AgentState, chunk_key
 from src.agent.strategies.document_reading import (
     cite_passages, condense, labelled, read_section, sections, unread_warning,
@@ -390,6 +391,7 @@ async def retrieve_map_reduce(
         if isinstance(summ, str) and summ.strip():
             summaries[did] = summ.strip()
     gate_exempt = set(date_filter_docs or []) | (set(relevant_doc_ids) - set(summaries))
+    set_aside = {}
     if summaries:
         async def _judge(q: str, summary: str) -> bool:
             verdict = await asyncio.to_thread(
@@ -408,7 +410,8 @@ async def retrieve_map_reduce(
         gate_concurrency = max(_settings.llm_concurrency * 2, 8)
         kept = set(await _prefilter_by_summary(summaries, question, _judge, concurrency=gate_concurrency))
         before = len(relevant_doc_ids)
-        relevant_doc_ids = [d for d in relevant_doc_ids if d in kept or d in gate_exempt]
+        set_aside = {d: doc_filenames.get(d, d) for d in relevant_doc_ids if d not in kept and d not in gate_exempt}
+        relevant_doc_ids = [d for d in relevant_doc_ids if d not in set_aside]
         logger.info(f"Map-reduce: pre-MAP relevance gate kept {len(relevant_doc_ids)}/{before} docs")
 
     # Step 2: MAP — extract relevant data from every section of each document in parallel
@@ -480,8 +483,8 @@ async def retrieve_map_reduce(
     )
     by_section = {r["doc_id"]: r for r in map_results}
 
-    from src.agent.synthesizer import _evidence_id
-    notes, read_in_full, unread, cited = [], [], [], {}
+    from src.agent.synthesizer import NOTES_CUT, _evidence_id
+    notes, read_in_full, unread, cited, files = [], [], [], {}, {}
     for did in relevant_doc_ids:
         total = totals[did]
         if not total:
@@ -504,6 +507,10 @@ async def retrieve_map_reduce(
                 [page_label(c.metadata.page, c.metadata.page_end) for c in passages[did]])
             cited[did] = [passages[did][i] for i in used]
             notes.append((name, text if complete == total else f"(Only {complete} of {total} sections were read.)\n{text}"))
+        files[did] = {
+            "name": name, "read": complete, "total": total, "found": bool(text),
+            "passages": [repr(chunk_key(c)) for c in passages[did] if not c.original and c.text.strip()],
+            "tables": [c.original for c in passages[did] if c.original]}
         logger.info(f"  {name}: read {complete}/{total} sections, {len(text):,} characters of notes")
     logger.info(f"Map-reduce: {len(notes)}/{len(relevant_doc_ids)} documents had relevant data")
 
@@ -522,17 +529,23 @@ async def retrieve_map_reduce(
             max_tokens=_settings.llm_max_output_tokens,
         )
 
+    before = notes
     notes, cut = await condense(notes, int(_settings.llm_max_context * 0.6), combine, _settings.llm_concurrency)
     if cut:
         read_in_full = []
-        warnings.append("The notes from the documents were too long to use in full, so this answer may be "
-                        "incomplete. A narrower question will give a more complete answer.")
+        warnings.append(NOTES_CUT)
+    elif notes != before:
+        warnings.append(shortened_again([name for name, _ in before]))
 
     # The passages behind the notes go first in the evidence, one document at a time
     # in turn, so that every document can be cited even if they don't all fit.
     originals = [c for c in chain.from_iterable(zip_longest(*cited.values())) if c is not None]
     for c in originals:
         c.score = doc_relevance.get(c.metadata.doc_id, c.score)
+    # The rest of these files comes along, as far as there is room for it.
+    behind_notes = {chunk_key(c) for c in originals}
+    rest = [c.model_copy(update={"whole": True, "score": doc_relevance.get(did, c.score)})
+            for did in cited for c in passages[did] if chunk_key(c) not in behind_notes]
 
     answers.step("searching")
     return {
@@ -542,7 +555,7 @@ async def retrieve_map_reduce(
                 doc_id="map-reduce", filename=name, doc_type="synthesis",
                 chunk_index=i, start_char=0, acl_groups=["ALL"],
             ),
-        ) for i, (name, text) in enumerate(notes)] + originals,
+        ) for i, (name, text) in enumerate(notes)] + originals + rest,
         "technical_context_keys": [repr(chunk_key(c)) for c in originals],
         "retrieval_attempts": state.get("retrieval_attempts", 0) + 1,
         "warnings": warnings,
@@ -550,4 +563,7 @@ async def retrieve_map_reduce(
         "feedback_boosts": feedback_boosts,
         "read_in_full": read_in_full,
         "relevant_doc_ids": list(cited),
+        "reading": {
+            "files": files, "set_aside": set_aside, "passed_over": passed_over,
+            "everything": len(files) == len(relevant_doc_ids) and not (set_aside or passed_over or unread or cut)},
     }

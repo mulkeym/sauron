@@ -71,7 +71,8 @@ async def read(library):
 
 
 def notes_text(result):
-    return "\n".join(c.text for c in result["retrieved_chunks"])
+    """Only the notes. The files' own text comes along with them."""
+    return "\n".join(c.text for c in result["retrieved_chunks"] if c.metadata.doc_id == "map-reduce")
 
 
 @pytest.mark.asyncio
@@ -108,9 +109,8 @@ async def test_one_very_long_passage_is_split_without_losing_text(library):
 async def test_notes_are_kept_per_document_with_its_name(library):
     library.docs.update(north=document("north", 7), south=document("south", 3))
     result = await read(library)
-    chunks = {c.metadata.filename: c for c in result["retrieved_chunks"]}
+    chunks = {c.metadata.filename: c for c in result["retrieved_chunks"] if c.metadata.doc_id == "map-reduce"}
     assert set(chunks) == {"north.pdf", "south.pdf"}
-    assert all(c.metadata.doc_id == "map-reduce" for c in chunks.values())
     assert len(facts(chunks["south.pdf"].text)) == 3 and "south.pdf" in chunks["south.pdf"].text
 
 
@@ -132,7 +132,7 @@ async def test_a_partly_read_document_is_used_and_reported(library):
     assert "FACT-guide-000" not in notes_text(result)
     assert result["read_in_full"] == []
     [warning] = result["warnings"]
-    assert "guide.pdf (2 of 3 sections)" in warning
+    assert "guide.pdf (2 of 3 sections read)" in warning
 
 
 @pytest.mark.asyncio
@@ -196,7 +196,6 @@ async def test_notes_too_long_for_the_answer_are_condensed_until_they_fit(librar
     result = await read(library)
     assert len(facts(notes_text(result))) == 24
     assert len(notes_text(result)) <= 6000
-    assert result["warnings"] == []
 
 
 @pytest.mark.asyncio
@@ -275,7 +274,8 @@ async def test_the_answer_is_given_the_pages_of_what_was_read(library, monkeypat
     assert "uplink is 10G (pages 2–3) [E" in found["retrieved_chunks"][0].text
     evidence = synthesizer.build_evidence_pack({"question": QUESTION, **found})
     assert "Source: north.pdf (document); pages 2–3" in evidence.model_context
-    assert [(c.page, c.page_end) for c in evidence.citations if c.doc_id == "north"] == [(2, 3)]
+    # What the note names comes first, then the rest of the file.
+    assert [(c.page, c.page_end) for c in evidence.citations if c.doc_id == "north"] == [(2, 3), (1, None), (3, None)]
 
 
 def test_a_note_whose_passage_did_not_fit_names_no_passage(monkeypatch):
@@ -324,19 +324,25 @@ def pack(monkeypatch, **state):
     return synthesizer.build_evidence_pack({"question": QUESTION, "retrieved_chunks": chunks, "warnings": [], **state})
 
 
+def was_read(*names):
+    from src.agent.state import chunk_key
+    return {"files": {n: {"name": f"{n}.pdf", "read": 1, "total": 1, "found": True, "tables": [],
+                          "passages": [repr(chunk_key(c)) for c in document(n, 30)]} for n in names}}
+
+
 def test_original_passages_never_crowd_out_the_notes(monkeypatch):
-    evidence = pack(monkeypatch, read_in_full=["north", "south"])
+    evidence = pack(monkeypatch, reading=was_read("north", "south"))
     assert "notes about north" in evidence.context and "notes about south" in evidence.context
     assert evidence.context.index("FACT-north-000") < evidence.context.index("notes about north")  # originals still lead
     assert len(evidence.context) <= 20_000
     # Every passage was read, so nothing is missing; it is only not quoted in full.
     [warning] = evidence.warnings
-    assert "notes" in warning and "incomplete" not in warning
+    assert "summarized what they say" in warning and "incomplete" not in warning
 
 
-def test_passages_left_out_of_a_partly_read_document_are_still_reported(monkeypatch):
-    evidence = pack(monkeypatch, read_in_full=["north"])
-    assert any("coverage may be incomplete" in w for w in evidence.warnings)
+def test_passages_left_out_of_a_file_that_was_not_read_are_still_reported(monkeypatch):
+    evidence = pack(monkeypatch, reading=was_read("north"))
+    assert any(re.match(r"\d+ of the 30 passages found didn't fit, so this answer may be incomplete", w) for w in evidence.warnings)
 
 
 def test_a_question_that_mentions_a_diagram_keeps_every_document(monkeypatch):
@@ -385,7 +391,7 @@ async def test_warnings_from_every_step_are_shown_with_the_answer(library, answe
     assert "10G" in result.answer
     shown = "\n".join(result.warnings)
     assert "Scope warning." in shown
-    assert "guide.pdf (2 of 3 sections)" in shown
+    assert "guide.pdf (2 of 3 sections read)" in shown
     assert "knowledge graph" in shown.lower()
     assert len(result.warnings) == len(set(result.warnings))
 

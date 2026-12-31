@@ -48,7 +48,9 @@ def _rerank_merge(state, vector_store) -> dict:
     if not settings.rerank_final_enabled:
         return {}
     # Scores end up relative to the best one, so a stored table would lower those of the page text.
-    chunks = [c for c in state.get("retrieved_chunks", []) if not getattr(c, "original", None)]
+    # Files passed on as a whole aren't put in order by them.
+    chunks = [c for c in state.get("retrieved_chunks", [])
+              if not getattr(c, "original", None) and not getattr(c, "whole", False)]
     if not chunks:
         return {}
     boosts = state.get("feedback_boosts", {}) or {}
@@ -191,12 +193,17 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
                 retrieve_structured(retry_state, vector_store=vector_store, schema_registry=schema_registry)
                 if structured_enabled(retry_state) else _asyncio.sleep(0, result={}),
             )
-            # Merge: map-reduce synthetic chunk + sweep raw chunks (deduplicated)
+            # Merge: map-reduce synthetic chunk + sweep raw chunks (deduplicated). A file that was
+            # read to the end and has nothing on the question would only take the others' place.
+            from src.agent.reading_record import without_findings
             merged_chunks = mr_result.get("retrieved_chunks", [])
             seen_keys = {chunk_key(c) for c in merged_chunks}
+            reading = mr_result.get("reading") or {}
+            nothing = without_findings(reading)
             for c in sweep_result.get("retrieved_chunks", []):
                 key = chunk_key(c)
-                if key not in seen_keys:
+                if key not in seen_keys and c.metadata.doc_id not in nothing:
+                    c.whole = bool(reading)
                     merged_chunks.append(c)
                     seen_keys.add(key)
             for c in struct_result.get("retrieved_chunks", []):
@@ -225,6 +232,7 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             result["technical_context_keys"] = mr_result.get("technical_context_keys", [])
             result["read_in_full"] = mr_result.get("read_in_full", [])
             result["relevant_doc_ids"] = mr_result.get("relevant_doc_ids", [])
+            result["reading"] = reading
             result["warnings"] = mr_result.get("warnings", []) + struct_result.get("warnings", [])
             # Add lightweight metadata context from documents not fully MAP'd
             try:

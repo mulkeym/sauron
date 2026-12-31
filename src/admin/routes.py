@@ -970,8 +970,9 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
                 cited_ids = [c.doc_id for c in citations]
 
-                doc_fn_map = {c.metadata.doc_id: c.metadata.filename for c in chunks
-                              if c.metadata.doc_id not in SYNTHETIC_IDS}
+                doc_fn_map = {did: f["name"] for did, f in (final_state.get("reading") or {}).get("files", {}).items()}
+                doc_fn_map.update({c.metadata.doc_id: c.metadata.filename for c in chunks
+                                   if c.metadata.doc_id not in SYNTHETIC_IDS})
 
                 # A document is only irrelevant if all of it was read and nothing was found.
                 mr_relevant_ids = list(final_state.get("relevant_doc_ids") or [])

@@ -165,10 +165,10 @@ def unread_warning(unread: list[tuple[str, int, int]], out_of_time: bool) -> str
     """Name the documents that were not read to the end, as ``(name, sections read, sections)``."""
     if not unread:
         return ""
-    shown = ", ".join(f"{name} ({read} of {total} sections)" if read else f"{name} (not read)"
+    shown = ", ".join(f"{name} ({read} of {total} sections read)" if read else f"{name} (not read)"
                       for name, read, total in unread[:10])
     if len(unread) > 10:
         shown += f" and {len(unread) - 10} more"
-    return (f"Some documents were not read to the end, so this answer may be incomplete: {shown}."
-            + (" Reading stopped to leave time for the answer. A narrower question needs less reading."
-               if out_of_time else ""))
+    return (f"Not everything was read, so this answer may be incomplete: {shown}."
+            + (" Reading stopped to leave time for the answer." if out_of_time else "")
+            + f" Ask about {'this file' if len(unread) == 1 else 'one of these files'} alone to cover the rest.")

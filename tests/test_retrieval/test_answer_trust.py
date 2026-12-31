@@ -224,7 +224,7 @@ def test_model_aliases_only_cover_budgeted_authorized_passages(monkeypatch):
     assert "secret" not in pack.model_context and "x" * 2000 not in pack.model_context
     assert pack.citations[0].source_revision == "a" * 64
     assert len(pack.model_context) <= settings.llm_max_context
-    assert any("excluded 1" in w for w in pack.warnings)
+    assert any(w.startswith("1 of the 2 passages found didn't fit") for w in pack.warnings)
     result = finalize_answer({}, "Known [E1].", pack, aliases=pack.aliases)
     assert result["citations"][0].doc_id == "allowed"
     assert result["citations"][0].source_revision == "a" * 64

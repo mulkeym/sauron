@@ -166,7 +166,7 @@ async def add_stored_tables(result, questions, state, vector_store, schema_regis
     scores = {chunk_key(r): r.score for r in rows}
     tables = [t for t in tables if any(chunk_key(p) in scores for p in t.passages)]
     tables.sort(key=lambda t: -max(scores.get(chunk_key(p), 0.0) for p in t.passages))
-    already = {(c.metadata.doc_id, c.original) for c in chunks if c.original}  # read for a broad question
+    already = {(c.metadata.doc_id, c.original) for c in chunks if c.original and not c.whole}  # behind the notes of a broad question
     queried = ((result.get("structured_trace") or {}).get("sql") or "").lower() if result.get("sql_results") else ""
     room, added, shown_whole = _room(), [], set()
     for table in tables:
@@ -184,7 +184,9 @@ async def add_stored_tables(result, questions, state, vector_store, schema_regis
 
     # The sentences about a table's rows give way to the table, unless it could not be read.
     replaced = shown_whole | {chunk_key(c) for c in added}
-    chunks = [c for c in chunks if c.original or chunk_key(c) not in replaced] + added
+    leading = {(c.metadata.doc_id, c.original) for c in added}  # not once more with the rest of its file
+    chunks = [c for c in chunks if (c.metadata.doc_id, c.original) not in leading
+              and (c.original or chunk_key(c) not in replaced)] + added
     known = {chunk_key(c) for c in chunks} | {chunk_key(p) for t in tables for p in t.passages}
     result["retrieved_chunks"] = chunks + [r for r in rows if chunk_key(r) not in known]
     result["technical_context_keys"] = [*result.get("technical_context_keys", []), *[repr(chunk_key(c)) for c in added]]

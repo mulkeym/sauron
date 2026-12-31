@@ -41,7 +41,7 @@ A refused answer ("I could not find enough usable evidence", "I could not verify
 | `pictures` | number of pictures sent |
 
 - **Answered with gaps** means that something of the answer is known to be missing: a quotation left out, documents not read to the end, a long table cut, parts of the question without a search of their own, or a failed search in tables, graph or diagrams.
-- Notes that come with about half of all complete answers ("Context budget excluded 12 retrieved passages") are kept as notes and don't count as gaps. Otherwise the number would say nothing.
+- Notes that come with about half of all complete answers ("12 of the 30 passages found didn't fit") are kept as notes and don't count as gaps. Otherwise the number would say nothing.
 - **Failed** is an error, or a reply of the model that couldn't be read. **Stopped** (the person closed the chat) isn't a failure.
 - Results are decided where the answer is made, not from its text.
 

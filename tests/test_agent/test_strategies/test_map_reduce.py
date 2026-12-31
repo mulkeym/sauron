@@ -214,11 +214,11 @@ async def test_retrieve_map_reduce_gates_then_maps_relevant_docs():
          patch("src.api.routes_ingest.get_metadata_store", return_value=store):
         result = await retrieve_map_reduce(state, vector_store=vector_store)
 
-    chunks = result["retrieved_chunks"]
-    assert len(chunks) == 1
-    text = chunks[0].text
-    assert "Acme" in text                  # relevant doc's data made it through
-    assert "pay rate tables" not in text   # irrelevant doc was gated out
+    [notes, original] = result["retrieved_chunks"]
+    assert "Acme" in notes.text            # relevant doc's data made it through
+    assert original.metadata.doc_id == "d1" and original.whole   # with the text of that file
+    assert not any("pay rate tables" in c.text for c in result["retrieved_chunks"])   # irrelevant doc was gated out
+    assert list(result["reading"]["set_aside"]) == ["d2"] and not result["reading"]["everything"]
     # d2 was gated out, so its full-content MAP extraction was never fetched.
     fetched = {c.args[0] for c in vector_store.get_chunks_by_doc.call_args_list}
     assert "d2" not in fetched
