@@ -126,3 +126,44 @@ async def test_readings_that_do_not_exist_are_left_out(store, monkeypatch):
     monkeypatch.setattr(system_state, "memory", lambda: None)
     monkeypatch.setattr(system_state.shutil, "disk_usage", broken)
     assert [t["name"] for t in (await system_state.right_now(store))["tiles"]] == ["Model server", "Questions", "Files"]
+
+
+@pytest.fixture
+def outside(monkeypatch):
+    from src.config import settings
+    from src.retrieval import index_model, services
+    services.forget()
+    index_model.reset()
+    for name, value in {"embedding_mode": "api", "rerank_mode": "api", "rerank_api_url": "http://ranks/v1"}.items():
+        monkeypatch.setattr(settings, name, value)
+    yield services
+    services.forget()
+    index_model.reset()
+
+
+@pytest.mark.asyncio
+async def test_outside_services_are_shown_only_if_they_are_used(store, outside, monkeypatch):
+    from src.config import settings
+    outside.worked(outside.EMBEDDING)
+    assert (await tile(store, "Embedding service"))["value"] == "Working"
+    assert (await tile(store, "Reranking service"))["value"] == "Not used yet"
+    monkeypatch.setattr(settings, "embedding_mode", "local")
+    monkeypatch.setattr(settings, "rerank_mode", "local")
+    assert not {"Embedding service", "Reranking service"} & {t["name"] for t in (await system_state.right_now(store))["tiles"]}
+
+
+@pytest.mark.asyncio
+async def test_a_failing_service_says_what_that_means(store, outside):
+    outside.failed(outside.EMBEDDING, RuntimeError("off"))
+    outside.failed(outside.RERANKER, RuntimeError("off"))
+    embedding, reranking = await tile(store, "Embedding service"), await tile(store, "Reranking service")
+    assert (embedding["value"], embedding["tone"]) == ("Not answering", "bad") and embedding["at"]
+    assert (reranking["note"], reranking["tone"]) == ("The built-in one is used since", "warn")
+
+
+@pytest.mark.asyncio
+async def test_the_progress_of_new_vectors_is_shown(store, outside):
+    from src.retrieval import index_model
+    index_model._set(state=index_model.COMPUTING, done=500, total=2000)
+    found = await tile(store, "Preparing the documents")
+    assert (found["value"], found["share"]) == ("500 of 2,000", 25)

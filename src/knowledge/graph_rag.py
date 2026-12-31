@@ -26,6 +26,7 @@ _initialized = False
 # ainserts return early with "Request queued" and the caller marks KG complete
 # with 0 entities even though extraction never ran for that document.
 _insert_lock = asyncio.Lock()
+_opening = asyncio.Lock()  # a question can come in while the graph is still being opened
 
 # Default on-disk LightRAG working directory (relative to process cwd).
 LIGHTRAG_DIR = Path("data/lightrag")
@@ -198,11 +199,18 @@ def estimate_kg_timeout_seconds(text: str) -> int:
 
 async def get_lightrag() -> LightRAG:
     """Get or create the LightRAG instance."""
-    global _rag_instance, _initialized
-
     if _rag_instance is not None and _initialized:
         return _rag_instance
+    from src.retrieval.index_model import require_ready
+    require_ready()  # its files hold vectors too
+    async with _opening:
+        if _rag_instance is not None and _initialized:
+            return _rag_instance
+        return await _open_lightrag()
 
+
+async def _open_lightrag() -> LightRAG:
+    global _rag_instance, _initialized
     embed_dim = _detect_embed_dim()
     llm_async = _safe_concurrency(settings.llm_concurrency)
     # Parallel insert tracks concurrent docs/chunks in the pipeline. With API

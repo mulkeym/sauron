@@ -463,3 +463,16 @@ def test_tables_relevant_scored_reports_all_scores(monkeypatch):
     assert scored[0][0].table == "t_hi" and scored[0][2] is True
     assert scored[1][0].table == "t_lo" and scored[1][2] is False
     assert scored[0][1] > scored[1][1]
+
+
+def test_only_the_model_it_was_measured_with_uses_the_similarity_limit(monkeypatch):
+    from types import SimpleNamespace
+    from src.agent.strategies import structured
+    from src.config import settings
+    tables = [SimpleNamespace(table="prices", description="", columns=[])]
+    ask = lambda: structured.tables_relevant_to("q", tables, embed_query_fn=lambda q: [1.0, 0.0],
+                                                embed_texts_fn=lambda t: [[0.1, 1.0]])
+    monkeypatch.setattr(settings, "embedding_model_name", "nomic-ai/nomic-embed-text-v1")
+    assert ask() == []
+    monkeypatch.setattr(settings, "embedding_model_name", "nemotron-embed-1b")
+    assert ask() == tables

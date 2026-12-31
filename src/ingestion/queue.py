@@ -243,6 +243,8 @@ class IngestQueue:
                 continue
             job.taken, stopped = True, False
             try:
+                from src.retrieval import index_model
+                await index_model.until_ready()
                 await self._process_job(job, vector_store, metadata_store)
             except asyncio.CancelledError:
                 stopped = True  # its upload stays open, and is called interrupted at the next start

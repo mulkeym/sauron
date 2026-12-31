@@ -15,16 +15,10 @@ SYNTHETIC = {"map-reduce", "knowledge-graph", "metadata-context"}  # made from p
 
 def _detect_vector_size() -> int:
     """Detect embedding dimension from config or by calling the embedding endpoint."""
-    if settings.embedding_dimension > 0:
-        return settings.embedding_dimension
-    try:
+    if settings.embedding_dimension <= 0:
         from src.ingestion.embedder import embed_texts
-        vectors = embed_texts(["dimension probe"])
-        dim = len(vectors[0])
-        settings.embedding_dimension = dim
-        return dim
-    except Exception:
-        return 4096  # safe default for large models
+        settings.embedding_dimension = len(embed_texts(["dimension probe"])[0])
+    return settings.embedding_dimension
 
 
 class VectorStore:
@@ -221,6 +215,8 @@ class VectorStore:
         return chunks
 
     def upsert(self, texts: list[str], vectors: list[list[float]], metadatas: list[ChunkMetadata]) -> list[str]:
+        from src.retrieval.index_model import require_ready
+        require_ready()
         # Avoid a second local-model load when creating the first table. The
         # isolated embedding result already provides the exact dimension.
         if vectors and settings.embedding_dimension <= 0:

@@ -564,6 +564,13 @@ def structured_sql_rows(question: str, schemas, generate_fn=None, hints=None) ->
 RELEVANCE_THRESHOLD = 0.30  # permissive: bias toward attempting SQL (a false positive just costs one try)
 
 
+def relevance_threshold() -> float:
+    """How similar a table must be to the question. The limit was measured with nomic, and every
+    embedding model has a scale of its own. With another one, the table router decides alone."""
+    from src.ingestion.embedder import model_family
+    return RELEVANCE_THRESHOLD if model_family() == "nomic" else -1.0
+
+
 def _cosine(a, b) -> float:
     if len(a) != len(b):
         return 0.0  # dimension mismatch -> treat as unrelated
@@ -578,13 +585,14 @@ def _table_text(schema) -> str:
     return f"{schema.table}. {schema.description}. Columns: {cols}"
 
 
-def tables_relevant_scored(question: str, schemas, threshold: float = RELEVANCE_THRESHOLD,
+def tables_relevant_scored(question: str, schemas, threshold: float | None = None,
                            embed_query_fn=None, embed_texts_fn=None) -> list:
     """Score every ACL-filtered table against the question. Returns
     ``[(schema, score, passed), ...]`` so callers can show all scores (the gate)
     and pick the passers. No-LLM; ``embed_*_fn`` injectable for tests."""
     if not schemas:
         return []
+    threshold = relevance_threshold() if threshold is None else threshold
     eq = embed_query_fn or embed_query
     et = embed_texts_fn or embed_texts
     qv = eq(question)
@@ -593,7 +601,7 @@ def tables_relevant_scored(question: str, schemas, threshold: float = RELEVANCE_
     return [(s, c, c >= threshold) for s, c in scored]
 
 
-def tables_relevant_to(question: str, schemas, threshold: float = RELEVANCE_THRESHOLD,
+def tables_relevant_to(question: str, schemas, threshold: float | None = None,
                        embed_query_fn=None, embed_texts_fn=None) -> list:
     """Cheap, no-LLM gate: tables whose text is embedding-similar above
     ``threshold``. Thin wrapper over ``tables_relevant_scored``."""

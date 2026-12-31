@@ -10,11 +10,12 @@ from typing import get_args, get_origin, Literal
 from src.config import Settings, settings, DIAGRAM_LINK_FIELDS, diagram_environment_values
 
 SETTINGS_PATH = Path("data/settings.json")
-SECRET_FIELDS = {"admin_password", "api_keys", "vllm_api_key", "jwt_secret_key",
+SECRET_FIELDS = {"admin_password", "api_keys", "vllm_api_key", "embedding_api_key", "rerank_api_key", "jwt_secret_key",
                  "mcp_openwebui_jwt_secret", "source_download_jwt_secret", "figure_link_signing_secret", "sharepoint_client_secret", "registered_databases", "database_url"}
 RESTART_FIELDS = {
     "database_url", "lancedb_path", "lancedb_table_name", "tabular_duckdb_path",
-    "embedding_mode", "embedding_model_name", "embedding_dimension", "embedding_api_url",
+    "embedding_mode", "embedding_model_name", "embedding_dimension", "embedding_api_url", "embedding_api_key",
+    "embedding_query_prefix", "embedding_passage_prefix", "embedding_max_chars",
     "rerank_model", "audit_log_path", "mcp_enabled", "mcp_path", "mcp_server_name",
     "mcp_stateless_http", "mcp_port", "mcp_alt_port", "registered_databases",
     "max_parallel_ingestion", "max_parallel_async_query", "max_async_query_jobs",

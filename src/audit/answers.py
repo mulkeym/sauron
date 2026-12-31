@@ -103,7 +103,8 @@ class Record:
 
 def _failure(error: BaseException) -> str:
     from src.generation.llm_client import LLMConnectionError, LLMError, LLMOutputLimitError, LLMTimeoutError
-    for kinds, reason in (((LLMOutputLimitError,), "too_long"), ((LLMTimeoutError, TimeoutError), "too_slow"),
+    from src.retrieval.services import NotAvailable
+    for kinds, reason in (((NotAvailable,), "search_unavailable"), ((LLMOutputLimitError,), "too_long"), ((LLMTimeoutError, TimeoutError), "too_slow"),
                           ((LLMConnectionError,), "model_unreachable"), ((LLMError,), "model_error")):
         if isinstance(error, kinds):
             return reason

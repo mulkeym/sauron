@@ -16,6 +16,8 @@ def test_embed_texts_returns_vectors_via_api():
         mock_settings.embedding_api_url = "http://fake:8000/v1"
         mock_settings.embedding_model_name = "test-model"
         mock_settings.ssl_verify = True
+        mock_settings.embedding_api_key = mock_settings.embedding_query_prefix = mock_settings.embedding_passage_prefix = ""
+        mock_settings.embedding_max_chars = mock_settings.embedding_dimension = 0
         with patch(
             "src.ingestion.embedder.requests.post",
             return_value=_mock_resp([[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]),
@@ -41,6 +43,8 @@ def test_embed_query_adds_model_prefix_via_api():
         mock_settings.embedding_api_url = "http://fake:8000/v1"
         mock_settings.embedding_model_name = "nomic-ai/nomic-embed-text-v1"
         mock_settings.ssl_verify = True
+        mock_settings.embedding_api_key = mock_settings.embedding_query_prefix = mock_settings.embedding_passage_prefix = ""
+        mock_settings.embedding_max_chars = mock_settings.embedding_dimension = 0
         with patch("src.ingestion.embedder.requests.post", side_effect=fake_post):
             from src.ingestion.embedder import embed_query
             embed_query("test")

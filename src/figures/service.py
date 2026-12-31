@@ -243,7 +243,13 @@ async def _best_fitting(question, images):
     """
     if len(images) < 2:
         return images
-    from src.ingestion.embedder import embed_query, embed_texts
+    from src.ingestion.embedder import embed_query, embed_texts, model_family
+    if model_family() != "nomic":  # the margin was measured with its vectors
+        fits = await compare(question, images)
+        if not fits:
+            return images
+        ranked = sorted(zip(fits, images), key=lambda pair: -pair[0])
+        return [image for fit, image in ranked if fit >= ranked[0][0] / 2]
     words = [_own_words(i) for i in images]
     try:
         asked = await asyncio.to_thread(embed_query, question)

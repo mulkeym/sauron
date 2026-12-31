@@ -91,6 +91,8 @@ async def agent_query_streamed(
     """
     from src.agent.followup import Asked, resolve
     from src.generation.llm_client import llm_session
+    from src.retrieval.index_model import require_ready
+    require_ready()
     from src.agent.profiles import active_snapshot
     answer_profile = active_snapshot()
     with llm_session(headers=session_headers, agent_id=agent_id, session_id=session_id):

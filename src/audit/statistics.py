@@ -44,6 +44,7 @@ REASONS = {
     "unreadable": ("The model replied in a form that can't be read", "If it happens often, choose another model."),
     "too_long": ("The answer was longer than the model may write", "Raise the output limit under Settings, Models."),
     "too_slow": ("It took longer than allowed", "The time limits are under Settings, Models."),
+    "search_unavailable": ("The documents couldn't be searched", "Check the embedding model under Settings, Models."),
     "model_unreachable": ("The model server didn't answer", "Check the model server, then Settings, Models."),
     "model_error": ("The model server reported an error", "The question's details show the message."),
     "internal": ("An error in Sauron", "The question's details and the server's log say more."),

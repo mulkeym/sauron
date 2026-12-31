@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     embedding_mode: Literal["local", "api"] = "local"  # local model or external endpoint
     embedding_api_url: str = "http://localhost:8000/v1"  # OpenAI-compatible /v1/embeddings endpoint (only used when mode=api)
     embedding_model_name: str = "nomic-ai/nomic-embed-text-v1"  # local default; set to API model name when mode=api
+    embedding_api_key: str = ""  # leave empty if the endpoint asks for none
+    embedding_query_prefix: str = Field(default="", title="Text in front of a question", description="Some embedding models expect it. Empty: chosen by the model's name.")
+    embedding_passage_prefix: str = Field(default="", title="Text in front of a passage", description="Some embedding models expect it. Empty: chosen by the model's name.")
+    embedding_max_chars: int = Field(default=0, ge=0, title="Longest text for the embedding model (characters)", description="The rest of a longer text doesn't count for finding it by meaning. 0: chosen by the model's name.")
     embedding_batch_size: int = Field(default=4, ge=1, le=512, title="Local embedding batch size",
         description="Maximum passages per local model batch. Applies to all chunk tiers; larger batches use more memory. Changes apply on the next request.")
     embedding_cpu_threads: int = Field(default=0, ge=0, le=256, title="Embedding CPU threads",
@@ -215,7 +219,16 @@ class Settings(BaseSettings):
     # Final-N reranking
     rerank_final_enabled: bool = True
     rerank_final_top_n: int = 50  # cap on chunks the final CrossEncoder pass scores/leads
-    rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"  # the built-in one
+    rerank_mode: Literal["local", "api"] = "local"  # built-in model or external endpoint
+    rerank_api_url: str = ""  # POST {address}/rerank (only used when mode=api)
+    rerank_api_model: str = ""
+    rerank_api_key: str = ""  # leave empty if the endpoint asks for none
+
+    # Searching the documents for an answer
+    search_time_limit_seconds: int = Field(
+        default=900, ge=0, title="Time limit for searching (seconds)",
+        description="A question that many passages belong to takes longer. At the limit, the answer uses what was found and says so. 0 sets no limit.")
 
     # Chunking
     chunk_size: int = 1024

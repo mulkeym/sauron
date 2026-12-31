@@ -53,6 +53,29 @@ def _model(state) -> dict:
     return _tile("Model server", "Working", "Last reply" if state["last_answer"] else "No question since the start", at=_iso(state["last_answer"]))
 
 
+def _search() -> list[dict]:
+    """The services that Sauron needs for a search, if it doesn't do that work itself."""
+    from src.retrieval import index_model, reranker, services
+    tiles, now = [], index_model.progress()
+    page = "/admin/settings/models"
+    if now["state"] != index_model.READY and now["total"]:
+        tiles.append(_tile("Preparing the documents", f"{now['done']:,} of {now['total']:,}", "Vectors for another embedding model",
+                           share=round(100 * now["done"] / now["total"]), link=page))
+    for name, title, used, instead in (
+            (services.EMBEDDING, "Embedding service", settings.embedding_mode == "api", "No questions are possible since"),
+            (services.RERANKER, "Reranking service", reranker.outside(), "The built-in one is used since")):
+        state = services.state(name)
+        if not used:
+            continue
+        if state["working"] is False:
+            tiles.append(_tile(title, "Not answering", instead, at=_iso(state["since"]), tone="bad" if name == services.EMBEDDING else "warn", link=page))
+        elif state["working"]:
+            tiles.append(_tile(title, "Working", "Last reply", at=_iso(state["last_answer"])))
+        else:
+            tiles.append(_tile(title, "Not used yet", "No question since the start"))
+    return tiles
+
+
 async def _questions(store) -> dict:
     if running := running_questions():
         return _tile("Questions", f"{len(running)} being answered", ("Longest for " if len(running) > 1 else "For ") + duration(running[0]))
@@ -93,6 +116,6 @@ def _room() -> list[dict]:
 async def right_now(store) -> dict:
     state = await model_health.state()
     return {
-        "tiles": [_model(state), await _questions(store), await _files(store), *_room()],
+        "tiles": [_model(state), *_search(), await _questions(store), await _files(store), *_room()],
         "alert": {"last_answer": _iso(state["last_answer"])} if state["working"] is False else None,
     }
