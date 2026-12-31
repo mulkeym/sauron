@@ -4,6 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My documents</title>
+<link rel="icon" type="image/png" sizes="180x180" href="static/eye.png">
+<link rel="icon" type="image/svg+xml" href="static/eye.svg">
+<link rel="apple-touch-icon" href="static/eye.png">
 <script src="static/theme.js"></script>
 <link rel="stylesheet" href="static/page.css">
 <script src="static/page.js" defer></script>
@@ -29,7 +32,7 @@
 
 <div class="app" id="app">
   <aside class="rail">
-    <h1>My documents</h1>
+    <h1><img src="static/eye.svg" alt="" width="34" height="34">My documents</h1>
     <h2 id="sets-title">Datasets you manage</h2>
     <ul class="sets" id="sets" aria-labelledby="sets-title"></ul>
     <div class="who">
@@ -39,7 +42,7 @@
   </aside>
 
   <main class="files" id="files">
-    <div class="sets-small"><label class="hide" for="set-choice">Dataset</label><select id="set-choice"></select></div>
+    <div class="sets-small"><img src="static/eye.svg" alt="Sauron" width="34" height="34"><label class="hide" for="set-choice">Dataset</label><select id="set-choice"></select></div>
     <p class="note cut" id="cut" role="alert" hidden></p>
     <div class="head">
       <div><h2 id="title"></h2><p id="readers"></p></div>

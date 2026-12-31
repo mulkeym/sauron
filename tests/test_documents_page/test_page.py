@@ -11,7 +11,7 @@ TEXTS = {p.name: p.read_text() for p in STATIC.iterdir()}
 
 
 def test_every_file_is_served_or_a_page():
-    assert set(TEXTS) == {*routes.FILES, "page.html", "message.html"}
+    assert set(TEXTS) == {*routes.FILES, "page.html", "message.html"} - {*routes.ICONS}
 
 
 @pytest.mark.parametrize("name", sorted(TEXTS))

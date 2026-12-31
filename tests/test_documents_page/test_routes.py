@@ -191,6 +191,12 @@ async def test_every_answer_is_private_and_runs_only_the_pages_own_code(desk):
         assert "unsafe" not in policy and "http" not in policy
 
 
+async def test_the_eye_is_served_with_the_page(desk):
+    for name, kind in (("eye.svg", "image/svg+xml"), ("eye.png", "image/png")):
+        reply = await desk.client.get(f"static/{name}")
+        assert (reply.status_code, reply.headers["content-type"]) == (200, kind)
+
+
 async def test_only_the_pages_own_files_are_served(desk):
     for path in ("static/../view.py", "static/%2e%2e/view.py", "static/nothing.js", "static/page.js.bak"):
         assert (await desk.client.get(path)).status_code in (401, 404), path

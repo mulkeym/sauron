@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from src.api.routes_auth import router as auth_router
 from src.api.routes_ingest import (
@@ -161,6 +161,11 @@ def create_app() -> FastAPI:
     @app.exception_handler(NotAvailable)
     async def not_available(request, exc):
         return JSONResponse({"detail": str(exc)}, status_code=503)
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def tab_icon():
+        """For what is opened in a tab by itself, such as a picture. Pages name their icon."""
+        return FileResponse(ADMIN_STATIC / "eye.png", media_type="image/png")
 
     @app.get("/api/health")
     async def health():

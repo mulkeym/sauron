@@ -1,5 +1,12 @@
 {% macro icon(name) %}<svg class="i" aria-hidden="true"><use href="/admin/static/icons.svg#{{ name }}"/></svg>{% endmacro %}
 
+{# The eye in the browser's tab. The picture is for browsers that show no drawings there. #}
+{% macro tab_icon() %}<link rel="icon" type="image/png" sizes="180x180" href="/admin/static/eye.png">
+<link rel="icon" type="image/svg+xml" href="/admin/static/eye.svg">
+<link rel="apple-touch-icon" href="/admin/static/eye.png">{% endmacro %}
+
+{% macro full_name() %}<span class="full-name"><b>S</b>tructured <b>A</b>gentic <b>U</b>nified <b>R</b>etrieval <b>O</b>ver <b>N</b>etworks</span>{% endmacro %}
+
 {# The heading of a page. Buttons for the whole page go into the call block. #}
 {% macro head(title, text="") %}
 <div class="head"><div><h1>{{ title }}</h1>{% if text %}<p>{{ text }}</p>{% endif %}</div>{% if caller %}<div class="end">{{ caller() }}</div>{% endif %}</div>

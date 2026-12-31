@@ -30,7 +30,7 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 
 /* Datasets */
 .rail { background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 20px 12px 12px; min-height: 0; }
-.rail h1 { font-size: 17px; font-weight: 650; letter-spacing: -.01em; padding: 0 10px 18px; }
+.rail h1 { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 650; letter-spacing: -.01em; padding: 0 10px 18px; }
 .rail h2 { font-size: 13px; font-weight: 500; color: var(--muted); padding: 0 10px 6px; }
 .sets { list-style: none; padding: 0; overflow: auto; flex: 1; }
 .sets button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; text-align: left; }
@@ -172,7 +172,7 @@ dialog .row { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8p
 @media (max-width: 860px) {
   .app, .app.with-details { grid-template-columns: minmax(0, 1fr); }
   .rail { display: none; }
-  .sets-small { display: block; padding: 14px 16px 0; } .sets-small select { width: 100%; height: 40px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); padding: 0 10px; font-weight: 600; }
+  .sets-small { display: flex; align-items: center; gap: 10px; padding: 14px 16px 0; } .sets-small select { flex: 1; min-width: 0; height: 40px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); padding: 0 10px; font-weight: 600; }
   .head { padding: 16px 16px 0; flex-direction: column; gap: 14px; } .head .main { margin: 0; width: 100%; } .head h2 { display: none; } .head p { margin: 0; }
   .tools { flex-wrap: wrap; padding: 14px 16px 8px; } .find { flex: 1 1 100%; } .tabs { overflow-x: auto; } .tabs button { white-space: nowrap; padding: 0 10px; }
   .picked { flex-wrap: wrap; margin: 0; }
@@ -187,7 +187,7 @@ dialog .row { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8p
 
 /* Before the page opens, and when it can't */
 .message { display: grid; place-items: center; padding: 24px; }
-.message main { max-width: 420px; }
+.message main { max-width: 420px; } .message img { display: block; margin: 0 0 12px -4px; }
 .message h1 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; margin-bottom: 10px; }
 .message p { color: var(--muted); font-size: 15px; } .message p b { color: var(--ink); font-weight: 600; }
 .message .btn { margin-top: 22px; height: 42px; padding: 0 22px; }
