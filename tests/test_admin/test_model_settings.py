@@ -128,7 +128,7 @@ def test_an_incomplete_service_is_not_saved(admin, fields, missing):
 
 def test_the_space_at_the_end_of_a_prefix_counts(admin):
     save(admin, embedding_query_prefix="Query: ", embedding_passage_prefix="   ")
-    assert saved()["embedding_query_prefix"] == "Query: " and saved()["embedding_passage_prefix"] == ""
+    assert saved()["embedding_query_prefix"] == "Query: " and saved().get("embedding_passage_prefix", "") == ""
 
 
 def test_back_to_the_built_in_model_leaves_nothing_of_the_other_one(admin, monkeypatch):
@@ -142,7 +142,8 @@ def test_back_to_the_built_in_model_leaves_nothing_of_the_other_one(admin, monke
 
 
 def test_another_built_in_model_stays_when_the_page_is_saved(admin, monkeypatch):
-    monkeypatch.setattr(settings, "embedding_model_name", "org/own-model")
+    save(admin, embedding_mode="local", embedding_model_name="org/own-model")
+    monkeypatch.setattr(settings, "embedding_model_name", "org/own-model")  # after a restart
     save(admin, embedding_mode="local", embedding_model_name="org/own-model")
     assert saved()["embedding_model_name"] == "org/own-model"
 

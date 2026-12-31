@@ -266,9 +266,9 @@ def test_local_embedding_controls_live_and_validated(client):
     assert 'embedding-status' in page.text
     response = client.post('/admin/api/settings', data=names)
     assert response.status_code == 200 and 'Restart Sauron' not in response.text
-    saved = json.loads(catalog.SETTINGS_PATH.read_text())
+    restarted = Settings.model_validate(Settings().model_dump() | json.loads(catalog.SETTINGS_PATH.read_text()))
     for name, value in names.items():
-        assert getattr(settings, name) == saved[name] == value
+        assert getattr(settings, name) == getattr(restarted, name) == value
     before = settings.model_dump()
     for change in [{'embedding_batch_size': 0}, {'embedding_cpu_threads': -1},
                    {'embedding_cpu_interop_threads': 0}, {'embedding_worker_memory_mb': 127}]:
@@ -401,6 +401,53 @@ def test_files_of_earlier_versions_hold_values_that_nobody_chose(started_with_en
     # The next save must not turn the untouched ones into choices.
     assert started_with_environment.post('/admin/api/settings', data={'query_cache_mode':'off'}).status_code == 200
     assert in_force() == ENVIRONMENT | {'figure_public_base_url':'https://control-panel.test'}
+
+
+def test_saving_one_setting_leaves_all_others_to_the_environment(started_with_environment, monkeypatch):
+    client = started_with_environment
+    first = {'vllm_model_name':'model-one', 'vllm_api_key':'first-made-up-key', 'answer_max_images':'3', 'chunk_size':'700'}
+    for name, value in first.items():
+        monkeypatch.setenv(name.upper(), value)
+        monkeypatch.setattr(settings, name, getattr(Settings(), name))
+    assert client.post('/admin/api/settings', data={'query_cache_mode':'off', 'answer_max_images':'4'}).status_code == 200
+    assert 'first-made-up-key' not in catalog.SETTINGS_PATH.read_text()
+    for name, value in {'vllm_model_name':'model-two', 'vllm_api_key':'second-made-up-key', 'answer_max_images':'1', 'chunk_size':'800'}.items():
+        monkeypatch.setenv(name.upper(), value)
+    restarted = _load_persisted_settings(Settings())
+    assert (restarted.vllm_model_name, restarted.vllm_api_key, restarted.chunk_size) == ('model-two', 'second-made-up-key', 800)
+    assert restarted.answer_max_images == 4 and restarted.query_cache_mode == 'off', 'chosen in the panel'
+
+
+def test_an_env_file_edited_while_sauron_runs_counts_after_the_restart(started_with_environment, monkeypatch, tmp_path):
+    monkeypatch.delenv('VLLM_MODEL_NAME', raising=False)
+    (tmp_path/'.env').write_text('VLLM_MODEL_NAME=model-two\n')
+    monkeypatch.setattr(settings, 'vllm_model_name', 'model-one')  # what it was started with
+    data = {'vllm_model_name':'model-one', 'answer_max_images':'4'}  # the page still shows the old one
+    assert started_with_environment.post('/admin/api/settings', data=data).status_code == 200
+    restarted = _load_persisted_settings(Settings())
+    assert (restarted.vllm_model_name, restarted.answer_max_images) == ('model-two', 4)
+
+
+def test_a_setting_that_was_switched_off_in_the_panel_stays_off(started_with_environment, monkeypatch):
+    monkeypatch.setenv('OPENWEBUI_SHOW_DRAFT', 'true')
+    monkeypatch.setattr(settings, 'openwebui_show_draft', True)
+    for data in ({'openwebui_show_draft':'false'}, {'query_cache_mode':'off'}):
+        assert started_with_environment.post('/admin/api/settings', data=data).status_code == 200
+        assert _load_persisted_settings(Settings()).openwebui_show_draft is False
+
+
+def test_an_update_keeps_everything_in_the_file_of_an_earlier_version(started_with_environment, monkeypatch):
+    """Nobody can tell there which settings were chosen, so all of them stay as they were."""
+    catalog.SETTINGS_PATH.parent.mkdir()
+    old = Settings().model_dump() | {'vllm_model_name':'model-of-before', 'answer_max_images':2}
+    catalog.SETTINGS_PATH.write_text(json.dumps(old))
+    monkeypatch.setattr(settings, 'vllm_model_name', 'model-of-before')
+    monkeypatch.setenv('VLLM_MODEL_NAME', 'model-one')
+    monkeypatch.setenv('ANSWER_MAX_IMAGES', '3')
+    for _ in range(2):
+        restarted = _load_persisted_settings(Settings())
+        assert (restarted.vllm_model_name, restarted.answer_max_images) == ('model-of-before', 2)
+        assert started_with_environment.post('/admin/api/settings', data={'query_cache_mode':'off', 'answer_max_images':'2'}).status_code == 200
 
 
 def test_unrelated_save_does_not_persist_environment_diagram_secret(client, monkeypatch, tmp_path):

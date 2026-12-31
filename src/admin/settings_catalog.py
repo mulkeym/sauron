@@ -103,11 +103,12 @@ def apply_live(values):
 
 
 def persist_settings(values):
-    # A diagram-link setting is only saved if somebody chose it here. Otherwise it follows the environment,
-    # and a secret from there never gets into the file.
-    chosen, started = _saved(), link_settings_without_panel()
+    """Save what was changed in the control panel, now or before. Call it before apply_live: it compares with what is in force.
+
+    Everything else follows the environment, and secrets from there never get into the file."""
+    chosen, before = _saved(), configured_values()
     values = {name: value for name, value in values.items()
-              if name not in DIAGRAM_LINK_FIELDS or value and (name in chosen or value != started[name])} | {ONLY_CHOSEN: True}
+              if (name in chosen or value != before[name]) and (value or name not in DIAGRAM_LINK_FIELDS)} | {ONLY_CHOSEN: True}
     SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=SETTINGS_PATH.parent)
     try:
