@@ -15,7 +15,7 @@ COMPLETE = 'How do I attach the template when adding an edge?'
 
 
 def note(look_up=COMPLETE, form='none', situation='none'):
-    return f'LOOK UP: {look_up}\nFORM: {form}\nSITUATION: {situation}'
+    return f'SITUATION: {situation}\nFORM: {form}\nLOOK UP: {look_up}'
 
 
 @pytest.fixture
@@ -64,7 +64,7 @@ async def test_without_a_usable_reply_the_conversation_stays_attached(model, rep
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('reply', ['LOOK UP: {}\nFORM: a table\nSITUATION: none', '**LOOK UP:** {}\n\n**FORM:** a table\n\n**SITUATION:** none',
+@pytest.mark.parametrize('reply', ['SITUATION: none\nFORM: a table\nLOOK UP: {}', 'LOOK UP: {}\nFORM: a table\nSITUATION: none', '**LOOK UP:** {}\n\n**FORM:** a table\n\n**SITUATION:** none',
                                    'Look up: "{}"\nForm: a table', '- LOOK UP: {}\n- FORM: a table\n- SITUATION: none', 'LOOK UP:\n{}\nFORM:\na table\nSITUATION:\nnone'])
 async def test_the_parts_are_found_however_the_reply_is_laid_out(model, reply):
     model.reply = reply.format(COMPLETE)
@@ -75,6 +75,14 @@ async def test_the_parts_are_found_however_the_reply_is_laid_out(model, reply):
 async def test_quotes_and_backslashes_survive(model):
     model.reply = note(r'What does "show run | inc \d+" print on C:\new?')
     assert (await followup.resolve('and that one?', HISTORY)).question == r'What does "show run | inc \d+" print on C:\new?'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('request_text', ['What does "show route *" print?\nAnd show arp *', '*.cfg files: where are they kept?', '_id_ column: what is it?'])
+async def test_stars_and_underscores_of_a_command_survive(model, request_text):
+    for reply in (note(request_text), f'**LOOK UP:** {request_text}\n**FORM:** none', f'**LOOK UP: {request_text}**\n**FORM: none**'):
+        model.reply = reply
+        assert await followup.resolve('and that one?', HISTORY) == Asked(request_text, True)
 
 
 @pytest.mark.asyncio
