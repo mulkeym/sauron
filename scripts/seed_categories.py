@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from src.auth.emergency import first_password
 from src.db.metadata import MetadataStore
 
 CATEGORIES = [
@@ -70,6 +71,7 @@ CATEGORIES = [
 async def main():
     store = MetadataStore()
     await store.init()
+    first_password(store)  # Sauron itself starts later and finds a database that is no longer new.
 
     created = 0
     skipped = 0

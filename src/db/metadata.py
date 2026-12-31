@@ -1,7 +1,7 @@
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, delete, inspect, or_, select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from sqlalchemy import update
@@ -53,9 +53,11 @@ class MetadataStore:
             database_url = settings.database_url
         self.engine = create_async_engine(database_url)
         self.session_factory = async_sessionmaker(self.engine, expire_on_commit=False)
+        self.new_installation = False
 
     async def init(self):
         async with self.engine.begin() as conn:
+            self.new_installation = not await conn.run_sync(lambda c: inspect(c).has_table(DocumentRecord.__tablename__))
             await conn.run_sync(Base.metadata.create_all)
         # Migrate: add columns that may not exist in older databases
         await self._migrate()

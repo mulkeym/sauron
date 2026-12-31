@@ -331,7 +331,7 @@ class Settings(BaseSettings):
     figure_link_ttl_seconds: int = Field(default=900, ge=30, le=86400, title="Diagram link lifetime (seconds)", description="Lifetime of a newly issued diagram link (30 seconds to 24 hours). Old chat images cannot be fetched after expiry; previously downloaded copies cannot be revoked.")
     figure_link_signing_secret: str = Field(default="", title="Diagram link signing secret", description="Dedicated random secret of at least 32 characters, shared by all Sauron replicas. Rotating or clearing it revokes existing links. Leave blank when editing to keep the saved value.")
 
-    @field_validator(*DIAGRAM_LINK_FIELDS, mode="before")
+    @field_validator(*DIAGRAM_LINK_FIELDS, "admin_username", "admin_password", mode="before")
     @classmethod
     def blank_diagram_environment_uses_default(cls, value, info):
         # Compose forwards unset values as empty strings, including the TTL.

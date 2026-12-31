@@ -78,6 +78,8 @@ async def _open_index(store, patience: float = 20) -> asyncio.Task:
 async def lifespan(app: FastAPI):
     store = get_metadata_store()
     await store.init()
+    from src.auth.emergency import first_password
+    first_password(store)
     await store.interrupt_uploads()
     from src.figures.storage import FigureStore
     await FigureStore().reconcile(store)
