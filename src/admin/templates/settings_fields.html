@@ -1,7 +1,7 @@
 {% for f in fields %}
 <div class="set{% if f.name == 'answer_domain_instructions' %} tall{% endif %}"><label for="{{ f.name }}">{{ f.label }}</label>
-  <p id="{{ f.name }}_help" class="help">{{ f.description }}{% if f.restart %} Needs a restart.{% endif %}{% if f.pending %} <strong>A change pending: restart Sauron.</strong>{% endif %}{% if f.environment_override %}
-    <strong>{{ f.name|upper }} is set in the environment.</strong> The value here only counts when it isn't set there.{% if not f.secret %} Current value: <code>{{ f.effective_value }}</code>{% endif %}{% endif %}</p>
+  <p id="{{ f.name }}_help" class="help">{{ f.description }}{% if f.restart %} Needs a restart.{% endif %}{% if f.pending %} <strong>A change pending: restart Sauron.</strong>{% endif %}{% if f.in_environment %}
+    <strong>{{ f.name|upper }} is also set in the environment</strong>{% if not f.secret %}: <code>{{ f.environment_value }}</code>{% endif %}. What you save here wins.{% if f.secret %} Remove the saved value to use that one again.{% elif f.kind == "text" %} Leave it empty to use that one again.{% endif %}{% endif %}</p>
   {% if f.choices %}<select id="{{ f.name }}" name="{{ f.name }}" aria-describedby="{{ f.name }}_help">{% for choice in f.choices %}<option value="{{ choice }}"{% if f.value == choice %} selected{% endif %}>{{ choice }}</option>{% endfor %}</select>
   {% elif f.kind == "boolean" %}<select id="{{ f.name }}" name="{{ f.name }}" aria-describedby="{{ f.name }}_help"><option value="true"{% if f.value %} selected{% endif %}>On</option><option value="false"{% if not f.value %} selected{% endif %}>Off</option></select>
   {% elif f.secret %}<div class="stack"><input type="password" id="{{ f.name }}" name="{{ f.name }}" value="" autocomplete="new-password" aria-describedby="{{ f.name }}_help" placeholder="{{ 'Set. Leave it empty to keep it' if f.configured else 'Not set' }}">

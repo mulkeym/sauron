@@ -17,16 +17,13 @@
 {% endif %}
 <section class="part"><h2>{{ "Settings" if my_documents.url else "Turn it on" }}</h2>
 <form method="post" action="/admin/api/settings/my-documents">
-  {% if from_environment %}
-  <p class="muted">Sauron's address comes from <code>FIGURE_PUBLIC_BASE_URL</code> in its environment. Change it there, then restart Sauron.</p>
-  {% else %}
   <div class="set tall"><label for="address">Address where people's browsers reach Sauron</label>
     <div class="help stack" id="address-help"><p id="here" hidden>This is the address you are using now. Change it if other people reach Sauron at another one.</p>
       <p>With nothing in front of Sauron, it is Sauron's own name or IP address with its port. Behind a reverse proxy, it is the address there, with the path if there is one, such as <code>https://chat.example.org/sauron</code>. The proxy then has to pass on <code>/my-documents</code> and <code>/api/v1/figure-links</code>.</p>
-      <p>Links to diagrams use the same address. If you leave it empty, both are off.</p></div>
+      {% if from_environment %}<p>Links to diagrams use the same address. Sauron was started with <code>{{ from_environment }}</code> (<code>FIGURE_PUBLIC_BASE_URL</code> in its environment). What you save here wins. If you leave it empty, that one is used again.</p>
+      {% else %}<p>Links to diagrams use the same address. If you leave it empty, both are off.</p>{% endif %}</div>
     <div><input type="text" id="address" name="address" value="{{ typed }}" placeholder="http://sauron.example.org:8880" autocomplete="off" spellcheck="false" aria-describedby="address-help address-problem"{% if problem and problem.field == "address" %} aria-invalid="true"{% endif %}>
       <p id="address-problem" class="status-err" role="alert">{% if problem and problem.field == "address" %}{{ problem }}{% endif %}</p></div></div>
-  {% endif %}
   <div class="set"><label for="documents_page_max_mb">Largest upload (MiB)</label><p class="help">For one file. A security filter or proxy in front of Sauron may allow less.</p>
     <div><input id="documents_page_max_mb" name="documents_page_max_mb" type="number" min="1" max="102400" value="{{ settings.documents_page_max_mb }}">
       <p class="status-err" role="alert">{% if problem and problem.field == "largest" %}{{ problem }}{% endif %}</p></div></div>

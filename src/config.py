@@ -5,16 +5,32 @@ from pydantic import Field, field_validator
 from typing import Literal
 
 DIAGRAM_LINK_FIELDS = frozenset({"figure_public_base_url", "figure_link_ttl_seconds", "figure_link_signing_secret"})
+ONLY_CHOSEN = "link_settings_only_if_chosen"  # in the settings file: see chosen_in_panel
 
 
 def diagram_environment_values():
-    """Nonempty diagram overrides from .env and process environment (highest)."""
+    """The diagram-link settings that .env or the process environment (which wins) sets."""
     import os
     from dotenv import dotenv_values
     values = {key.lower(): value for key, value in dotenv_values(".env").items()}
     values.update({key.lower(): value for key, value in os.environ.items()})
     return {key: value for key, value in values.items()
             if key in DIAGRAM_LINK_FIELDS and value is not None and value.strip()}
+
+
+def link_settings_without_panel() -> dict:
+    """The diagram-link settings as they are while nobody sets them in the control panel."""
+    started = Settings()
+    return {name: getattr(started, name) for name in DIAGRAM_LINK_FIELDS}
+
+
+def chosen_in_panel(saved: dict) -> dict:
+    """What counts of the settings file. Earlier versions wrote the diagram-link settings into it even if nobody
+    had set them. Those are blank or built in, and must not hide what the environment says."""
+    if saved.get(ONLY_CHOSEN):
+        return saved
+    return {name: value for name, value in saved.items()
+            if name not in DIAGRAM_LINK_FIELDS or value != Settings.model_fields[name].default}
 
 
 class Settings(BaseSettings):
@@ -305,7 +321,7 @@ class Settings(BaseSettings):
         description="When Sauron is used as a model in Open WebUI, send diagrams inside the answer so they are saved with the chat. First set ENABLE_CHAT_RESPONSE_BASE64_IMAGE_URL_CONVERSION=true on Open WebUI; without it, chats store large raw image text. Saved diagrams stay in a chat even if the person later loses access to the document.")
     openwebui_show_draft: bool = Field(default=True, title="Show drafts in Open WebUI",
         description="While Sauron answers in Open WebUI, show the text as the model writes it, inside the \"Thinking\" section above the answer. It is marked as a draft, because it has not been checked against the documents yet. The checked answer always appears separately. Drafts stay in the chat, in that section.")
-    figure_public_base_url: str = Field(default="", title="Public address of Sauron", description="The address where people's browsers reach Sauron: its own address and port, or its address behind a reverse proxy, including the path there. Links to diagrams and the page \"My documents\" use it. Both also need the signing secret. Blank keeps authenticated/native image delivery.")
+    figure_public_base_url: str = Field(default="", title="Public address of Sauron", description="The address where people's browsers reach Sauron: its own address and port, or its address behind a reverse proxy, including the path there. Links to diagrams and the page \"My documents\" use it. Both also need the signing secret, and are off without an address.")
     figure_link_ttl_seconds: int = Field(default=900, ge=30, le=86400, title="Diagram link lifetime (seconds)", description="Lifetime of a newly issued diagram link (30 seconds to 24 hours). Old chat images cannot be fetched after expiry; previously downloaded copies cannot be revoked.")
     figure_link_signing_secret: str = Field(default="", title="Diagram link signing secret", description="Dedicated random secret of at least 32 characters, shared by all Sauron replicas. Rotating or clearing it revokes existing links. Leave blank when editing to keep the saved value.")
 
@@ -379,8 +395,7 @@ class Settings(BaseSettings):
 def _load_persisted_settings(s: Settings) -> Settings:
     """Apply settings saved via the admin UI (data/settings.json).
 
-    Persisted admin settings override environment defaults, except the three
-    diagram-link fields, whose nonempty environment values take precedence.
+    What was saved there wins over the environment.
     The file lives on the mounted volume so it survives container restarts.
     """
     import json
@@ -396,7 +411,7 @@ def _load_persisted_settings(s: Settings) -> Settings:
         return s
 
     try:
-        return Settings.model_validate({**s.model_dump(), **saved, **diagram_environment_values()})
+        return Settings.model_validate({**s.model_dump(), **chosen_in_panel(saved)})
     except Exception:
         import logging
         logging.getLogger(__name__).warning("Invalid persisted settings; using environment defaults")

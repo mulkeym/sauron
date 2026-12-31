@@ -266,9 +266,9 @@ def test_local_embedding_controls_live_and_validated(client):
     assert 'embedding-status' in page.text
     response = client.post('/admin/api/settings', data=names)
     assert response.status_code == 200 and 'Restart Sauron' not in response.text
-    saved = json.loads(catalog.SETTINGS_PATH.read_text())
+    restarted = Settings.model_validate(Settings().model_dump() | json.loads(catalog.SETTINGS_PATH.read_text()))
     for name, value in names.items():
-        assert getattr(settings, name) == saved[name] == value
+        assert getattr(settings, name) == getattr(restarted, name) == value
     before = settings.model_dump()
     for change in [{'embedding_batch_size': 0}, {'embedding_cpu_threads': -1},
                    {'embedding_cpu_interop_threads': 0}, {'embedding_worker_memory_mb': 127}]:
@@ -326,43 +326,128 @@ def test_diagram_panel_values_apply_when_environment_is_unset_or_empty(client, m
     assert values['figure_link_signing_secret'] not in page
 
 
-def test_diagram_environment_overrides_live_saves_without_destroying_fallbacks(client, monkeypatch, tmp_path):
+ENVIRONMENT = {'figure_public_base_url':'https://environment.test', 'figure_link_ttl_seconds':'300',
+               'figure_link_signing_secret':'environment-diagram-secret-at-least-32-chars'}
+PANEL = {'figure_public_base_url':'https://control-panel.test', 'figure_link_ttl_seconds':'60',
+         'figure_link_signing_secret':'control-panel-diagram-secret-at-least-32-chars'}
+
+
+@pytest.fixture
+def started_with_environment(client, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(catalog, 'SETTINGS_PATH', tmp_path/'data/settings.json')
-    environment = {'figure_public_base_url':'https://environment.test', 'figure_link_ttl_seconds':'300',
-                   'figure_link_signing_secret':'environment-diagram-secret-at-least-32-chars'}
-    fallback = {'figure_public_base_url':'https://control-panel.test', 'figure_link_ttl_seconds':'60',
-                'figure_link_signing_secret':'control-panel-diagram-secret-at-least-32-chars'}
-    for name, value in environment.items():
+    for name, value in ENVIRONMENT.items():
         monkeypatch.setenv(name.upper(), value)
+        monkeypatch.setattr(settings, name, getattr(Settings(), name))
     login(client)
-    response = client.post('/admin/api/settings', data=fallback)
-    assert response.status_code == 200 and 'Environment values override' in response.text
-    saved = json.loads(catalog.SETTINGS_PATH.read_text())
-    reloaded = _load_persisted_settings(Settings())
-    for name in environment:
-        assert str(saved[name]) == fallback[name]
-        assert str(getattr(settings, name)) == environment[name]
-        assert str(getattr(reloaded, name)) == environment[name]
+    return client
+
+
+def in_force():
+    """The three settings now, which have to be the same after a restart."""
+    now, reloaded = ({name: str(getattr(s, name)) for name in ENVIRONMENT} for s in (settings, _load_persisted_settings(Settings())))
+    assert now == reloaded
+    return now
+
+
+def test_what_is_saved_in_the_panel_wins_over_the_environment(started_with_environment):
+    client = started_with_environment
+    assert client.post('/admin/api/settings', data=PANEL).status_code == 200
+    assert in_force() == PANEL
     for section in ('answers', 'advanced'):
         page = client.get('/admin/settings/'+section).text
-        assert 'FIGURE_PUBLIC_BASE_URL is set in the environment' in page
-        assert 'https://environment.test' in page and 'https://control-panel.test' in page
-        assert environment['figure_link_signing_secret'] not in page
-        assert fallback['figure_link_signing_secret'] not in page
+        assert 'FIGURE_PUBLIC_BASE_URL is also set in the environment' in page
+        assert 'https://environment.test' in page and 'value="https://control-panel.test"' in page
+        assert ENVIRONMENT['figure_link_signing_secret'] not in page and PANEL['figure_link_signing_secret'] not in page
     assert client.post('/admin/api/settings', data={
-        'keep_blank_secrets':'true', 'figure_link_signing_secret':'', 'query_cache_mode':'off',
-    }).status_code == 200
-    assert json.loads(catalog.SETTINGS_PATH.read_text())['figure_link_signing_secret'] == fallback['figure_link_signing_secret']
-    assert client.post('/admin/api/settings', data={'clear_figure_link_signing_secret':'true'}).status_code == 200
-    assert settings.figure_link_signing_secret == environment['figure_link_signing_secret']
-    assert json.loads(catalog.SETTINGS_PATH.read_text())['figure_link_signing_secret'] == ''
-    for name in environment:
-        monkeypatch.delenv(name.upper())
-    reloaded = _load_persisted_settings(Settings())
-    assert reloaded.figure_public_base_url == fallback['figure_public_base_url']
-    assert reloaded.figure_link_ttl_seconds == 60
-    assert reloaded.figure_link_signing_secret == ''
+        'keep_blank_secrets':'true', 'figure_link_signing_secret':'', 'query_cache_mode':'off'}).status_code == 200
+    assert in_force() == PANEL
+
+
+def test_removing_what_was_saved_goes_back_to_the_environment(started_with_environment):
+    client = started_with_environment
+    assert client.post('/admin/api/settings', data=PANEL).status_code == 200
+    assert client.post('/admin/api/settings', data={
+        'figure_public_base_url':'', 'clear_figure_link_signing_secret':'true'}).status_code == 200
+    assert in_force() == ENVIRONMENT | {'figure_link_ttl_seconds':'60'}
+    assert ENVIRONMENT['figure_link_signing_secret'] not in catalog.SETTINGS_PATH.read_text()
+
+
+def test_the_panel_shows_what_is_in_force_and_saving_it_unchanged_changes_nothing(started_with_environment, monkeypatch):
+    client = started_with_environment
+    page = client.get('/admin/settings/answers').text
+    assert 'value="https://environment.test"' in page and 'value="300"' in page
+    shown = {'figure_public_base_url':'https://environment.test', 'figure_link_ttl_seconds':'300',
+             'figure_link_signing_secret':'', 'keep_blank_secrets':'true'}
+    assert client.post('/admin/api/settings', data=shown).status_code == 200
+    assert in_force() == ENVIRONMENT
+    monkeypatch.setenv('FIGURE_LINK_TTL_SECONDS', '400')
+    assert _load_persisted_settings(Settings()).figure_link_ttl_seconds == 400
+
+
+def test_the_built_in_value_can_be_chosen_against_the_environment(started_with_environment):
+    assert started_with_environment.post('/admin/api/settings', data={'figure_link_ttl_seconds':'900'}).status_code == 200
+    assert in_force() == ENVIRONMENT | {'figure_link_ttl_seconds':'900'}
+
+
+def test_files_of_earlier_versions_hold_values_that_nobody_chose(started_with_environment):
+    """They held all settings, also untouched ones, with what is built in."""
+    catalog.SETTINGS_PATH.parent.mkdir()
+    old = Settings().model_dump() | {'figure_public_base_url':'', 'figure_link_ttl_seconds':900, 'figure_link_signing_secret':''}
+    catalog.SETTINGS_PATH.write_text(json.dumps(old))
+    assert in_force() == ENVIRONMENT
+    catalog.SETTINGS_PATH.write_text(json.dumps(old | {'figure_public_base_url':'https://control-panel.test'}))
+    assert _load_persisted_settings(Settings()).figure_public_base_url == 'https://control-panel.test'
+    # The next save must not turn the untouched ones into choices.
+    assert started_with_environment.post('/admin/api/settings', data={'query_cache_mode':'off'}).status_code == 200
+    assert in_force() == ENVIRONMENT | {'figure_public_base_url':'https://control-panel.test'}
+
+
+def test_saving_one_setting_leaves_all_others_to_the_environment(started_with_environment, monkeypatch):
+    client = started_with_environment
+    first = {'vllm_model_name':'model-one', 'vllm_api_key':'first-made-up-key', 'answer_max_images':'3', 'chunk_size':'700'}
+    for name, value in first.items():
+        monkeypatch.setenv(name.upper(), value)
+        monkeypatch.setattr(settings, name, getattr(Settings(), name))
+    assert client.post('/admin/api/settings', data={'query_cache_mode':'off', 'answer_max_images':'4'}).status_code == 200
+    assert 'first-made-up-key' not in catalog.SETTINGS_PATH.read_text()
+    for name, value in {'vllm_model_name':'model-two', 'vllm_api_key':'second-made-up-key', 'answer_max_images':'1', 'chunk_size':'800'}.items():
+        monkeypatch.setenv(name.upper(), value)
+    restarted = _load_persisted_settings(Settings())
+    assert (restarted.vllm_model_name, restarted.vllm_api_key, restarted.chunk_size) == ('model-two', 'second-made-up-key', 800)
+    assert restarted.answer_max_images == 4 and restarted.query_cache_mode == 'off', 'chosen in the panel'
+
+
+def test_an_env_file_edited_while_sauron_runs_counts_after_the_restart(started_with_environment, monkeypatch, tmp_path):
+    monkeypatch.delenv('VLLM_MODEL_NAME', raising=False)
+    (tmp_path/'.env').write_text('VLLM_MODEL_NAME=model-two\n')
+    monkeypatch.setattr(settings, 'vllm_model_name', 'model-one')  # what it was started with
+    data = {'vllm_model_name':'model-one', 'answer_max_images':'4'}  # the page still shows the old one
+    assert started_with_environment.post('/admin/api/settings', data=data).status_code == 200
+    restarted = _load_persisted_settings(Settings())
+    assert (restarted.vllm_model_name, restarted.answer_max_images) == ('model-two', 4)
+
+
+def test_a_setting_that_was_switched_off_in_the_panel_stays_off(started_with_environment, monkeypatch):
+    monkeypatch.setenv('OPENWEBUI_SHOW_DRAFT', 'true')
+    monkeypatch.setattr(settings, 'openwebui_show_draft', True)
+    for data in ({'openwebui_show_draft':'false'}, {'query_cache_mode':'off'}):
+        assert started_with_environment.post('/admin/api/settings', data=data).status_code == 200
+        assert _load_persisted_settings(Settings()).openwebui_show_draft is False
+
+
+def test_an_update_keeps_everything_in_the_file_of_an_earlier_version(started_with_environment, monkeypatch):
+    """Nobody can tell there which settings were chosen, so all of them stay as they were."""
+    catalog.SETTINGS_PATH.parent.mkdir()
+    old = Settings().model_dump() | {'vllm_model_name':'model-of-before', 'answer_max_images':2}
+    catalog.SETTINGS_PATH.write_text(json.dumps(old))
+    monkeypatch.setattr(settings, 'vllm_model_name', 'model-of-before')
+    monkeypatch.setenv('VLLM_MODEL_NAME', 'model-one')
+    monkeypatch.setenv('ANSWER_MAX_IMAGES', '3')
+    for _ in range(2):
+        restarted = _load_persisted_settings(Settings())
+        assert (restarted.vllm_model_name, restarted.answer_max_images) == ('model-of-before', 2)
+        assert started_with_environment.post('/admin/api/settings', data={'query_cache_mode':'off', 'answer_max_images':'2'}).status_code == 200
 
 
 def test_unrelated_save_does_not_persist_environment_diagram_secret(client, monkeypatch, tmp_path):
@@ -376,7 +461,7 @@ def test_unrelated_save_does_not_persist_environment_diagram_secret(client, monk
     assert settings.figure_link_signing_secret == secret
 
 
-def test_dotenv_diagram_precedence_and_process_empty_falls_back(client, monkeypatch, tmp_path):
+def test_dotenv_counts_until_the_panel_or_the_process_says_otherwise(client, monkeypatch, tmp_path):
     from src.config import DIAGRAM_LINK_FIELDS
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(catalog, 'SETTINGS_PATH', tmp_path/'data/settings.json')
@@ -388,10 +473,12 @@ def test_dotenv_diagram_precedence_and_process_empty_falls_back(client, monkeypa
         'figure_public_base_url':'https://saved.test','figure_link_ttl_seconds':'90',
     }).status_code == 200
     reloaded = _load_persisted_settings(Settings())
-    assert reloaded.figure_public_base_url == 'https://dotenv.test'
-    assert reloaded.figure_link_ttl_seconds == 240
+    assert reloaded.figure_public_base_url == 'https://saved.test'
+    assert reloaded.figure_link_ttl_seconds == 90
+    catalog.SETTINGS_PATH.unlink()
+    assert _load_persisted_settings(Settings()).figure_public_base_url == 'https://dotenv.test'
     monkeypatch.setenv('FIGURE_PUBLIC_BASE_URL', '')
     monkeypatch.setenv('FIGURE_LINK_TTL_SECONDS', '360')
     reloaded = _load_persisted_settings(Settings())
-    assert reloaded.figure_public_base_url == 'https://saved.test'
+    assert reloaded.figure_public_base_url == ''
     assert reloaded.figure_link_ttl_seconds == 360

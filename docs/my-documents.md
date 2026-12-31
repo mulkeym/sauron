@@ -50,7 +50,7 @@ My documents works with or without a reverse proxy. It only has to be an address
 | A reverse proxy with a name for Sauron | `https://sauron.example.org` | `https://sauron.example.org/my-documents/` |
 | A reverse proxy that shares Open WebUI's name | `https://chat.example.org/sauron` | `https://chat.example.org/sauron/my-documents/` |
 
-You can also set the address with `FIGURE_PUBLIC_BASE_URL`, and the secret with `FIGURE_LINK_SIGNING_SECRET` (at least 32 characters). These two win over the control panel, which then shows the address but doesn't let you change it. [Links to diagrams](inline-diagrams.md#configuration) use the same address and secret.
+You can also set the address with `FIGURE_PUBLIC_BASE_URL`, and the secret with `FIGURE_LINK_SIGNING_SECRET` (at least 32 characters). What you save in the control panel wins over them, also after a restart. As long as you save nothing else there, or if you empty the address again, Sauron uses the one from the environment. [Links to diagrams](inline-diagrams.md#configuration) use the same address and secret.
 
 **With nothing in front,** there is nothing else to set up. Two things to know:
 

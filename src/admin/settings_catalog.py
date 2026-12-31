@@ -7,7 +7,8 @@ import tempfile
 from pathlib import Path
 from typing import get_args, get_origin, Literal
 
-from src.config import Settings, settings, DIAGRAM_LINK_FIELDS, diagram_environment_values
+from src.config import (DIAGRAM_LINK_FIELDS, ONLY_CHOSEN, Settings, chosen_in_panel, diagram_environment_values,
+                        link_settings_without_panel, settings)
 
 SETTINGS_PATH = Path("data/settings.json")
 SECRET_FIELDS = {"admin_password", "api_keys", "vllm_api_key", "embedding_api_key", "rerank_api_key", "jwt_secret_key",
@@ -36,21 +37,17 @@ def _label(name: str) -> str:
     return " ".join([words[0] if words[0] in SHORT.values() else words[0].capitalize(), *words[1:]])
 
 
+def _saved() -> dict:
+    try:
+        return chosen_in_panel(json.loads(SETTINGS_PATH.read_text()))
+    except (OSError, ValueError):
+        return {}
+
+
 def configured_values():
-    values = settings.model_dump()
-    # Keep the editable fallback separate from the active environment value;
-    # saving an unrelated setting must never copy an environment secret to disk.
-    for name in diagram_environment_values():
-        values[name] = Settings.model_fields[name].default
-    if SETTINGS_PATH.exists():
-        try:
-            saved = json.loads(SETTINGS_PATH.read_text())
-            for name in RESTART_FIELDS | DIAGRAM_LINK_FIELDS:
-                if name in saved:
-                    values[name] = saved[name]
-        except (OSError, ValueError):
-            pass
-    return values
+    """What is saved, also if it only counts after a restart, and what is in force for everything else."""
+    saved = _saved()
+    return settings.model_dump() | {name: saved[name] for name in RESTART_FIELDS | DIAGRAM_LINK_FIELDS if name in saved}
 
 
 def prepare_update(form):
@@ -98,13 +95,20 @@ def prepare_update(form):
 
 
 def apply_live(values):
-    effective = Settings.model_validate({**values, **diagram_environment_values()}).model_dump()
+    started = {name: value for name, value in link_settings_without_panel().items() if not values[name]}
+    effective = Settings.model_validate({**values, **started}).model_dump()
     for name, value in effective.items():
         if name not in RESTART_FIELDS:
             setattr(settings, name, value)
 
 
 def persist_settings(values):
+    """Save what was changed in the control panel, now or before. Call it before apply_live: it compares with what is in force.
+
+    Everything else follows the environment, and secrets from there never get into the file."""
+    chosen, before = _saved(), configured_values()
+    values = {name: value for name, value in values.items()
+              if (name in chosen or value != before[name]) and (value or name not in DIAGRAM_LINK_FIELDS)} | {ONLY_CHOSEN: True}
     SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=SETTINGS_PATH.parent)
     try:
@@ -121,7 +125,7 @@ def persist_settings(values):
 
 def settings_catalog():
     values = configured_values()
-    overrides = diagram_environment_values()
+    environment = diagram_environment_values()
     groups = {}
     for name, info in Settings.model_fields.items():
         if name in MEASURED:
@@ -142,8 +146,8 @@ def settings_catalog():
             "value": "" if name in SECRET_FIELDS else values[name],
             "secret": name in SECRET_FIELDS,
             "configured": bool(values[name]) if name in SECRET_FIELDS else False,
-            "environment_override": name in overrides,
-            "effective_value": "" if name in SECRET_FIELDS else getattr(settings, name),
+            "in_environment": name in environment,
+            "environment_value": "" if name in SECRET_FIELDS else environment.get(name, ""),
             "kind": "boolean" if info.annotation is bool else "number" if info.annotation in (int, float) else "text",
             "step": "1" if info.annotation is int else "any", "choices": choices,
             "minimum": limits.get("ge"), "maximum": limits.get("le"),

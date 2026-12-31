@@ -1655,10 +1655,6 @@ async def save_settings(request: Request):
     if {"embedding_mode", "embedding_model_name", "embedding_passage_prefix"} & set(pending):
         note += (" After that, Sauron computes the numbers of all passages again. No document has to be uploaded again, but "
                  "no questions can be answered until it is done. This page shows how far it is.")
-    from src.config import diagram_environment_values
-    overrides = diagram_environment_values()
-    if overrides:
-        note += " Environment values override the saved diagram fallbacks: " + ", ".join(sorted(k.upper() for k in overrides)) + "."
     return HTMLResponse(_said("Settings saved." + note))
 
 

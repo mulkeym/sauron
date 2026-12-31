@@ -8,7 +8,7 @@ This is the first implementation stage of the SD-WAN answer-system review. It pr
 - **Settings → All Settings**: every field in the application's Settings model is available through a labeled, typed control. This includes extraction worker limits, model settings, integration credentials, and storage configuration. Existing focused settings pages remain available.
 - Secrets are blank/masked in All Settings. Blank means keep the existing secret; optional credentials can be explicitly cleared.
 - Invalid submissions do not mutate live configuration or write the settings file. Successful saves use atomic replacement and owner-only file permissions.
-- Saved settings live in `data/settings.json` on the persistent volume and override environment defaults on restart.
+- Saved settings live in `data/settings.json` on the persistent volume and override environment defaults on restart. Only settings that were changed in the control panel are saved there; all others follow the environment. Files written before 2027 hold all settings, and an update keeps them.
 - Storage paths, cached models, transport configuration, and worker sizing are saved as pending changes until restart. All Settings displays pending values and the save response lists the restart requirements. Changing embedding models also requires rebuilding the document index.
 - Admin API endpoints require an authenticated admin session; cross-origin admin API requests are rejected.
 
