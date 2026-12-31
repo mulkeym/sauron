@@ -86,6 +86,15 @@ def safe_next(place: str, text: str) -> str:
     return text if good and text != "/admin" else "/admin/"
 
 
+def for_the_administrator(came: Outcome) -> str:
+    """What somebody without access can pass on, so that a group of theirs can be mapped."""
+    name, groups = came.service.name, came.groups
+    if groups:
+        return f"Groups at {name}: " + ", ".join(groups[:50]) + (f" and {len(groups) - 50} more" if len(groups) > 50 else "")
+    return {"too_many": f"{name} left out my groups, because I am in too many groups. It should only send the groups that matter for Sauron.",
+            "missing": f"{name} sent no groups. It has to be told to send them to Sauron."}.get(came.state, f"{name} says that I am in no group.")
+
+
 def _hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -105,7 +114,7 @@ async def start(store, service: sso.Service, place: str, next: str, browser: str
 
 async def _described(service, connection):
     try:
-        return await oidc.describe(connection)
+        return await oidc.describe(connection, newest=60)  # Nobody should be sent to a service that is down.
     except Problem as problem:
         _trouble(service, problem)
         raise

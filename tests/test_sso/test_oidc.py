@@ -298,12 +298,12 @@ async def test_the_description_is_kept_and_an_old_one_helps_out(service, monkeyp
     await oidc.describe(connection())
     await oidc.describe(connection())
     assert service.asked == ["/.well-known/openid-configuration"]
-    await oidc.describe(connection(), fresh=True)
+    await oidc.describe(connection(), newest=0)
     assert len(service.asked) == 2
     service.down = True
     monkeypatch.setattr(oidc, "KEEP", 0)
     assert (await oidc.describe(connection())).issuer == ADDRESS
-    await refused(oidc.describe(connection(), fresh=True), "can't be reached")
+    await refused(oidc.describe(connection(), newest=0), "can't be reached")
 
 
 # Certificates

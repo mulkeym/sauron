@@ -31,6 +31,8 @@ async def ready(store, monkeypatch):
     there = connected(monkeypatch, Service())
     there.person["groups"] = ["/network", "/admins", "/wiki"]
     service = await sso.add_service(store, "Keycloak", state="on", connection=Connection(ADDRESS, "sauron", "made-up-secret", field="groups"))
+    if await store.get_acl_group("network") is None:  # the stores of other tests
+        await store.add_acl_group("network")
     for value, how in (("/network", {"gives": ["network"]}), ("/admins", {"panel": True})):
         await sso.map_group(store, (await sso.add_company_group(store, service.id, value)).id, **how)
 

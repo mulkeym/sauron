@@ -107,11 +107,13 @@ function finish() {
   if (over) return;
   over = true; clearTimeout(timer); noMenu(); clock();
   local.filter(f => f.state === "uploading").forEach(f => { if (f.request) f.request.abort(); });
-  question("Your hour here is over", "<p>Write <b>my documents</b> to Sauron in Open WebUI to get a new link. Files that were uploaded are still being read.</p>", [], false);
+  question("Your time here is over", `<p>${me && me.service ? "Sign in again to go on." : "Write <b>my documents</b> to Sauron in Open WebUI to get a new link."} Files that were uploaded are still being read.</p>`,
+    me && me.service ? [["Sign in again", "again", "main"]] : [], false).then(({answer}) => { if (answer === "again") location.reload(); });
 }
 function clock() {
   const minutes = Math.ceil((ends - Date.now()) / 60000);
   $("#left").textContent = over || ends && minutes <= 0 ? "Signed out" : ends ? `Signed in, ${many(minutes, "minute")} left` : "";
+  $("#leave").hidden = over || !me || !me.service;
   $("#cut").hidden = !cut || over;
   $("#cut").textContent = cut ? `No connection to Sauron since ${new Date(cut).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}. This list may be out of date. Trying again.` : "";
   if (ends && minutes <= 0) finish();
@@ -327,7 +329,7 @@ async function send() {
     const {status, said} = await post(f);
     if (!local.includes(f)) continue;  // cancelled on the way
     if (status === 201) { local = local.filter(x => x !== f); if (set && set.id === f.set && !rows.some(r => r.id === said.id)) rows = [...rows, said]; sent++; last = f; if (open === f.id) { open = said.id; } await refresh("soon"); }
-    else if (status === 401) { fail(f, "Your hour here was over before this file was uploaded.", "Open the page with a new link and upload it again.", false); finish(); }
+    else if (status === 401) { fail(f, "Your time here was over before this file was uploaded.", me.service ? "Sign in and upload it again." : "Open the page with a new link and upload it again.", false); finish(); }
     else if (status === 409 && said.same && set && set.id === f.set) {
       const {answer} = await decide(f.name, said.same, said.same.actions.includes("replace"), 0);
       if (answer === "keep") { f.keep = true; waiting.unshift(f); } else if (answer === "replace") { f.replaces = said.same.id; waiting.unshift(f); } else local = local.filter(x => x !== f);
@@ -423,6 +425,7 @@ document.addEventListener("click", e => {
   else if (at("[data-settle]")) { at("[data-settle]").disabled = true; each([{name: "", id: at("[data-settle]").dataset.settle}], u => ask("POST", `api/uploads/${encodeURIComponent(u.id)}/remove`)); }
   else if (at("[data-page]")) { page = +at("[data-page]").dataset.page; drawDetails(); }
   else if (at("[data-shut]")) leave();
+  else if (at("#leave")) ask("POST", "sign-out").then(() => location.replace("./?choose=1&out=1"), trouble);
   else if (at("#theme")) { const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = next; try { localStorage.setItem("sauron-theme", next); } catch (err) { /* storage is off */ } }
   else if (f && !at("input")) { if (open === f.id) leave(); else look(f.id); }
 });

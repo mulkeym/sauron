@@ -10,11 +10,10 @@ import asyncio
 import html
 import time
 from pathlib import Path
-from string import Template
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
 from src.api.routes_ingest import get_metadata_store, get_schema_registry, get_vector_store
 from src.api.routes_sources import OriginalFileResponse
@@ -22,7 +21,8 @@ from src.auth.http import same_origin
 from src.config import settings
 from src.datasets import removal
 from src.datasets.access import managed, manages, sees
-from src.documents_page import links, pieces, view
+from src.documents_page import links, pieces, sign_in_routes, view
+from src.documents_page.sign_in_routes import COOKIE, message as _message
 from src.figures.service import image_bytes, reference
 from src.ingestion.queue import Busy, ingest_queue
 from src.ingestion.reading import TYPES as READABLE, explain
@@ -30,7 +30,6 @@ from src.ingestion.uploads import TooLarge, chunks_of, file_of_form, save_stream
 from src.sources.service import presentation
 from src.sources.storage import CHUNK_SIZE, OriginalStore
 
-COOKIE = "sauron_my_documents"
 STATIC = Path(__file__).parent / "static"
 # The eye is the control panel's own file, so that both always show the same.
 ICONS = {"eye.svg": "image/svg+xml", "eye.png": "image/png"}
@@ -38,7 +37,7 @@ FILES = {"page.css": "text/css", "page.js": "text/javascript", "theme.js": "text
 TYPES = (".pdf .docx .pptx .xlsx .xlsm .xls .csv .tsv .vsdx .emf .txt .md .conf .cfg .ini .yaml .yml .json .xml .log .sh .bat .ps1 "
          ".py .html .htm").split()
 SHOTS = 4
-NO_SESSION = "Your session here has ended, or hasn't begun. Write my documents to Sauron in Open WebUI to get a new link."
+NO_SESSION = "Your session here has ended, or hasn't begun. Open the page again, or write my documents to Sauron in Open WebUI to get a new link."
 GONE = "This isn't here any more, or you no longer manage it."
 
 # Names are compared and an upload is noted in one go, so that two of one name can't slip in together.
@@ -59,7 +58,7 @@ def _own(request: Request) -> bool:
 
 
 async def _person(request: Request) -> links.Person:
-    person = await links.person(get_metadata_store(), request.cookies.get(COOKIE, ""))
+    person = await sign_in_routes.person(request)
     if person is None:
         raise HTTPException(401, NO_SESSION)
     return person
@@ -69,11 +68,6 @@ router = APIRouter(prefix=links.PATH, include_in_schema=False, dependencies=[Dep
 
 
 # Opening the page
-
-def _message(title: str, text: str, status: int = 200, button: str = "") -> HTMLResponse:
-    page = Template((STATIC / "message.html").read_text())
-    return HTMLResponse(page.substitute(base=urlsplit(links.address()).path, title=title, text=text, button=button), status)
-
 
 def _used_link():
     return _message("This link has been used or is too old", "Each link works once, within 10 minutes. Write <b>my documents</b> "
@@ -103,10 +97,8 @@ async def open_page(token: str, request: Request):
     session = await links.redeem(get_metadata_store(), token)
     if session is None:
         return _used_link()
-    site = urlsplit(links.address())
     response = RedirectResponse(links.address() + "/", 303)
-    response.set_cookie(COOKIE, session, max_age=links.SESSION_SECONDS, path=site.path, secure=site.scheme == "https",
-                        httponly=True, samesite="strict")
+    sign_in_routes.keep(response, COOKIE, session, links.SESSION_SECONDS, samesite="strict")
     return response
 
 
@@ -117,9 +109,8 @@ async def without_slash():
 
 @router.get("/")
 async def page(request: Request):
-    if await links.person(get_metadata_store(), request.cookies.get(COOKIE, "")) is None:
-        return _message("Open this page from Open WebUI", "Write <b>my documents</b> to Sauron there. It answers with a link that "
-                        "opens this page for an hour.", 401)
+    if await sign_in_routes.person(request) is None:
+        return await sign_in_routes.nobody(request)
     return FileResponse(STATIC / "page.html", media_type="text/html")
 
 
@@ -173,7 +164,7 @@ async def _row(row_id: str, dataset, person) -> dict:
 async def me(person=Depends(_person)):
     found = await managed(get_metadata_store(), person.groups)
     rows = await _rows(found.datasets, person)
-    return {"name": person.username, "seconds": person.expires_at - int(time.time()), "reader_missing": found.reader_missing,
+    return {"name": person.username, "service": person.service, "seconds": person.expires_at - int(time.time()), "reader_missing": found.reader_missing,
             "types": TYPES, "readable": READABLE, "max_mb": _limit_mb(),
             "datasets": [{"id": d.id, "name": d.name, "readers": list(d.default_acl_groups or []), "files": len(rows[d.id]),
                           "attention": sum(r["state"] in ("attention", "failed", "interrupted") for r in rows[d.id])}
@@ -393,3 +384,6 @@ async def take_back(job_id: str, person=Depends(_person)):
     elif not await ingest_queue.cancel(store, job_id):
         return _refused(409, f"{upload.filename} is being read now.", "Delete it once it is ready.")
     return {"note": ""}
+
+
+router.include_router(sign_in_routes.router)

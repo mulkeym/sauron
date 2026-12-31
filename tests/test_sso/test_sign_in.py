@@ -1,4 +1,6 @@
 """The way to a service and back."""
+import time
+
 import pytest
 
 from src.config import settings
@@ -95,6 +97,16 @@ async def test_a_service_that_is_off_or_gone(ready):
 @pytest.mark.asyncio
 async def test_a_service_that_doesnt_answer(ready):
     ready.there.down = True
+    with pytest.raises(Problem, match="can't be reached"):
+        await ready.go()
+
+
+@pytest.mark.asyncio
+async def test_nobody_is_sent_to_a_service_that_went_down(ready, monkeypatch):
+    """Its description is remembered. But the browser would only show an error there, without the emergency account."""
+    assert (await ready.go()).kind == "in"
+    ready.there.down = True
+    monkeypatch.setattr("src.sso.oidc.time.monotonic", lambda now=time.monotonic(): now + 61)
     with pytest.raises(Problem, match="can't be reached"):
         await ready.go()
 

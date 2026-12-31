@@ -26,6 +26,7 @@ class Person:
     username: str
     groups: list[str]
     expires_at: int
+    service: str = ""  # where they signed in, if they didn't come with a link
 
 
 def enabled() -> bool:

@@ -41,7 +41,7 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .who { border-top: 1px solid var(--line); padding: 12px 10px 0; display: flex; align-items: center; gap: 8px; }
 .who strong { display: block; font-weight: 600; }
 .who span { color: var(--muted); font-size: 13px; }
-.who button { margin-left: auto; }
+.who button { margin-left: auto; } .who .link { display: block; margin: 3px 0 0; font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; } .who .link[hidden] { display: none; }
 .square { width: 34px; height: 34px; display: inline-grid; place-items: center; border-radius: 8px; color: var(--muted); }
 .square:hover { background: var(--hover); color: var(--ink); }
 
@@ -192,3 +192,4 @@ dialog .row { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8p
 .message h1 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; margin-bottom: 10px; }
 .message p { color: var(--muted); font-size: 15px; } .message p b { color: var(--ink); font-weight: 600; }
 .message .btn { margin-top: 22px; height: 42px; padding: 0 22px; }
+.message .ways { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; } .message .ways .btn { margin: 0; } .message .under { margin-top: 24px; font-size: 13px; } .message .note { margin-top: 18px; overflow-wrap: anywhere; }

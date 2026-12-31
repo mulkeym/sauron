@@ -189,16 +189,17 @@ def _place(document: dict, name: str, encrypted: bool, needed: bool) -> str:
     return said
 
 
-async def describe(connection: Connection, fresh: bool = False) -> Description:
+async def describe(connection: Connection, newest: int | None = None) -> Description:
+    """What the service says about itself. If it may be only ``newest`` seconds old, a service that is down is a problem."""
     address = address_of(connection.address)
     known, now = (address.rstrip("/"), connection.certificate), time.monotonic()
     read_at, there = _descriptions.get(known, (0, None))
-    if there and not fresh and now - read_at < KEEP:
+    if there and now - read_at < (KEEP if newest is None else newest):
         return there
     try:
         found = await _describe(connection, address.rstrip("/"))
     except Problem:
-        if there is None or fresh:
+        if there is None or newest is not None:
             raise
         found = there  # People who are signed in elsewhere shouldn't suffer from a short failure.
         now -= max(0, KEEP - KEYS_EVERY)
