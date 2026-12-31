@@ -37,7 +37,8 @@ def retrieval_subject(question):
 
 
 def retrieval_question(state):
-    previous=[m.get('content','') for m in state.get('conversation', [])[-8:]
+    """The question, with the earlier ones if it is not known whether it needs them."""
+    previous=[] if state.get('stands_alone') else [m.get('content','') for m in state.get('conversation', [])[-8:]
               if m.get('role')=='user' and isinstance(m.get('content'),str)]
     return ('User-reported context: '+'\n'.join(previous)[-4000:]+'\nCurrent question: ' if previous else '')+retrieval_subject(state['question'])
 
@@ -57,15 +58,15 @@ def coverage(chunks, intent):
 
 
 async def retrieve_technical(state, vector_store, intent):
-    from src.agent.strategies.lookup import retrieve_lookup
+    from src.agent.strategies import search
     from src.ingestion.embedder import embed_query
-    result=await asyncio.to_thread(retrieve_lookup,state,vector_store)
+    result=await search.retrieve(state,vector_store,may_summarize=False)
     chunks=result.get('retrieved_chunks',[])
     before_expansion = {chunk_key(c) for c in chunks}
     if state.get('allowed_doc_ids') and any(c.metadata.content_type == 'figure' for c in chunks):
         chunks=await asyncio.to_thread(vector_store.expand_figure_source_pages, chunks,
             state.get('user_groups',[]), state['allowed_doc_ids'], settings.technical_section_max_chars)
-    result['technical_context_keys'] = [repr(chunk_key(c)) for c in chunks if chunk_key(c) not in before_expansion]
+    result['technical_context_keys'] += [repr(chunk_key(c)) for c in chunks if chunk_key(c) not in before_expansion]
     report=coverage(chunks,intent)
     calls=0
     if report['missing'] and state.get('allowed_doc_ids'):
@@ -86,7 +87,7 @@ async def retrieve_technical(state, vector_store, intent):
     result['technical_coverage']=report
     result['technical_intent']=intent
     if report['missing']:
-        result['warnings']=list(state.get('warnings',[]))+[
+        result['warnings']=[*state.get('warnings',[]),*result['warnings'],
             'Automatic coverage check did not identify '+', '.join(report['missing'])+
             ' in the retrieved passages. This is a keyword-based check, not a finding that the document lacks them.']
     return result

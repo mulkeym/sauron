@@ -1,0 +1,17 @@
+{% import "macros.html" as ui %}
+{% if not now %}
+<div class="alert" role="alert"><strong>The state of the system could not be read</strong>The server's log says why.</div>
+{% else %}
+{% if now.alert %}
+<div class="alert" role="alert"><strong>The model server isn't answering</strong>Questions fail until it is back. {% if now.alert.last_answer %}Last reply {{ ui.when(now.alert.last_answer, "lower") }}. {% endif %}Sauron tries again every 30 seconds. Its address is under <a href="/admin/settings/models">Settings, Models</a>.</div>
+{% endif %}
+<section class="now" aria-label="Right now" style="--tiles: {{ now.tiles|length }}">
+{% for tile in now.tiles %}
+  <div{% if tile.tone %} class="{{ tile.tone }}"{% endif %}><span>{{ tile.name }}</span>
+    <strong>{% if tile.tone == "bad" %}{{ ui.icon("bad") }}{% elif tile.tone == "warn" %}{{ ui.icon("odd") }}{% elif tile.value == "Working" %}{{ ui.icon("ok") }}{% endif %}{% if tile.link %}<a href="{{ tile.link }}">{{ tile.value }}</a>{% else %}{{ tile.value }}{% endif %}</strong>
+    {% if tile.share is not none %}<div class="meter" role="img" aria-label="{{ tile.share }} percent in use"><i style="--share: {{ tile.share }}%"></i></div>
+    {% elif tile.note %}<span>{{ tile.note }} {{ ui.when(tile.at, "lower") }}</span>{% endif %}</div>
+{% endfor %}
+</section>
+{% if now.proposals %}<p class="waits">{{ now.proposals }} proposed {{ "category waits" if now.proposals == 1 else "categories wait" }} for your decision. <a href="/admin/proposals">Look at {{ "it" if now.proposals == 1 else "them" }}</a></p>{% endif %}
+{% endif %}

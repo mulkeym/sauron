@@ -73,7 +73,7 @@ async def test_graph_followup_runs_after_both_branches_and_preserves_source_keys
     monkeypatch.setattr('src.retrieval.query_scope.resolve_query_scope', AsyncMock(return_value=QueryScope(('d',),'r')))
     monkeypatch.setattr('src.agent.classifier.generate', lambda **kw: '{"query_type":"lookup","sub_tasks":[]}')
     initial=chunk('Initial source',1); recovered=chunk('Admin-tech source',2)
-    monkeypatch.setattr(ag, 'retrieve_lookup', lambda *a, **kw: {'retrieved_chunks':[initial]})
+    monkeypatch.setattr('src.agent.strategies.search.retrieve', AsyncMock(return_value={'retrieved_chunks':[initial],'warnings':[]}))
     monkeypatch.setattr('src.knowledge.graph_rag.is_graph_populated', AsyncMock(return_value=True))
     monkeypatch.setattr('src.knowledge.graph_rag.query_graph', AsyncMock(return_value={
         'context':'An authorized graph description of Admin-Tech files.', 'retrieval_hints':[hint()]}))

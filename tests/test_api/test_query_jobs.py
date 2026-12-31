@@ -196,6 +196,29 @@ async def test_worker_times_out_long_job():
     assert job.error == "Query timed out"
 
 
+@pytest.mark.asyncio
+async def test_without_a_limit_for_the_search_a_job_has_none(monkeypatch):
+    from src.config import settings
+    limits = []
+
+    async def wait_for(work, timeout):
+        limits.append(timeout)
+        return await work
+    monkeypatch.setattr("src.api.query_jobs.asyncio.wait_for", wait_for)
+    monkeypatch.setattr(settings, "search_time_limit_seconds", 0)
+    q = QueryJobQueue()
+
+    async def quick(*args, **kwargs):
+        from src.generation.rag_chain import RAGResponse
+        return RAGResponse(answer="done", citations=[])
+    with patch("src.api.query_jobs.agent_query_streamed", side_effect=quick):
+        await q.start_worker(MagicMock(), MagicMock(), MagicMock())
+        token = q.enqueue(question="q", username="m", groups=[])
+        while q.get_job(token).status not in (QueryStatus.COMPLETE, QueryStatus.FAILED):
+            await asyncio.sleep(0.01)
+    assert q.get_job(token).answer == "done" and limits == [None]
+
+
 def test_update_step_appends_timeline_with_elapsed():
     q = QueryJobQueue()
     token = q.enqueue(question="x", username="m", groups=[])

@@ -1,8 +1,8 @@
 # Local CPU embedding performance
 
-Open **Admin → Settings → Models → Local embedding performance**, or **All Settings**.
+Open **Settings → Models → Embedding in Sauron**, or **All settings**.
 
-- **Batch size** (`embedding_batch_size`, default 4): maximum passages per local inference batch, for every chunk tier. The old hidden limit of four and fixed 4/4/2/1 tier limits are removed. Longer passages require more memory. Explicit smaller caller batches still take precedence.
+- **Passages at once** (`embedding_batch_size`, default 4): maximum passages per local inference batch, for every chunk tier. The old hidden limit of four and fixed 4/4/2/1 tier limits are removed. Longer passages require more memory. Explicit smaller caller batches still take precedence.
 - **CPU threads** (`embedding_cpu_threads`, default 0): 0 detects CPU availability from affinity and container quota. Explicit values are capped to available CPUs.
 - **Inter-op threads** (`embedding_cpu_interop_threads`, default 1): parallel model operations. Increasing both thread settings can reduce throughput through oversubscription.
 - **Memory budget** (`embedding_worker_memory_mb`, default 4096 MiB): bounds the Linux worker's resident memory and container growth. Container protection also reserves at least 512 MiB or one quarter of total memory for other work. Monitoring stops the worker on a breach; it is not a kernel memory reservation.

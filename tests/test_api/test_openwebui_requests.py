@@ -88,6 +88,26 @@ def test_title_job_with_no_answer_is_a_clean_error(sauron):
     assert response.status_code == 502
 
 
+def test_suggestions_are_told_what_sauron_can_do(sauron):
+    """Open WebUI asks for "concrete actions", so models suggested to delete a file or export a picture."""
+    sauron.reply = '{"follow_ups": ["What does step 2 change?"]}'
+    asked = [{"role": "system", "content": "Be brief."},
+             {"role": "user", "content": "### Task:\nPredict 3-5 useful messages.\n<chat_history>\nUSER: list files\n</chat_history>"}]
+    response = ask(sauron, asked, **{"X-Sauron-Task": "follow_up_generation"})
+    assert response.json()["choices"][0]["message"]["content"] == sauron.reply
+    sent = sauron.sent[0]["messages"]
+    assert sent[0] == asked[0] and [m["role"] for m in sent] == ["system", "user"]  # some models take one system message only
+    assert sent[1]["content"] == asked[1]["content"] + "\n" + openwebui.ABOUT_SUGGESTIONS  # last, so no chat text can follow it
+    sauron.query.assert_not_awaited()
+
+
+def test_suggestions_asked_for_in_parts_are_told_too(sauron):
+    sauron.reply = '{"follow_ups": []}'
+    messages = [{"role": "user", "content": [{"type": "text", "text": "Suggest something"}]}]
+    assert ask(sauron, messages, **{"X-Sauron-Task": "follow_up_generation"}).status_code == 200
+    assert openwebui.ABOUT_SUGGESTIONS in openwebui.message_text(sauron.sent[0]["messages"][-1]["content"])
+
+
 @pytest.mark.parametrize('missing, status', [("X-API-Key", 403), ("X-Sauron-Username", 401)])
 def test_title_job_still_needs_a_key_and_a_user(sauron, missing, status):
     headers = {k: v for k, v in HEADERS.items() if k != missing}
@@ -112,17 +132,19 @@ def follow_up():
             {"role": "user", "content": "explain step 2"}]
 
 
-def test_follow_up_is_searched_as_a_complete_question_and_logged_as_typed(sauron):
-    sauron.reply = "How do I attach the template when adding an edge?"
-    assert ask(sauron, follow_up()).status_code == 200
-    assert sauron.query.await_args.kwargs["question"] == "How do I attach the template when adding an edge?"
-    assert sauron.query.await_args.kwargs["typed_question"] == "explain step 2"
+@pytest.mark.parametrize("app", ["Open WebUI", "another app"])
+def test_follow_up_is_handed_on_with_its_conversation_and_logged_as_typed(sauron, app):
+    """agent_query completes it, for every app. See test_typed_question."""
+    headers = {k: v for k, v in HEADERS.items() if app == "Open WebUI" or k != "X-Sauron-Task"}
+    assert sauron.post("/v1/chat/completions", json={"messages": follow_up()}, headers=headers).status_code == 200
+    asked = sauron.query.await_args.kwargs
+    assert asked["question"] == "explain step 2" and asked["conversation"] == follow_up()[:2]
+    assert "typed_question" not in asked and sauron.sent == []
     assert sauron.activity.await_args.kwargs["query_text"] == "explain step 2"
 
 
-def test_other_apps_keep_their_question_unchanged(sauron):
-    headers = {k: v for k, v in HEADERS.items() if k != "X-Sauron-Task"}
-    response = sauron.post("/v1/chat/completions", json={"messages": follow_up()}, headers=headers)
-    assert response.status_code == 200
-    assert sauron.query.await_args.kwargs["question"] == "explain step 2"
-    assert sauron.sent == []
+def test_a_long_chat_is_handed_on_whole(sauron):
+    """"Always in German" can stand in the first of many messages. The model reads as much as fits."""
+    chat = [{"role": role, "content": f"{role} {n}"} for n in range(20) for role in ("user", "assistant")]
+    assert ask(sauron, [*chat, {"role": "user", "content": "explain step 2"}]).status_code == 200
+    assert sauron.query.await_args.kwargs["conversation"] == chat

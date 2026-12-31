@@ -19,6 +19,14 @@
     {% if nobody %}
     <p class="warn">Nobody will be able to use this dataset's documents, because no group is chosen.</p>
     {% endif %}
+    {% if not managers and not both %}
+    <p>Only administrators can change these documents.</p>
+    {% elif not readers %}
+    <p class="warn">Nobody can manage it until you choose who can use it.</p>
+    {% else %}
+    {% if both %}<p>Everyone in {{ both | join(" or ") }} can add, replace and delete these documents.</p>{% endif %}
+    {% if managers %}<p>People who are in {{ managers | join(" or ") }} and also in {{ readers | join(" or ") }} can add, replace and delete these documents.</p>{% endif %}
+    {% endif %}
     {% for group in unknown %}
     <p class="warn">{{ group }} isn't in Sauron's list of groups. That's fine if your sign-in system or Open WebUI has a group with exactly this name. If not, it gives nobody access.</p>
     {% endfor %}

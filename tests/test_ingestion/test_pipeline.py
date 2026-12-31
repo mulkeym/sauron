@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import pytest
 from pathlib import Path
 from unittest.mock import MagicMock, AsyncMock, patch, call
@@ -116,7 +117,8 @@ async def test_ingest_document_spreadsheet_dedups_clean_sheet(tmp_path, monkeypa
             captured["tiers"] += [m.chunk_size_tier for m in metadatas]
 
     class FakeMS:
-        async def add_document(self, **k): pass
+        async def add_document(self, **k): return SimpleNamespace(**k)
+        async def add_activity(self, *a): pass
         async def get_category(self, name): return None
         async def add_category(self, **k): pass
         async def save_schema(self, s): pass
@@ -170,7 +172,8 @@ class _GateVS:
 
 
 class _GateMS:
-    async def add_document(self, **k): pass
+    async def add_document(self, **k): return SimpleNamespace(**k)
+    async def add_activity(self, *a): pass
     async def get_category(self, name): return None
     async def add_category(self, **k): pass
     async def save_schema(self, s): pass
@@ -305,7 +308,7 @@ async def test_pdf_figure_has_page_chunk_and_ordered_kg(monkeypatch):
         ],
         method="mixed", figure_records=[record],
     )
-    monkeypatch.setattr("src.ingestion.pdf_extract.extract_pdf", lambda path: base)
+    monkeypatch.setattr("src.ingestion.pdf_extract.extract_pdf", lambda path, progress: base)
     monkeypatch.setattr(
         "src.ingestion.figure_extract.enrich_pdf_with_figures",
         lambda path, extracted, **kwargs: enriched,

@@ -42,6 +42,7 @@ class DatasetInfo(BaseModel):
     description: str = ""
     default_acl_groups: list[str] = []
     active: bool = True
+    can_manage: bool = False  # whether the caller may add and delete its files
 
 class ConversationTurn(BaseModel):
     role: Literal['user', 'assistant']

@@ -6,6 +6,7 @@ import logging
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from src.admin import my_documents_routes
 from src.datasets import service
 from src.datasets.service import DatasetError, Outdated, clean_groups, version
 
@@ -63,9 +64,9 @@ async def _found(value, what):
     return result
 
 
-def _chosen(form, present) -> list[str]:
+def _chosen(form, present, field="groups") -> list[str]:
     try:
-        return clean_groups(form.getlist("groups"), present)
+        return clean_groups(form.getlist(field), present or [])
     except DatasetError as error:
         raise HTTPException(422, str(error)) from None
 
@@ -85,7 +86,7 @@ async def datasets_page(request: Request):
     store, _, _ = _stores()
     docs = await store.list_documents()
     datasets = await store.list_datasets(active_only=False)
-    return _render(request, "datasets.html", datasets=datasets,
+    return _render(request, "datasets.html", datasets=datasets, my_documents=my_documents_routes.shown(),
                    doc_count={ds.id: sum(d.dataset_id == ds.id for d in docs) for ds in datasets})
 
 
@@ -98,22 +99,23 @@ async def dataset_page(request: Request, dataset_id: int, done: str = ""):
     dataset = await _found(store.get_dataset(dataset_id), "Dataset")
     docs = sorted((d for d in await store.list_documents() if d.dataset_id == dataset_id),
                   key=lambda d: d.filename.casefold())
-    groups = dataset.default_acl_groups or []
-    return _render(request, "dataset.html", dataset=dataset, documents=docs, version=version(dataset),
+    groups, managing = dataset.default_acl_groups or [], dataset.managing_groups or []
+    return _render(request, "dataset.html", dataset=dataset, documents=docs, version=version(dataset), my_documents=my_documents_routes.shown(),
                    kept=await _admin().kept_originals(docs),
                    tables=await service.tables_of(store, [d.doc_id for d in docs]),
-                   group_options=await _group_options(store, groups), chosen=groups, done=DONE.get(done, ""),
-                   **await _effect(store, dataset, groups, dataset.active, False))
+                   group_options=await _group_options(store, groups, managing), chosen=groups, managing=managing,
+                   done=DONE.get(done, ""), **await _effect(store, dataset, groups, managing, dataset.active, False))
 
 
-async def _effect(store, dataset, groups, active, include_own) -> dict:
+async def _effect(store, dataset, groups, managing, active, include_own) -> dict:
     """What the page says about saving these choices."""
     plan = await service.plan_dataset(store, dataset, groups, include_own)
     known = {g.name for g in await store.list_acl_groups()}
     return {"effects": service.effects(plan), "own": plan.own, "things": service.things(plan.documents, plan.tables),
             "turning": None if active == dataset.active else ("on" if active else "off"),
             "nobody": not groups and bool(dataset.default_acl_groups), "undecided": not groups and not dataset.default_acl_groups,
-            "unknown": [g for g in groups if g not in known],
+            "unknown": [g for g in dict.fromkeys([*groups, *managing]) if g not in known],
+            "readers": groups, "managers": [g for g in managing if g not in groups], "both": [g for g in managing if g in groups],
             "saving_fixes": set(groups) == set(dataset.default_acl_groups or []) and not include_own}
 
 
@@ -129,9 +131,9 @@ async def preview_dataset(request: Request, dataset_id: int):
     store, _, _ = _stores()
     dataset = await _found(store.get_dataset(dataset_id), "Dataset")
     form = await request.form()
-    groups = _chosen(form, dataset.default_acl_groups or [])
-    return _render(request, "dataset_effect.html",
-                   **await _effect(store, dataset, groups, bool(form.get("active")), bool(form.get("include_own"))))
+    groups, managing = _chosen(form, dataset.default_acl_groups), _chosen(form, dataset.managing_groups, "managing")
+    return _render(request, "dataset_effect.html", **await _effect(
+        store, dataset, groups, managing, bool(form.get("active")), bool(form.get("include_own"))))
 
 
 @router.post("/api/datasets/{dataset_id}")
@@ -141,7 +143,8 @@ async def save_dataset(request: Request, dataset_id: int):
     form = await request.form()
     await _run(service.save_dataset(
         store, vectors, registry, dataset_id, name=form.get("name", ""), description=form.get("description", ""),
-        groups=_chosen(form, dataset.default_acl_groups or []), active=bool(form.get("active")),
+        groups=_chosen(form, dataset.default_acl_groups), managing=_chosen(form, dataset.managing_groups, "managing"),
+        active=bool(form.get("active")),
         include_own=bool(form.get("include_own")), seen=form.get("seen")))
     return _go_to(dataset_id, "saved")
 

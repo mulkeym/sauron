@@ -7,6 +7,13 @@ from src.retrieval.models import RetrievedChunk, ChunkMetadata, Citation
 def _make_chunk(text="Test content", score=0.9):
     return RetrievedChunk(text=text, score=score, metadata=ChunkMetadata(doc_id="d1", filename="test.pdf", doc_type="pdf", chunk_index=0, start_char=0, acl_groups=["finance"]))
 
+def searched(*chunks):
+    """What the search of the documents gives to the next steps."""
+    return AsyncMock(side_effect=lambda *a, **k: {
+        "retrieved_chunks": list(chunks), "technical_context_keys": [], "warnings": [], "retrieval_attempts": 1, "search": {
+            "files": 1, "ranked": 9, "checked": 9, "useful": len(chunks), "names": ["test.pdf"][:len(chunks)], "stopped": False, "in_notes": []}})
+
+
 def test_create_agent_graph():
     mock_store = MagicMock()
     from src.db.schema_registry import SchemaRegistry
@@ -32,14 +39,11 @@ async def test_run_agent_lookup(monkeypatch):
     from src.retrieval.query_scope import QueryScope
     monkeypatch.setattr("src.retrieval.query_scope.resolve_query_scope", AsyncMock(return_value=QueryScope(("d1",), "test")))
     mock_store = MagicMock()
-    mock_store.hybrid_search_reranked.return_value = [_make_chunk("Policy 4.2 says expenses over $500 need approval")]
-    mock_store.expand_window.side_effect = lambda chunks, window=2: chunks
+    monkeypatch.setattr("src.agent.strategies.search.retrieve", searched(_make_chunk("Policy 4.2 says expenses over $500 need approval")))
     with patch("src.agent.classifier.generate", return_value='{"query_type": "lookup", "sub_tasks": ["Find policy 4.2"]}'):
-        with patch("src.agent.strategies.lookup.embed_query", return_value=[0.1] * 1024), \
-             patch("src.ingestion.embedder.embed_texts", side_effect=lambda texts, kind: [[0.1] * 1024 for _ in texts]):
-            with patch("src.agent.synthesizer.generate", side_effect=lambda **k: "Approval for expenses over $500 " + __import__("re").search(r"\[E[0-9]+\]", k["user_prompt"])[0]):
-                from src.db.schema_registry import SchemaRegistry
-                result = await run_agent(question="What is policy 4.2?", user_groups=["finance"], vector_store=mock_store, schema_registry=SchemaRegistry())
+        with patch("src.agent.synthesizer.generate", side_effect=lambda **k: "Approval for expenses over $500 " + __import__("re").search(r"\[E[0-9]+\]", k["user_prompt"])[0]):
+            from src.db.schema_registry import SchemaRegistry
+            result = await run_agent(question="What is policy 4.2?", user_groups=["finance"], vector_store=mock_store, schema_registry=SchemaRegistry())
     assert "approval" in result.answer.lower() or "500" in result.answer
     assert len(result.citations) >= 1
 
@@ -85,63 +89,26 @@ async def test_run_agent_no_results(monkeypatch):
     monkeypatch.setattr("src.retrieval.query_scope.resolve_query_scope",
                         AsyncMock(return_value=QueryScope(("d1",), "test")))
     mock_store = MagicMock()
-    mock_store.hybrid_search_reranked.return_value = []
-    mock_store.expand_window.side_effect = lambda chunks, window=2: chunks
+    monkeypatch.setattr("src.agent.strategies.search.retrieve", searched())
     with patch("src.agent.classifier.generate", return_value='{"query_type": "lookup", "sub_tasks": ["search"]}'):
-        with patch("src.agent.strategies.lookup.embed_query", return_value=[0.1] * 1024), \
-             patch("src.ingestion.embedder.embed_texts", side_effect=lambda texts, kind: [[0.1] * 1024 for _ in texts]):
-            from src.db.schema_registry import SchemaRegistry
-            result = await run_agent(question="Something obscure", user_groups=["finance"], vector_store=mock_store, schema_registry=SchemaRegistry())
+        from src.db.schema_registry import SchemaRegistry
+        result = await run_agent(question="Something obscure", user_groups=["finance"], vector_store=mock_store, schema_registry=SchemaRegistry())
     assert "could not find" in result.answer.lower()
 
 
 @pytest.mark.asyncio
-async def test_lookup_then_structured_merges_sql(monkeypatch):
+@pytest.mark.parametrize("tables, rows, passages", [
+    ({"sql_results": [{"x": 1}], "structured_trace": {"status": "ran"}, "retrieved_chunks": [_make_chunk("row")]}, [{"x": 1}], 1),
+    ({"sql_results": [{"x": 1}], "retrieved_chunks": [_make_chunk("row", score=0.1).model_copy(update={"metadata": ChunkMetadata(
+        doc_id="d2", filename="t.xlsx", doc_type="xlsx", chunk_index=0, start_char=0, acl_groups=["x"])})]}, [{"x": 1}], 2),
+    ({}, None, 1)])
+async def test_the_search_and_the_tables_are_put_together(monkeypatch, tables, rows, passages):
     from src.agent import graph as g
-    def fake_lookup(state, vector_store=None):
-        return {"retrieved_chunks": ["L"], "retrieval_attempts": 1}
-    async def fake_struct(state, vector_store, schema_registry):
-        return {"sql_results": [{"x": 1}], "structured_trace": {"status": "ran"},
-                "retrieved_chunks": ["S"]}
-    monkeypatch.setattr(g, "retrieve_lookup", fake_lookup)
-    monkeypatch.setattr(g, "retrieve_structured", fake_struct)
-    out = await g._lookup_then_structured({"question": "q", "user_groups": ["x"]},
-                                          vector_store=None, schema_registry=None)
-    assert out["sql_results"] == [{"x": 1}]
-    assert out["structured_trace"] == {"status": "ran"}
-    assert out["retrieved_chunks"] == ["L", "S"]
-
-
-@pytest.mark.asyncio
-async def test_lookup_then_structured_no_table_unchanged(monkeypatch):
-    from src.agent import graph as g
-    def fake_lookup(state, vector_store=None):
-        return {"retrieved_chunks": ["L"], "retrieval_attempts": 1}
-    async def fake_struct(state, vector_store, schema_registry):
-        return {}
-    monkeypatch.setattr(g, "retrieve_lookup", fake_lookup)
-    monkeypatch.setattr(g, "retrieve_structured", fake_struct)
-    out = await g._lookup_then_structured({"question": "q", "user_groups": ["x"]},
-                                          vector_store=None, schema_registry=None)
-    assert "sql_results" not in out
-    assert out["retrieved_chunks"] == ["L"]
-
-
-@pytest.mark.asyncio
-async def test_lookup_then_structured_skips_when_sql_present(monkeypatch):
-    from src.agent import graph as g
-    calls = {"struct": 0}
-    def fake_lookup(state, vector_store=None):
-        return {"retrieved_chunks": ["L"], "sql_results": [{"y": 2}]}
-    async def fake_struct(state, vector_store, schema_registry):
-        calls["struct"] += 1
-        return {"sql_results": [{"z": 3}]}
-    monkeypatch.setattr(g, "retrieve_lookup", fake_lookup)
-    monkeypatch.setattr(g, "retrieve_structured", fake_struct)
-    out = await g._lookup_then_structured({"question": "q", "user_groups": ["x"]},
-                                          vector_store=None, schema_registry=None)
-    assert out["sql_results"] == [{"y": 2}]
-    assert calls["struct"] == 0
+    monkeypatch.setattr("src.agent.strategies.search.retrieve", searched(_make_chunk("L")))
+    monkeypatch.setattr(g, "retrieve_structured", AsyncMock(return_value={**tables, "warnings": ["Cut."]} if tables else {}))
+    out = await g._search_text_and_tables({"question": "q", "user_groups": ["x"]}, None, None)
+    assert out.get("sql_results") == rows and out["warnings"] == (["Cut."] if tables else [])
+    assert out["retrieved_chunks"][0].text == "L" and len(out["retrieved_chunks"]) == passages
 
 
 @pytest.mark.asyncio
@@ -149,17 +116,13 @@ async def test_run_agent_temporal_does_not_nameerror(monkeypatch):
     from src.retrieval.query_scope import QueryScope
     monkeypatch.setattr("src.retrieval.query_scope.resolve_query_scope",
                         AsyncMock(return_value=QueryScope(("d1",), "test")))
-    # TEMPORAL (and the default else) branch used to reference an undefined
-    # _asyncio_lookup; they now route through _lookup_then_structured like LOOKUP.
+    # TEMPORAL (and the default else) branch used to reference an undefined name.
     mock_store = MagicMock()
-    mock_store.hybrid_search_reranked.return_value = [_make_chunk("Something dated 2025")]
-    mock_store.expand_window.side_effect = lambda chunks, window=2: chunks
+    monkeypatch.setattr("src.agent.strategies.search.retrieve", searched(_make_chunk("Something dated 2025")))
     with patch("src.agent.classifier.generate", return_value='{"query_type": "temporal", "sub_tasks": ["when"]}'):
-        with patch("src.agent.strategies.lookup.embed_query", return_value=[0.1] * 1024), \
-             patch("src.ingestion.embedder.embed_texts", side_effect=lambda texts, kind: [[0.1] * 1024 for _ in texts]):
-            with patch("src.agent.synthesizer.generate", return_value="Here is the dated info [1]."):
-                from src.db.schema_registry import SchemaRegistry
-                result = await run_agent(question="what changed in 2025?", user_groups=["finance"], vector_store=mock_store, schema_registry=SchemaRegistry())
+        with patch("src.agent.synthesizer.generate", return_value="Here is the dated info [1]."):
+            from src.db.schema_registry import SchemaRegistry
+            result = await run_agent(question="what changed in 2025?", user_groups=["finance"], vector_store=mock_store, schema_registry=SchemaRegistry())
     assert result.answer  # completed without NameError
 
 

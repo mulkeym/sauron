@@ -1,0 +1,4 @@
+{% if now.total and now.state != "ready" %}<p role="status">Sauron is computing the numbers of all passages again: {{ "{:,}".format(now.done) }} of {{ "{:,}".format(now.total) }}. No questions can be answered until it is done.{% if now.error %} <strong>The embedding service has stopped answering. Sauron keeps trying.</strong>{% endif %}</p>
+{% set share = (100 * now.done / now.total)|int %}<div class="meter" role="progressbar" aria-label="Passages done" aria-valuenow="{{ share }}" aria-valuemin="0" aria-valuemax="100"><i style="--share: {{ share }}%"></i></div>
+{% elif now.error %}<p role="status"><strong>The embedding service doesn't answer, so no questions can be answered. Sauron keeps trying.</strong></p>
+{% elif made.model %}<p role="status">The passages are stored for {{ made.model }}{% if made.size %}, with {{ "{:,}".format(made.size) }} numbers for each passage{% endif %}.</p>{% endif %}

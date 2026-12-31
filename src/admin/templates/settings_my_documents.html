@@ -1,0 +1,45 @@
+{% extends "settings_base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}My documents - Sauron{% endblock %}
+{% block settings_content %}
+<div class="head"><div><h1>My documents {{ ui.badge(my_documents.on) }}</h1><p>On this page, the managing groups of a dataset add, replace and delete its files. They need no account here: they write <strong>my documents</strong> to Sauron in Open WebUI and get a link that opens the page for an hour.</p></div></div>
+{% if saved %}<p class="note plain gap-after" role="status">Saved.</p>{% endif %}
+{% if my_documents.url %}
+<section class="part"><h2>Address of the page</h2>
+  {% include "my_documents_address.html" %}
+  {% if my_documents.on %}<p class="muted">Open it to check the address. You should see “Open this page from Open WebUI”, and the address in the browser should stay the same.</p>
+  {% else %}<p class="note">The page is off, because the signing secret for its links is missing. Save below to create one.</p>{% endif %}
+  {% if only_here %}<p class="note">This address only works on the computer that Sauron runs on. For other people, use its name or IP address.</p>
+  {% elif open_to_read %}<p class="note">This address isn't encrypted (http), so others on the same network could intercept links and files. That may be acceptable in a closed network. Otherwise, use https.</p>{% endif %}
+  {% if not managed %}<p class="note">No dataset has a managing group yet, so nobody can use the page. Choose one under <a href="/admin/datasets">Datasets</a>, on the page of the dataset.</p>{% endif %}
+  {% if not originals %}<p class="note">Sauron doesn't keep the original files, so files that are uploaded now can't be downloaded or read again later. To keep them, set <a href="/admin/settings/advanced#source_originals_dir">Private original-document storage</a> to a folder on storage that lasts.</p>{% endif %}
+</section>
+{% endif %}
+<section class="part"><h2>{{ "Settings" if my_documents.url else "Turn it on" }}</h2>
+<form method="post" action="/admin/api/settings/my-documents">
+  {% if from_environment %}
+  <p class="muted">Sauron's address comes from <code>FIGURE_PUBLIC_BASE_URL</code> in its environment. Change it there, then restart Sauron.</p>
+  {% else %}
+  <div class="set tall"><label for="address">Address where people's browsers reach Sauron</label>
+    <div class="help stack" id="address-help"><p id="here" hidden>This is the address you are using now. Change it if other people reach Sauron at another one.</p>
+      <p>With nothing in front of Sauron, it is Sauron's own name or IP address with its port. Behind a reverse proxy, it is the address there, with the path if there is one, such as <code>https://chat.example.org/sauron</code>. The proxy then has to pass on <code>/my-documents</code> and <code>/api/v1/figure-links</code>.</p>
+      <p>Links to diagrams use the same address. If you leave it empty, both are off.</p></div>
+    <div><input type="text" id="address" name="address" value="{{ typed }}" placeholder="http://sauron.example.org:8880" autocomplete="off" spellcheck="false" aria-describedby="address-help address-problem"{% if problem and problem.field == "address" %} aria-invalid="true"{% endif %}>
+      <p id="address-problem" class="status-err" role="alert">{% if problem and problem.field == "address" %}{{ problem }}{% endif %}</p></div></div>
+  {% endif %}
+  <div class="set"><label for="documents_page_max_mb">Largest upload (MiB)</label><p class="help">For one file. A security filter or proxy in front of Sauron may allow less.</p>
+    <div><input id="documents_page_max_mb" name="documents_page_max_mb" type="number" min="1" max="102400" value="{{ settings.documents_page_max_mb }}">
+      <p class="status-err" role="alert">{% if problem and problem.field == "largest" %}{{ problem }}{% endif %}</p></div></div>
+  <div class="savebar"><button type="submit" class="btn main">{{ "Save changes" if my_documents.on else "Turn on" }}</button></div>
+</form>
+</section>
+<script>
+// Only the browser knows the address it came by.
+(() => {
+    const field = document.getElementById('address');
+    if (!field || field.value || {{ (problem is not none or saved) | tojson }}) return;
+    field.value = location.origin;
+    document.getElementById('here').hidden = false;
+})();
+</script>
+{% endblock %}

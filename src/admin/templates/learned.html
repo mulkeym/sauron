@@ -1,0 +1,6 @@
+{% if documents or ways %}
+<dl class="facts gap-after"><dt>Knows about</dt><dd>{{ documents }} document{{ "" if documents == 1 else "s" }} in {{ questions }} question{{ "" if questions == 1 else "s" }}</dd>
+  <dt>Used in an answer</dt><dd>{{ cited }} time{{ "" if cited == 1 else "s" }}</dd><dt>Fitting, but not used</dt><dd>{{ fitting }} time{{ "" if fitting == 1 else "s" }}</dd><dt>Not fitting</dt><dd>{{ other }} time{{ "" if other == 1 else "s" }}</dd>
+  <dt>Kinds of wording</dt><dd>{{ patterns }}</dd></dl>
+{% if ways %}<details><summary>Ways of searching</summary><table class="plain short"><thead><tr><th>Way</th><th class="num">Questions</th></tr></thead><tbody>{% for way, number in ways %}<tr><td>{{ way }}</td><td class="num">{{ number }}</td></tr>{% endfor %}</tbody></table></details>{% endif %}
+{% else %}<p class="muted">Nothing yet.</p>{% endif %}

@@ -2,6 +2,7 @@ from unittest.mock import MagicMock
 import pytest
 from src.agent.profiles import AnswerProfile,snapshot
 from src.agent.synthesizer import get_system_prompt,synthesis_question
+from src.agent.state import chunk_key
 from src.agent.strategies.technical import retrieve_technical
 from src.retrieval.models import ChunkMetadata,RetrievedChunk
 
@@ -21,14 +22,17 @@ def test_diagnostic_starting_points_respect_selected_evidence_policy():
 
 @pytest.mark.asyncio
 async def test_technical_retrieval_recovers_original_evidence_for_a_figure_hit(monkeypatch):
-    from src.agent.strategies import lookup,technical
+    from src.agent.strategies import search
     from src.ingestion import embedder
     from src.config import settings
     figure=RetrievedChunk(text='generated',score=1,metadata=ChunkMetadata(doc_id='d',filename='guide.pdf',
         doc_type='pdf',chunk_index=100,start_char=0,acl_groups=['team'],content_type='figure',page=39,figure_id='f'))
     original=figure.model_copy(update={'text':'Use a filter for diagnostics','metadata':figure.metadata.model_copy(
         update={'content_type':'text','figure_id':'','chunk_index':20})})
-    monkeypatch.setattr(lookup,'retrieve_lookup',lambda *a:{'retrieved_chunks':[figure]})
+    async def found(*a,**k):
+        assert k=={'may_summarize':False}
+        return {'retrieved_chunks':[figure],'technical_context_keys':[],'warnings':['Stopped.']}
+    monkeypatch.setattr(search,'retrieve',found)
     monkeypatch.setattr(embedder,'embed_query',lambda *a:[0.1])
     monkeypatch.setattr(settings,'technical_structure_enabled',False)
     vs=MagicMock()
@@ -39,6 +43,7 @@ async def test_technical_retrieval_recovers_original_evidence_for_a_figure_hit(m
     assert original in result['retrieved_chunks']
     vs.expand_figure_source_pages.assert_called_once_with([figure],['team'],['d'],settings.technical_section_max_chars)
     assert result['technical_coverage']['followup_searches'] == 1
+    assert result['technical_context_keys'] == [repr(chunk_key(original))] and 'Stopped.' in result['warnings']
 
 
 def test_technical_evidence_keeps_originals_ahead_of_bounded_derived_context(monkeypatch):

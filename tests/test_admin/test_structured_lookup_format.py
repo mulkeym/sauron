@@ -1,5 +1,9 @@
 """Tests for the playground Structured Lookup step formatter."""
-from src.admin.routes import _format_structured_lookup
+from src.admin.routes import _step_detail
+
+
+def shown(trace):
+    return _step_detail("structured_lookup", {"structured_trace": trace})
 
 
 def test_format_ran_includes_sql_gate_and_sample():
@@ -9,20 +13,19 @@ def test_format_ran_includes_sql_gate_and_sample():
         "skip_reason": "", "error": "", "row_count": 15,
         "sample_rows": [{"grade": "GS-12", "salary": 91162}], "fell_back": False,
     }
-    html = _format_structured_lookup(trace)
-    assert "sweep" in html
+    html = shown(trace)
     assert "all_gs" in html and "0.71" in html
     assert "SELECT * FROM all_gs" in html
-    assert "15 rows" in html
-    assert "view sample" in html
+    assert "15 rows" in html and "GS-12" in html
+    assert "not used" in html  # the table that did not fit
 
 
 def test_format_skipped_shows_reason_no_sql():
     trace = {"query_type": "sweep", "gate": [["t", 0.1, False]], "sql": "",
              "status": "skipped", "skip_reason": "no table >= 0.3 relevance",
              "error": "", "row_count": 0, "sample_rows": [], "fell_back": False}
-    html = _format_structured_lookup(trace)
-    assert "skipped" in html and "no table" in html
+    html = shown(trace)
+    assert "Skipped" in html and "no table &gt;= 0.3 relevance" in html
     assert "SELECT" not in html
 
 
@@ -32,29 +35,29 @@ def test_format_skipped_notes_fallback_when_fell_back():
     trace = {"query_type": "analytical", "gate": None, "sql": "",
              "status": "skipped", "skip_reason": "No available table contained relevant data.",
              "error": "", "row_count": 0, "sample_rows": [], "fell_back": True}
-    html = _format_structured_lookup(trace)
-    assert "skipped" in html
-    assert "document search" in html
+    html = shown(trace)
+    assert "Skipped" in html
+    assert "documents were searched instead" in html
 
 
 def test_format_error_shows_message_and_fallback():
     trace = {"query_type": "analytical", "gate": None, "sql": "SELECT bad",
              "status": "error", "skip_reason": "", "error": "Parser Error",
              "row_count": 0, "sample_rows": [], "fell_back": True}
-    html = _format_structured_lookup(trace)
-    assert "error" in html and "Parser Error" in html
-    assert "map-reduce" in html
-    assert "no gate" in html
+    html = shown(trace)
+    assert "failed" in html and "Parser Error" in html
+    assert "documents were read instead" in html
+    assert "without a check" in html
 
 
 def test_format_zero_rows():
     trace = {"query_type": "analytical", "gate": None, "sql": "SELECT 1 WHERE 1=0",
              "status": "ran", "skip_reason": "", "error": "", "row_count": 0,
              "sample_rows": [], "fell_back": False}
-    html = _format_structured_lookup(trace)
+    html = shown(trace)
     assert "0 rows" in html
-    assert "view sample" not in html
+    assert "<details" not in html
 
 
 def test_format_empty_trace():
-    assert "No structured lookup" in _format_structured_lookup({})
+    assert "No table was searched" in shown({})

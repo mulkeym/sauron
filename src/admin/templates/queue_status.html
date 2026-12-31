@@ -1,0 +1,18 @@
+{% import "macros.html" as ui %}
+{% if crawls %}
+<section class="part"><h2>Websites</h2>
+<div class="scroll"><table><thead><tr><th>Connector</th><th>State</th><th class="num">Pages found</th><th class="num">Read</th><th class="num">Time</th></tr></thead>
+<tbody>{% for crawl in crawls %}<tr><td class="t">{{ crawl.name }}{% if crawl.current_url and crawl.status == "crawling" %}<br><span class="fine">{{ crawl.current_url }}</span>{% endif %}</td><td>{% if crawl.status == "complete" %}<span class="st ok">{{ ui.icon("ok") }}Finished</span>{% else %}<span class="st work">{{ ui.icon("queue") }}Reading</span>{% endif %}</td>
+  <td class="num">{{ crawl.pages_found }}</td><td class="num">{{ crawl.pages_ingested }}</td><td class="num">{{ duration(now - crawl.started_at) }}</td></tr>{% endfor %}</tbody></table></div></section>
+{% endif %}
+{% if jobs %}
+<div class="scroll"><table><thead><tr><th>File</th><th>State</th><th>Added by</th><th>Category</th><th class="num">Passages</th><th class="num">Names and links</th><th class="num">Time</th></tr></thead>
+<tbody>{% for job in jobs %}
+<tr><td class="t">{{ job.filename }}</td>
+  <td>{% if job.step == "complete" %}<span class="st ok">{{ ui.icon("ok") }}Finished</span>{% elif job.step == "failed" %}<span class="st bad">{{ ui.icon("bad") }}Failed</span>{% elif job.step == "queued" %}<span class="st">Waiting</span>{% else %}<span class="st work">{{ ui.icon("queue") }}{{ steps.get(job.step, job.step) }}</span>{% endif %}
+    {% if job.step == "failed" %}<p class="status-err">{{ job.error }}</p>{% elif job.progress %}<p class="fine">{{ job.progress }}</p>{% endif %}</td>
+  <td>{{ job.uploaded_by }}</td><td>{{ job.category or "" }}</td><td class="num">{{ job.chunk_count if job.chunk_count > 0 else "" }}</td>
+  <td class="num">{% if job.step in ("complete", "extracting_entities") %}{{ job.entity_count }} and {{ job.relationship_count }}{% endif %}</td>
+  <td class="num">{% if job.completed_at > 0 %}{{ duration(job.completed_at - job.created_at) }}{% elif job.step != "queued" %}{{ duration(now - job.created_at) }}{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+{% elif not crawls %}<p class="muted">Nothing is being read. Upload files under <a href="/admin/documents">Documents</a> or in a <a href="/admin/datasets">dataset</a>.</p>{% endif %}

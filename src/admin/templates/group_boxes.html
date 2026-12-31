@@ -1,0 +1,1 @@
+<div class="chips">{% for name in all_group_names %}<label class="chip"><input type="checkbox" name="groups" value="{{ name }}"{% if name in (chosen_groups or []) %} checked{% endif %}>{{ name }}</label>{% else %}<span class="muted">Add groups first.</span>{% endfor %}</div>

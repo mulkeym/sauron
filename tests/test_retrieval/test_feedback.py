@@ -24,15 +24,6 @@ def test_apply_boosts_empty_is_noop():
     assert [c.metadata.doc_id for c in out] == ["d1", "d2"]  # order untouched
 
 
-def test_get_feedback_boosts_sync_failopen(monkeypatch):
-    from src.retrieval import feedback
-    async def boom(*a, **k):
-        raise RuntimeError("db down")
-    monkeypatch.setattr(feedback, "get_feedback_boosts", boom)
-    # Sync wrapper must swallow the error and return {}
-    assert feedback.get_feedback_boosts_sync([0.1, 0.2], ["ALL"]) == {}
-
-
 def test_cosine_similarity_ignores_malformed_stored_vectors():
     import numpy as np
     from src.retrieval.feedback import _cosine_similarity, _deserialize_vector, _serialize_vector

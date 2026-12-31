@@ -1,0 +1,14 @@
+{% import "macros.html" as ui %}
+<header><h2 id="details-title" tabindex="-1">{{ shorten(asked.question) or "No text recorded" }}</h2><button type="button" class="square" data-close aria-label="Close">{{ ui.icon("shut") }}</button></header>
+{% if shorten(asked.question) != asked.question %}<details><summary>The whole question</summary><pre class="tall-text">{{ asked.question }}</pre></details>{% endif %}
+<div class="stack"><p>{{ ui.result(asked.result, full_names) }}</p>
+{% if why %}<div class="note{% if asked.result == 'failed' %} bad{% elif asked.result != 'gaps' %} plain{% endif %}"><strong>{{ why[0] }}</strong>{{ why[1] }}</div>
+{% elif asked.result in ("older", "asked_back", "stopped", "tool") %}<div class="note plain">{% if asked.result == "older" %}Its result wasn't recorded yet when it was asked.{% else %}{{ meanings[asked.result] }}.{% endif %}</div>{% endif %}
+{% if error %}<pre>{{ error }}</pre>{% endif %}</div>
+<dl class="facts"><dt>Asked by</dt><dd>{{ asked.who or "Unknown" }}, in {{ places.get(asked.place, asked.place) }}</dd><dt>When</dt><dd>{{ ui.when(asked.at) }}</dd>
+{% if groups %}<dt>Groups</dt><dd>{{ groups|join(", ") }}</dd>{% endif %}{% if asked.result != "tool" %}<dt>Kind</dt><dd>{{ asked.kind }}</dd>{% endif %}{% if pictures %}<dt>Pictures</dt><dd>{{ pictures }}</dd>{% endif %}</dl>
+<section><h3>{{ duration(asked.seconds) }} in all</h3>
+{% if steps %}<ul class="line">{% for s in steps %}<li><span>{{ step_names[s.step] }}</span> <span>{{ duration(s.seconds) }}</span><div><i class="{{ s.step }}" style="--from: {{ s.from }}%; --share: {{ s.share }}%"></i></div></li>{% endfor %}</ul>{% endif %}</section>
+{% if sources %}<section><h3>Sources of the answer</h3><ul class="src">{% for source in sources %}<li>{{ source.name }} {% if source.pages %}<span>{{ "page" if source.pages|length == 1 and source.pages[0][0] == source.pages[0][1] else "pages" }} {% for first, last in source.pages %}{{ first }}{% if last != first %} to {{ last }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
+{% if notes %}<section><h3>What the answer said about itself</h3><ul class="plain-list">{% for note in notes %}<li>{{ note }}</li>{% endfor %}</ul></section>{% endif %}
+{% if asked.result != "tool" and asked.question %}<div><button type="button" class="btn" data-ask-again="{{ asked.question }}">Ask again in the Playground</button></div>{% endif %}

@@ -1,26 +1,13 @@
 {% extends "settings_base.html" %}
-{% block title %}Proposals - SAURON{% endblock %}
+{% import "macros.html" as ui %}
+{% block title %}Proposed categories - Sauron{% endblock %}
 {% block settings_content %}
-<h1>Pending Category Proposals</h1>
+{% call ui.head("Proposed categories", "Sauron proposes one when a new document fits none of yours.") %}{% endcall %}
 {% if proposals %}
-<table>
-    <thead><tr><th>Proposed Name</th><th>Description</th><th>GRS</th><th>ACL Groups</th><th>Keywords</th><th>Proposed By</th><th>Actions</th></tr></thead>
-    <tbody>
-        {% for p in proposals %}
-        <tr id="proposal-{{ p.id }}">
-            <td>{{ p.proposed_name }}</td><td>{{ p.proposed_description }}</td>
-            <td>{{ p.proposed_grs or '-' }}</td>
-            <td>{{ p.proposed_acl_groups | join(", ") }}</td>
-            <td>{{ p.proposed_keywords | join(", ") }}</td><td>{{ p.proposed_by }}</td>
-            <td>
-                <button hx-post="/admin/api/proposals/{{ p.id }}/approve" hx-target="#proposal-{{ p.id }}" hx-swap="outerHTML">Approve</button>
-                <button class="danger" hx-post="/admin/api/proposals/{{ p.id }}/reject" hx-target="#proposal-{{ p.id }}" hx-swap="outerHTML">Reject</button>
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
-{% else %}
-<p>No pending proposals.</p>
-{% endif %}
+<div class="scroll"><table><thead><tr><th>Name</th><th>Description</th><th>Groups</th><th>Words</th><th>GRS</th><th>Proposed by</th><th><span class="hide">Actions</span></th></tr></thead>
+<tbody>{% for p in proposals %}<tr id="proposal-{{ p.id }}"><td class="t">{{ p.proposed_name }}</td><td>{{ p.proposed_description }}</td><td>{{ p.proposed_acl_groups|join(", ") }}</td><td>{{ p.proposed_keywords|join(", ") }}</td><td>{{ p.proposed_grs or "" }}</td><td>{{ p.proposed_by }}</td>
+  <td><div class="acts end"><button type="button" class="btn small" hx-post="/admin/api/proposals/{{ p.id }}/approve" hx-target="#proposal-{{ p.id }}" hx-swap="outerHTML">Accept</button>
+    <button type="button" class="btn small bad" hx-post="/admin/api/proposals/{{ p.id }}/reject" hx-target="#proposal-{{ p.id }}" hx-swap="outerHTML">Reject</button></div></td></tr>
+{% endfor %}</tbody></table></div>
+{% else %}<p class="muted">Nothing to decide.</p>{% endif %}
 {% endblock %}

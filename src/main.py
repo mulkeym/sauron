@@ -1,8 +1,10 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from src.api.routes_auth import router as auth_router
 from src.api.routes_ingest import (
@@ -15,6 +17,7 @@ from src.api.routes_query import router as query_router
 from src.admin.routes import router as admin_router
 from src.api.routes_openai_compat import router as openai_compat_router
 from src.config import settings
+from src.retrieval.services import NotAvailable
 from src.auth.http import EndpointAuthenticationMiddleware
 
 from src.ssl_config import apply_ssl_verify_setting
@@ -24,39 +27,63 @@ apply_ssl_verify_setting()
 
 ADMIN_STATIC = Path(__file__).parent / "admin" / "static"
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    store = get_metadata_store()
-    await store.init()
-    from src.figures.storage import FigureStore
-    await FigureStore().reconcile(store)
-    # Restore row ACLs after old admin edits or an interrupted permission update,
-    # before accepting queries. No re-embedding or document re-ingestion needed.
+async def _repair_permissions(store) -> None:
+    """Restore row ACLs after old admin edits or an interrupted permission update,
+    before accepting queries. No re-embedding or document re-ingestion needed."""
     repaired = 0
     for doc in await store.list_documents():
         repaired += await asyncio.to_thread(get_vector_store().synchronize_document_acl,
-                                           doc.doc_id, doc.acl_groups or [])
+                                            doc.doc_id, doc.acl_groups or [])
     if repaired:
-        import logging
         logging.getLogger(__name__).info("Repaired vector permissions for %s documents", repaired)
-    # Crash recovery: LightRAG resumes PENDING/PROCESSING/FAILED docs on the
-    # next ainsert. Drop any rows that no longer exist in SAURON metadata so a
-    # killed mid-KG import cannot resurrect deleted PDFs beside new uploads.
+
+
+async def _reconcile_graph(store) -> None:
+    """Crash recovery: LightRAG resumes PENDING/PROCESSING/FAILED docs on the
+    next ainsert. Drop any rows that no longer exist in SAURON metadata so a
+    killed mid-KG import cannot resurrect deleted PDFs beside new uploads."""
     try:
         from src.knowledge.graph_rag import reconcile_lightrag_with_metadata, get_lightrag
         docs = await store.list_documents()
         live = {d.doc_id for d in docs if getattr(d, "doc_id", None)}
         result = await reconcile_lightrag_with_metadata(live)
-        import logging
         logging.getLogger(__name__).info(f"LightRAG startup reconcile: {result}")
         if live:
             await get_lightrag()
     except Exception as e:
-        import logging
         logging.getLogger(__name__).warning(f"LightRAG init/reconcile deferred: {e}")
+
+
+async def _open_index(store, patience: float = 20) -> asyncio.Task:
+    """Check that the index fits the embedding model, then open it for questions.
+
+    That is usually quick. If the vectors have to be computed again or the embedding service
+    doesn't answer, the control panel must be reachable meanwhile, so the rest goes on in the
+    task returned."""
+    from src.retrieval import index_model
+    index_model.starting()
+
+    async def open_up():
+        await index_model.prepare(get_vector_store(), store, lambda: _repair_permissions(store))
+        await _reconcile_graph(store)
+
+    task = asyncio.create_task(open_up())
+    await asyncio.wait({task}, timeout=patience)
+    if task.done() or index_model.progress()["state"] == index_model.READY:
+        await task
+    return task
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    store = get_metadata_store()
+    await store.init()
+    await store.interrupt_uploads()
+    from src.figures.storage import FigureStore
+    await FigureStore().reconcile(store)
+    opening = await _open_index(store)
     # Load persisted table schemas into the in-memory registry
     try:
-        import logging
         from src.api.routes_ingest import get_schema_registry
         from src.ingestion.tabular_ingest import populate_schema_registry
         n = await populate_schema_registry(store, get_schema_registry())
@@ -71,9 +98,13 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).info(f"Loaded {hn} table hint(s) into the hint store")
     except Exception as e:
         logging.getLogger(__name__).warning(f"Hint store load deferred: {e}")
+    from src.audit.activity import forget_old_questions
+    forgetting = asyncio.create_task(forget_old_questions(store))
     try:
         yield
     finally:
+        forgetting.cancel()
+        opening.cancel()
         from src.ingestion.queue import ingest_queue
         await ingest_queue.stop_worker()
         from src.ingestion.embedding_isolation import shutdown_embedding_worker
@@ -127,6 +158,10 @@ def create_app() -> FastAPI:
         expose_headers=["*"],
     )
 
+    @app.exception_handler(NotAvailable)
+    async def not_available(request, exc):
+        return JSONResponse({"detail": str(exc)}, status_code=503)
+
     @app.get("/api/health")
     async def health():
         return {"status": "ok"}
@@ -141,6 +176,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_figures_router)
     app.include_router(openai_compat_router)
     app.include_router(admin_router)
+    from src.documents_page.routes import router as documents_page_router
+    app.include_router(documents_page_router)
     if ADMIN_STATIC.exists():
         app.mount("/admin/static", StaticFiles(directory=str(ADMIN_STATIC)), name="admin-static")
     if mcp_http_app is not None:

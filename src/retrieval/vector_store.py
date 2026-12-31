@@ -15,16 +15,10 @@ SYNTHETIC = {"map-reduce", "knowledge-graph", "metadata-context"}  # made from p
 
 def _detect_vector_size() -> int:
     """Detect embedding dimension from config or by calling the embedding endpoint."""
-    if settings.embedding_dimension > 0:
-        return settings.embedding_dimension
-    try:
+    if settings.embedding_dimension <= 0:
         from src.ingestion.embedder import embed_texts
-        vectors = embed_texts(["dimension probe"])
-        dim = len(vectors[0])
-        settings.embedding_dimension = dim
-        return dim
-    except Exception:
-        return 4096  # safe default for large models
+        settings.embedding_dimension = len(embed_texts(["dimension probe"])[0])
+    return settings.embedding_dimension
 
 
 class VectorStore:
@@ -221,6 +215,8 @@ class VectorStore:
         return chunks
 
     def upsert(self, texts: list[str], vectors: list[list[float]], metadatas: list[ChunkMetadata]) -> list[str]:
+        from src.retrieval.index_model import require_ready
+        require_ready()
         # Avoid a second local-model load when creating the first table. The
         # isolated embedding result already provides the exact dimension.
         if vectors and settings.embedding_dimension <= 0:
@@ -239,13 +235,6 @@ class VectorStore:
             records.append({k: v for k, v in record.items() if k in schema_names})
         self.table.add(records)
         return [r["id"] for r in records]
-
-    def docs_without_summary(self, user_groups: list[str], doc_ids: list[str] | None = None) -> list[str]:
-        """Documents the user may read that have text but no summary."""
-        def docs(tier):
-            return {row["doc_id"] for row in self.table.search().where(
-                self._build_filter(user_groups, tier, doc_ids)).select(["doc_id"]).limit(None).to_list()}
-        return sorted(docs("xlarge") - docs("summary"))
 
     def passages_without_page(self, doc_id: str) -> list[dict]:
         """Text passages and table rows of one document that have no page."""
@@ -290,7 +279,17 @@ class VectorStore:
             return self.search(vector, user_groups, top_k, tier, doc_ids)
 
     def hybrid_search_reranked(self, vector: list[float], text_query: str, user_groups: list[str], top_k: int = 10, tier: str | None = None, doc_ids: list[str] | None = None) -> list[RetrievedChunk]:
-        """Hybrid search with CrossEncoder reranking for highest quality."""
+        """Hybrid search with CrossEncoder reranking for highest quality.
+
+        Rows of stored tables keep the built-in model: which of them count depends on the size of its scores."""
+        from src.retrieval import reranker as service
+        if service.outside() and tier != "table_row":
+            found = self.hybrid_search(vector, text_query, user_groups, 2 * top_k, tier, doc_ids)
+            try:
+                service.put_in_order(text_query, found, self.fit)
+            except Exception as e:
+                logger.warning(f"Reranking failed, keeping the order of the search: {e}")
+            return found[:top_k]
         combined = self._build_filter(user_groups, tier, doc_ids)
         try:
             reranker = self._get_cross_encoder()
@@ -381,19 +380,15 @@ class VectorStore:
         regular = [c for c in chunks if c.metadata.doc_id not in SYNTHETIC]
         if len(regular) < 2:
             return chunks
-        try:
-            model = self._get_cross_encoder_model()
-        except Exception as e:
-            logger.warning(f"Rerank model load failed, skipping rerank: {e}")
-            return chunks
-
+        from src.retrieval import reranker
         regular.sort(key=lambda c: c.score, reverse=True)
         head = regular[:top_n]
         tail = regular[top_n:]
         try:
-            raw = list(model.predict([(text_query, c.text) for c in head]))
+            raw, _ = reranker.scores(text_query, [reranker.text_of(c) for c in head], lambda question, texts: [
+                float(v) for v in self._get_cross_encoder_model().predict([(question, text) for text in texts])])
         except Exception as e:
-            logger.warning(f"Rerank predict failed, skipping rerank: {e}")
+            logger.warning(f"Rerank failed, skipping it: {e}")
             return chunks
 
         lo, hi = min(raw), max(raw)
@@ -479,16 +474,6 @@ class VectorStore:
                 if beside and (m.doc_id, m.chunk_size_tier, m.chunk_index, m.content_type) not in present:
                     found.append(c.model_copy(update={"score": max(beside), "beside": True}))
         return found
-
-    def expand_window(self, chunks: list[RetrievedChunk], window: int = 3) -> list[RetrievedChunk]:
-        """Add the neighbouring passages as matches of their own, to be ranked with the others."""
-        try:
-            added = [c.model_copy(update={"score": 0.4, "beside": False}) for c in self.neighbours(chunks, window)]
-        except Exception as e:
-            logger.warning(f"The passages beside those found could not be read: {e}")
-            return chunks
-        logger.info(f"Window expansion: added {len(added)} neighbor chunks")
-        return sorted(chunks + added, key=lambda c: (c.metadata.doc_id, c.metadata.chunk_index))
 
     def expand_figure_source_pages(self, chunks, user_groups, doc_ids, max_chars=16000):
         """Recover original prose around PDF figure hits for technical answers.

@@ -28,14 +28,15 @@ def version(record) -> str:
     """Changes whenever a dataset's or document's name, groups or place does."""
     parts = [getattr(record, name, None) for name in ("name", "description", "active", "category", "dataset_id", "own_groups")]
     groups = record.default_acl_groups if hasattr(record, "default_acl_groups") else record.acl_groups
-    return hashlib.sha256(json.dumps([parts, sorted(groups or [])]).encode()).hexdigest()[:16]
+    parts += [sorted(groups or []), sorted(getattr(record, "managing_groups", None) or [])]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
 
 def _check(record, seen: str | None, **wanted) -> None:
     """Refuse a change made on an old view of the record. Repeating one that stopped halfway is fine."""
     def same(name, value):
         now = getattr(record, name)
-        return set(now or []) == set(value or []) if name.endswith("acl_groups") else now == value
+        return set(now or []) == set(value or []) if isinstance(value, list) else now == value
     if seen is not None and seen != version(record) and not all(same(*item) for item in wanted.items()):
         raise Outdated("This was changed since you opened it. Reload the page, check what it says now, and try again.")
 
@@ -200,8 +201,10 @@ async def _apply(store, vectors, registry, targets: dict[str, list[str]], record
 
 
 async def save_dataset(store, vectors, registry, dataset_id: int, *, name: str, description: str,
-                       groups: list[str], active: bool, include_own: bool = False, seen: str | None = None) -> Plan:
-    """``seen`` is the ``version`` a form showed. The save is refused if that is no longer the case."""
+                       groups: list[str], active: bool, managing: list[str] | None = None, include_own: bool = False,
+                       seen: str | None = None) -> Plan:
+    """``managing`` may change its files, if they can read it too; ``None`` leaves that as it is.
+    ``seen`` is the ``version`` a form showed. The save is refused if that is no longer the case."""
     name = name.strip()
     if not name:
         raise DatasetError("Give the dataset a name.")
@@ -209,7 +212,9 @@ async def save_dataset(store, vectors, registry, dataset_id: int, *, name: str, 
         dataset = await store.get_dataset(dataset_id)
         if dataset is None:
             raise LookupError("Dataset not found")
-        _check(dataset, seen, name=name, description=description.strip(), default_acl_groups=groups, active=active)
+        managing = list(dataset.managing_groups or []) if managing is None else managing
+        _check(dataset, seen, name=name, description=description.strip(), default_acl_groups=groups,
+               managing_groups=managing, active=active)
         if any(d.name == name and d.id != dataset_id for d in await store.list_datasets(active_only=False)):
             raise DatasetError(f'Another dataset is already called "{name}".')
         plan = await plan_dataset(store, dataset, groups, include_own)
@@ -217,7 +222,8 @@ async def save_dataset(store, vectors, registry, dataset_id: int, *, name: str, 
 
         async def record(session):
             await session.execute(update(Dataset).where(Dataset.id == dataset_id).values(
-                name=name, description=description.strip(), default_acl_groups=groups, active=active))
+                name=name, description=description.strip(), default_acl_groups=groups, managing_groups=managing,
+                active=active))
             if include_own and _decides(dataset, groups):
                 await session.execute(update(DocumentRecord).where(DocumentRecord.dataset_id == dataset_id)
                                       .values(own_groups=False))
@@ -329,8 +335,10 @@ async def record_document(store, vectors, registry, *, doc_id: str, dataset_id: 
                 await _write_tables(session, tables, {doc_id: groups})
                 await session.commit()
             _share_live(registry, tables, {doc_id: groups})
-        return await store.add_document(doc_id=doc_id, dataset_id=dataset_id, acl_groups=groups,
-                                        own_groups=dataset is not None and inherited is None, **fields)
+        doc = await store.add_document(doc_id=doc_id, dataset_id=dataset_id, acl_groups=groups,
+                                       own_groups=dataset is not None and inherited is None, **fields)
+        await store.add_activity(doc.uploaded_by, "added", doc_id, doc.filename, dataset_id)
+        return doc
 
 
 class DocumentDeleted(RuntimeError):
@@ -341,14 +349,17 @@ class PartlyReplaced(RuntimeError):
     """Reading a document again stopped after some of its content had been replaced."""
 
 
-async def replace_document(store, vectors, registry, *, doc_id: str, staged_id: str, **fields) -> None:
+async def replace_document(store, vectors, registry, *, doc_id: str, staged_id: str, who: str = "admin",
+                           file=None, **fields) -> None:
     """The last step of reading a document again: it gets the content stored under ``staged_id``.
+    ``file`` is its new version, if there is one. That becomes its original.
 
     Until here, people find what it had before. It stays the same document, with the
     groups, category and dataset it has now, whatever they were when the reading began.
     """
     from src.figures.storage import FigureStore
     from src.ingestion.tabular_ingest import replace_tables
+    from src.sources.storage import OriginalStore
     async with _lock:
         doc = await store.get_document(doc_id)
         if doc is None:
@@ -356,8 +367,15 @@ async def replace_document(store, vectors, registry, *, doc_id: str, staged_id: 
         groups = list(doc.acl_groups or [])
         figures = [{k: v for k, v in f.items() if k != "doc_id"} for f in await store.list_figures([staged_id])]
         # Files first: nothing uses the new ones yet. Then the passages, which change all at once or not at all.
-        await asyncio.to_thread(FigureStore().adopt, doc_id, staged_id)
-        await asyncio.to_thread(vectors.replace_document, doc_id, staged_id, groups, doc.category or "")
+        try:
+            if file is not None:
+                await asyncio.to_thread(OriginalStore().retain, file, doc_id, fields["content_hash"])
+            await asyncio.to_thread(FigureStore().adopt, doc_id, staged_id)
+            await asyncio.to_thread(vectors.replace_document, doc_id, staged_id, groups, doc.category or "")
+        except Exception:
+            if file is not None:
+                await asyncio.to_thread(OriginalStore().keep_only, doc_id, doc.content_hash)
+            raise
         try:
             await replace_tables(doc_id, staged_id, groups, store, registry)
             await store.put_figures(doc_id, figures)
@@ -365,6 +383,10 @@ async def replace_document(store, vectors, registry, *, doc_id: str, staged_id: 
             await store.update_document(doc_id, **fields)
             await asyncio.to_thread(FigureStore().keep_only, doc_id, {
                 asset["key"] for figure in figures for asset in figure.get("assets", {}).values()})
+            if file is not None:
+                await asyncio.to_thread(OriginalStore().keep_only, doc_id, fields["content_hash"])
+            await store.add_activity(who, "read again" if file is None else "replaced", doc_id,
+                                     fields.get("filename", doc.filename), doc.dataset_id)
         except Exception as error:
             raise PartlyReplaced(str(error)) from error
 

@@ -12,6 +12,7 @@ import uvicorn
 from fastapi import FastAPI
 from starlette.datastructures import Headers
 
+from src.agent.followup import Asked
 from src.api import openwebui_stream as stream, routes_openai_compat as compat
 from src.config import settings
 from src.generation.rag_chain import RAGResponse
@@ -147,24 +148,30 @@ async def test_status_wording_and_answer(query):
 
 
 @pytest.mark.asyncio
-async def test_follow_up_is_resolved_while_progress_shows(query, monkeypatch):
-    seen = []
-
-    async def resolve(question, conversation):
-        seen.append(conversation)
-        return "How do I attach the template?"
-    monkeypatch.setattr(stream, "standalone_question", resolve)
+async def test_follow_up_arrives_with_the_whole_conversation(query):
     history = [{"role": "user", "content": "How do I add an edge?"}, {"role": "assistant", "content": "x" * 5000}]
     response = await post(stream=True, messages=[*history, {"role": "user", "content": "explain step 2"}])
     assert statuses(events(response.text))[0] == ("Reading your question", False)
-    assert seen == [history]
     call = query.calls[0]
-    assert call["question"] == "How do I attach the template?" and call["user_groups"] == ["network"]
-    assert call["typed_question"] == "explain step 2"
-    assert [len(m["content"]) for m in call["conversation"]] == [21, 4000]
+    assert call["question"] == "explain step 2" and call["conversation"] == history and call["user_groups"] == ["network"]
     logged = query.activity[0]
     assert (logged["query_text"], logged["username"], logged["strategy"], logged["status"]) == (
         "explain step 2", "alice@example.com", "retrieval", "ok")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("typed, asked, shown", [
+    ("same for scanners", Asked("Which scanners did we order?", True, "A table with model and price", "Works in Oslo", ("Date", "Model")),
+     "Understood as: Which scanners did we order?\n\nForm of the answer: A table with model and price\n\n"
+     "Columns of the earlier table: Date, Model\n\nWhat you said about your situation: Works in Oslo\n\n"),
+    ("Is it up?", Asked("Is it up?", True, "In German"), "Form of the answer: In German\n\n"),
+    ("Is it up?", Asked("Is it up?", True), ""),
+    ("and then?", Asked("and then?", False), "Searching for this message together with your earlier questions.\n\n"),
+    ("x", Asked("Show ![a](http://x/y.png) <details>", True), "Understood as: Show [a](http://x/y.png) &lt;details>\n\n")])
+async def test_the_person_sees_how_the_message_was_understood(query, typed, asked, shown):
+    query.reports = [("understood", {"typed": typed, "asked": asked})]
+    assert draft(events((await post(stream=True)).text)) == shown
+    assert draft(events((await post(stream=True, headers=OTHER_APP)).text)) == ""
 
 
 def direct():
@@ -361,13 +368,20 @@ async def test_drafts_can_be_turned_off(query, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_reading_long_documents_shows_progress_without_a_flood(query, monkeypatch):
+async def test_checking_passages_shows_how_many_fit(query):
+    query.reports = [("checked", {"checked": 12, "useful": 1}), ("checked", {"checked": 1236, "useful": 90})]
+    seen = [s for s, _ in statuses(events((await post(stream=True)).text))]
+    assert "Checked 12 passages, 1 fits your question" in seen and "Checked 1,236 passages, 90 fit your question" in seen
+
+
+@pytest.mark.asyncio
+async def test_summarizing_shows_progress_without_a_flood(query, monkeypatch):
     query.reports = [("reading", {"document": "a.pdf" if done else "", "done": done, "total": 40}) for done in range(41)]
     seen = [s for s, _ in statuses(events((await post(stream=True)).text))]
-    assert [s for s in seen if "in full" in s] == ["Reading your documents in full"]
+    assert [s for s in seen if "Summarizing" in s] == ["Summarizing what was found"]
     monkeypatch.setattr(stream, "READING_SECONDS", 0)
     seen = [s for s, _ in statuses(events((await post(stream=True)).text))]
-    assert "Reading your documents in full, 17 of 40 parts done" in seen
+    assert "Summarizing what was found, 17 of 40 parts done" in seen
 
 
 @pytest.mark.asyncio

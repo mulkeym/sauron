@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Overview - Sauron{% endblock %}
+{% set keep = {} %}
+{% set before = "the day before" if days == 1 else "the " ~ days ~ " days before" %}
+{% block content %}
+{% call ui.head("Overview", "How well Sauron is answering, and what it is doing right now.") %}{% endcall %}
+<div id="now" hx-get="/admin/api/overview/now" hx-trigger="every 10s">{% include "overview_now.html" %}</div>
+{% include "question_period.html" %}
+<div id="numbers" hx-get="{{ link('/admin/', days, place) }}" hx-select="#numbers" hx-swap="outerHTML" hx-trigger="every 60s [idle()]" hx-disinherit="*">
+{% if not about %}
+<div class="alert" role="alert"><strong>The questions could not be read</strong>The server's log says why.</div>
+{% elif not about.asked and not about.older and not about.others %}
+<section class="stand"><h2>No questions in the {{ "last 24 hours" if days == 1 else "last " ~ days ~ " days" }}{% if place %} from {{ places[place] }}{% endif %}</h2>
+<p>Results, answer times and reasons appear here as soon as somebody asks Sauron something.</p><a class="btn" href="/admin/playground">Ask in the Playground</a></section>
+{% else %}
+<div class="two">
+<section><h2>Results</h2>
+{% if about.asked %}
+  <div class="hero">{{ about.share }}%</div>
+  <p class="lead">of {{ about.asked }} question{{ "" if about.asked == 1 else "s" }} got an answer</p>
+  {% if about.before %}<p class="muted">{% if about.before.points %}{{ about.before.points|abs }} point{{ "" if about.before.points|abs == 1 else "s" }} {{ "more" if about.before.points > 0 else "fewer" }} than {{ before }}{% else %}The same as {{ before }}{% endif %}</p>{% endif %}
+  <div class="split" aria-hidden="true">{% for r in about.results if r.count %}<i class="{{ r.result }}" style="--n: {{ r.count }}"></i>{% endfor %}</div>
+  <ul class="out">{% for r in about.results %}<li><a href="{{ link('/admin/questions', days, place, result=r.result) }}">{{ ui.mark(r.result) }}<span><b>{{ full_names[r.result] }}</b><small>{{ meanings[r.result] }}</small></span><span class="n">{{ r.count }}</span><span class="n">{{ r.percent }}%</span></a></li>{% endfor %}</ul>
+{% else %}<p class="muted">No results recorded in this period yet.</p>{% endif %}
+  {% if about.others or about.older %}<p class="fine aside">Not counted:{% for r in about.others %} <a href="{{ link('/admin/questions', days, place, result=r.result) }}">{{ r.count }} {{ names[r.result]|lower }}</a>{% if not loop.last or about.older %},{% endif %}{% endfor %}{% if about.older %} <a href="{{ link('/admin/questions', days, place, result='older') }}">{{ about.older }} older question{{ "" if about.older == 1 else "s" }}</a> from before results were recorded{% endif %}</p>{% endif %}
+</section>
+<section><h2>Time to answer</h2>
+{% if about.typical is none %}<p class="muted">No answer in this period yet.</p>{% else %}
+  <div class="times"><div><div class="big">{{ duration(about.typical) }}</div> <p>Typical answer</p>{% if about.before and about.before.seconds is not none %}<p>{% if about.before.seconds|abs < 2 %}About as fast as {{ before }}{% else %}{{ duration(about.before.seconds|abs) }} {{ "slower" if about.before.seconds > 0 else "faster" }} than {{ before }}{% endif %}</p>{% endif %}</div>
+    <div><div class="big">{{ duration(about.slow) }}</div> <p>{{ "9 of 10 are ready by then" if about.written >= 10 else "Slowest answer" }}</p></div></div>
+  {% if about.steps %}<h3>Where the time goes</h3>
+  <div class="steps" aria-hidden="true">{% for s in about.steps %}<i class="{{ s.step }}" style="--n: {{ s.percent|round(2) }}">{% if s.percent > 14 %}{{ duration(s.seconds) }}{% endif %}</i>{% endfor %}</div>
+  <ul class="key">{% for s in about.steps %}<li><i class="{{ s.step }}"></i>{{ step_names[s.step] }}, {{ duration(s.seconds) }}</li>{% endfor %}</ul>{% endif %}
+  <table class="kinds plain"><caption>By kind of question</caption><thead><tr><th>Kind</th><th class="num">Answers</th><th class="num">Typical time</th></tr></thead><tbody>{% for kind in about.kinds %}<tr><td>{{ kind.name }}</td><td class="num">{{ kind.count }}</td><td class="num">{{ duration(kind.typical) }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+</section>
+</div>
+<section class="chart"><div class="top"><div>{% if about.points %}<h2>Every question</h2><p>One mark for each. The higher, the longer it took. Select one to see what happened.</p>{% else %}<h2>Answer times</h2><p>The line is the typical answer of each {{ about.every }}. Half of all answers fall inside the band.</p>{% endif %}</div>
+  <ul class="key">{% for r in about.results %}<li>{{ ui.mark(r.result) }}{{ full_names[r.result] }}</li>{% endfor %}{% if about.older or about.others %}<li>{{ ui.mark("older") }}Not counted</li>{% endif %}</ul></div>
+  <div class="plot" id="plot"></div>
+  <script type="application/json" id="chart">{{ {"days": days, "every": about.every, "points": about.points, "line": about.line, "names": full_names}|tojson }}</script>
+  {% if about.line %}<details class="as-table"><summary>Show as a table</summary><table class="plain"><thead><tr><th>Until</th><th class="num">Questions</th>{% for r in about.results %}<th class="num">{{ names[r.result] }}</th>{% endfor %}<th class="num">Typical time</th></tr></thead><tbody>{% for part in about.line if part.count %}<tr><td>{{ ui.when(part.until) }}</td><td class="num">{{ part.count }}</td>{% for r in about.results %}<td class="num">{{ part.results.get(r.result, 0) }}</td>{% endfor %}<td class="num">{% if part.typical is not none %}{{ duration(part.typical) }}{% endif %}</td></tr>{% endfor %}</tbody></table></details>{% endif %}
+</section>
+<div class="two">
+<section><h2>Why answers fell short</h2>
+  {% if about.reasons %}<ul class="why">{% for r in about.reasons %}<li><a href="{{ link('/admin/questions', days, place, reason=r.reason) }}"><span class="row"><b>{{ r.title }}</b><span>{{ r.count }}</span></span><span class="bar {{ r.result }}" style="--share: {{ r.share|round(1) }}%"></span><small>{{ r.advice }}</small></a></li>{% endfor %}</ul>
+  {% else %}<p class="muted">Nothing fell short in this period.</p>{% endif %}</section>
+<section><h2>Not in your documents</h2><p>Questions that no document answers. A good list of what to upload next.</p>
+  {% if about.missing %}<ul class="why">{% for m in about.missing %}<li><button type="button" class="row" data-question="{{ m.id }}"><b>{{ shorten(m.question) }}</b><span>{{ "once" if m.count == 1 else m.count ~ " times" }}</span></button></li>{% endfor %}</ul>
+  {% else %}<p class="muted">None in this period.</p>{% endif %}</section>
+</div>
+<section><h2>Latest questions</h2>
+{% with rows = latest, next = 0 %}{% include "question_table.html" %}{% endwith %}
+<a class="more link" href="{{ link('/admin/questions', days, place) }}">Show all {{ total }}</a></section>
+{% endif %}
+</div>
+{% endblock %}
+{% block beside %}<aside class="details" id="details" aria-label="About this question"></aside><script src="/admin/static/overview.js" defer></script>{% endblock %}

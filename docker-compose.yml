@@ -84,7 +84,10 @@ services:
       - LANCEDB_TABLE_NAME=${LANCEDB_TABLE_NAME:-chunks}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-change-me-in-production}
       - API_KEYS=${API_KEYS:-}
-      # Blank values allow the control panel's saved diagram settings to apply.
+      - SOURCE_ORIGINALS_DIR=${SOURCE_ORIGINALS_DIR:-}
+      # Only if you use the control panel through a proxy that adds HTTPS: the proxy's IP address or network.
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
+      # Blank values allow the control panel's saved address and secret to apply.
       - FIGURE_PUBLIC_BASE_URL=${FIGURE_PUBLIC_BASE_URL:-}
       - FIGURE_LINK_TTL_SECONDS=${FIGURE_LINK_TTL_SECONDS:-}
       - FIGURE_LINK_SIGNING_SECRET=${FIGURE_LINK_SIGNING_SECRET:-}

@@ -54,7 +54,7 @@ def test_rebuild_refuses_while_upload_is_active(monkeypatch):
 
 
 def test_admin_delete_reports_graph_failure(monkeypatch):
-    store = SimpleNamespace(delete_document=AsyncMock(), delete_entities_for_doc=AsyncMock(),
+    store = SimpleNamespace(get_document=AsyncMock(return_value=None), delete_document=AsyncMock(), delete_entities_for_doc=AsyncMock(),
                             list_documents=AsyncMock(return_value=[SimpleNamespace(doc_id='keep')]))
     monkeypatch.setattr(routes, 'get_metadata_store', lambda: store)
     monkeypatch.setattr(routes, 'get_vector_store', lambda: SimpleNamespace(delete_by_doc_id=Mock()))

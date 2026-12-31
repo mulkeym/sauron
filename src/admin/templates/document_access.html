@@ -1,13 +1,10 @@
 {% set follows = dataset and not doc.own_groups %}
-<form hx-post="/admin/api/documents/{{ doc.doc_id }}/access" hx-swap="none" autocomplete="off">
-    <input type="hidden" name="seen" value="{{ version }}">
-    <strong>Who can use {{ doc.filename }}</strong>
-    <label class="choice"><input type="radio" name="mode" value="dataset"{% if follows %} checked{% endif %}{% if not theirs %} disabled{% endif %}> Same as the dataset{% if theirs %} ({{ theirs | join(", ") }}), also when that changes{% else %}, which has no groups yet{% endif %}</label>
-    <label class="choice"><input type="radio" name="mode" value="own"{% if not follows %} checked{% endif %}> Only these groups. Changes to the dataset leave them alone.</label>
-    {% with chosen = doc.acl_groups or [] %}
-    <div style="margin:0 0 0.75rem 1.5rem;" onchange="this.closest('form').querySelector('[value=own]').checked = true">{% include "group_choice.html" %}</div>
-    {% endwith %}
-    <button type="submit" class="small">Save</button>
-    <button type="button" class="small secondary" onclick="this.closest('td').replaceChildren()">Cancel</button>
-    <p class="status-err" role="alert"></p>
+<form class="stack" hx-post="/admin/api/documents/{{ doc.doc_id }}/access" hx-swap="none" autocomplete="off">
+  <input type="hidden" name="seen" value="{{ version }}">
+  <h3>Who can use {{ doc.filename }}</h3>
+  <label class="tick"><input type="radio" name="mode" value="dataset"{% if follows %} checked{% endif %}{% if not theirs %} disabled{% endif %}><span>Same as the dataset{% if theirs %} ({{ theirs|join(", ") }}), also when that changes{% else %}, which has no groups yet{% endif %}</span></label>
+  <label class="tick"><input type="radio" name="mode" value="own"{% if not follows %} checked{% endif %}><span>Only these groups. Changes to the dataset leave them alone.</span></label>
+  {% with chosen = doc.acl_groups or [] %}<div class="under" data-picks="own">{% include "group_choice.html" %}</div>{% endwith %}
+  <div class="acts"><button type="submit" class="btn small main">Save</button><button type="button" class="btn small" data-closes>Cancel</button></div>
+  <p class="status-err" role="alert"></p>
 </form>

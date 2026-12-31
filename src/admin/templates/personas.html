@@ -1,0 +1,2 @@
+<div id="personas-list" class="scroll"{% if swapped %} hx-swap-oob="true"{% endif %}>{% if personas %}<table><thead><tr><th>Shown as</th><th>Name</th><th>Role</th><th>Groups</th><th>State</th><th><span class="hide">Actions</span></th></tr></thead>
+<tbody>{% for persona in personas %}{% with editing = false %}{% include "persona.html" %}{% endwith %}{% endfor %}</tbody></table>{% else %}<p class="muted">None yet.</p>{% endif %}</div>

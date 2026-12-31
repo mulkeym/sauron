@@ -37,6 +37,9 @@ class ExtractedPdf:
     # prose. The public prose stream remains page-sized until enrichment.
     layout_blocks: list[ProseBlock] = field(default_factory=list)
     figure_records: list = field(default_factory=list)
+    pages: int = 0
+    unread: list[int] = field(default_factory=list)  # their text recognition failed
+    bare: list[int] = field(default_factory=list)    # something is drawn there, but no text was found
 
 
 @dataclass
@@ -385,8 +388,8 @@ def _partition_scanned(path: Path, page_no: int):
         )
 
 
-def _extract_scanned_page(path: Path, page_no: int) -> tuple[list[ProseBlock], list[_Table]]:
-    """The text blocks, those of tables too, and the tables."""
+def _extract_scanned_page(path: Path, page_no: int, unread: list[int] | None = None) -> tuple[list[ProseBlock], list[_Table]]:
+    """The text blocks, those of tables too, and the tables. A page that can't be read is added to ``unread``."""
     blocks: list[ProseBlock] = []
     tables: list[_Table] = []
     try:
@@ -395,6 +398,8 @@ def _extract_scanned_page(path: Path, page_no: int) -> tuple[list[ProseBlock], l
         raise
     except Exception as e:
         logger.warning(f"OCR partition failed on page {page_no} of {path.name}: {e}")
+        if unread is not None:
+            unread.append(page_no)
         return blocks, tables
     for el in elements:
         txt = str(el).strip()
@@ -410,13 +415,20 @@ def _extract_scanned_page(path: Path, page_no: int) -> tuple[list[ProseBlock], l
     return blocks, tables
 
 
-def extract_pdf(path: Path) -> ExtractedPdf:
+def _has_drawing(page) -> bool:
+    """More than a frame or a line under a title."""
+    return bool(page.images or page.curves) or len(page.lines) + len(page.rects) > 4
+
+
+def extract_pdf(path: Path, progress=None) -> ExtractedPdf:
     """Single entry point. Per-page triage: digital pages via pdfplumber, scanned
     pages via OCR. Raises on hard failure (caller is fail-open).
 
     A table is left out of the text only if it is stored as a table with all its content.
-    Whether it is shows when its parts on several pages have been put together."""
+    Whether it is shows when its parts on several pages have been put together.
+    ``progress`` is told each page before it is read."""
     import pdfplumber
+    from src.ingestion.reading import page_message
 
     digital: dict[int, list[ProseBlock]] = {}   # page -> its lines and tables
     flat: dict[int, str] = {}                   # page -> its text, if it has no lines
@@ -424,8 +436,13 @@ def extract_pdf(path: Path) -> ExtractedPdf:
     heights: dict[int, float] = {}
     tables: list[_Table] = []
     methods: set[str] = set()
+    unread: list[int] = []
+    bare: list[int] = []
     with pdfplumber.open(str(path)) as pdf:
+        count = len(pdf.pages)
         for i, page in enumerate(pdf.pages):
+            if progress:
+                progress(page_message(i + 1, count))
             try:
                 text = page.extract_text() or ""
                 if len(text.strip()) >= DIGITAL_MIN_CHARS:
@@ -446,9 +463,14 @@ def extract_pdf(path: Path) -> ExtractedPdf:
                     tables.extend(page_tables)
                 else:
                     methods.add("ocr")
+                    drawn = _has_drawing(page)
                     # Triage is done; release pdfplumber caches before loading OCR.
                     page.close()
-                    scanned[i], page_tables = _extract_scanned_page(path, i)
+                    scanned[i], page_tables = _extract_scanned_page(path, i, unread)
+                    if not scanned[i] and text.strip():
+                        scanned[i] = [ProseBlock(text=text.strip(), page=i)]
+                    if drawn and not scanned[i] and i not in unread:
+                        bare.append(i)
                     if page_tables:  # OCR doesn't tell what is a running title, so only their order counts
                         page_tables[0].starts_page = page_tables[-1].ends_page = True
                     tables.extend(page_tables)
@@ -477,5 +499,5 @@ def extract_pdf(path: Path) -> ExtractedPdf:
     method = "mixed" if len(methods) > 1 else (methods.pop() if methods else "digital")
     return ExtractedPdf(
         prose_blocks=prose, table_grids=[grid for grid, _ in stitched], method=method,
-        layout_blocks=layout,
+        layout_blocks=layout, pages=count, unread=unread, bare=bare,
     )

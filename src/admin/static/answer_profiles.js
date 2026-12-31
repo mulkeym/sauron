@@ -20,6 +20,8 @@
     values.clarification_fields = [...form.querySelectorAll('[name="clarification_fields"]:checked')].map(field => field.value);
     return values;
   }
+  // Times are saved in UTC and shown in the viewer's time zone.
+  const shown = at => { const time = new Date(at); return isNaN(time) ? at : time.toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}); };
   const signature = value => JSON.stringify(Object.keys(value).sort().map(k => [k, value[k]]));
   const dirty = () => signature(config()) !== signature({images: 'inherit', max_images: 2, ...book.profiles[selected].draft});
   function updateControls() {
@@ -28,19 +30,19 @@
     $('profile-picker').disabled = busy;
     $('publish-profile').disabled = busy || dirty();
     $('activate-revision').disabled = busy || !$('revision-picker').value;
-    $('draft-status').textContent = dirty() ? 'Unsaved edits. You can preview them before saving.' : 'Draft saved. Publishing makes it active for new questions.';
-    if (previewConfig && previewConfig !== signature(config())) $('preview-status').textContent = 'The draft changed after this preview. Run it again to test the current edits.';
+    $('draft-status').textContent = dirty() ? 'Not saved yet. You can already try it.' : 'Saved. Publish it to use it for new questions.';
+    if (previewConfig && previewConfig !== signature(config())) $('preview-status').textContent = 'The draft has changed since then. Run it again to try the changes.';
   }
   function activeRevision() {
     return book.profiles[book.active.profile_id].revisions.find(r => r.revision === book.active.revision);
   }
   function renderRevision() {
     const revision = book.profiles[selected].revisions.find(r => String(r.revision) === $('revision-picker').value);
-    $('revision-settings').textContent = revision ? JSON.stringify(revision.config, null, 2) : 'This profile has no published revisions yet.';
+    $('revision-settings').textContent = revision ? JSON.stringify(revision.config, null, 2) : 'This profile has not been published yet.';
     updateControls();
   }
   function render() {
-    $('active-profile').textContent = `Active: ${activeRevision().config.name} · revision ${book.active.revision}`;
+    $('active-profile').textContent = `Answers now use ${activeRevision().config.name}, version ${book.active.revision}.`;
     $('profile-picker').replaceChildren(...Object.entries(book.profiles).map(([id, p]) => {
       const option = new Option(p.draft.name, id); option.selected = id === selected; return option;
     }));
@@ -53,16 +55,16 @@
       } else if (form.elements.namedItem(name)) form.elements.namedItem(name).value = String(value);
     }
     $('revision-picker').replaceChildren(...[...book.profiles[selected].revisions].reverse().map(r =>
-      new Option(`Revision ${r.revision} · ${r.created_at} · ${r.author}`, r.revision)));
+      new Option(`Version ${r.revision}, ${shown(r.created_at)}, by ${r.author}`, r.revision)));
     if (book.active.profile_id === selected) $('revision-picker').value = String(book.active.revision);
     $('activation-history').replaceChildren(...[...book.activations].reverse().slice(0, 30).map(event => {
       const item = document.createElement('li');
       const revision = book.profiles[event.profile_id].revisions.find(r => r.revision === event.revision);
-      item.textContent = `${revision.config.name} · r${event.revision} · ${event.action} · ${event.created_at}`;
+      item.textContent = `${revision.config.name}, version ${event.revision}: ${event.action}, ${shown(event.created_at)}`;
       return item;
     }));
     if (!book.activations.length) {
-      const item = document.createElement('li'); item.textContent = 'No publication changes yet.'; $('activation-history').append(item);
+      const item = document.createElement('li'); item.textContent = 'Nothing yet.'; $('activation-history').append(item);
     }
     renderRevision();
   }
@@ -102,7 +104,7 @@
     try { await fn(); } catch (error) {
       $('profile-error').textContent = error.message;
       $('profile-error').hidden = false; $('profile-error').focus();
-      $('profile-status').textContent = 'Action did not complete in this page. Reload saved profiles to check the current state.';
+      $('profile-status').textContent = 'That did not finish. Load the profiles again to see what is saved.';
     } finally { busy = false; updateControls(); }
   }
   async function showPrompt() {
@@ -120,12 +122,14 @@
     if (!form.reportValidity()) return;
     action(async () => {
       book = await request(`/${selected}/draft`, {expected_version: book.version, config: config()}, 'PUT');
-      render(); $('profile-status').textContent = 'Draft saved. The published profile is unchanged.';
+      render(); $('profile-status').textContent = 'Draft saved. Answers still use the published version.';
     });
   });
-  $('profile-picker').addEventListener('change', event => {
-    if (dirty() && !window.confirm('Discard unsaved edits and open another profile?')) { event.target.value = selected; return; }
-    selected = event.target.value; previewConfig = null; $('preview-result').hidden = true; $('preview-status').textContent = 'No preview for this profile yet.';
+  $('profile-picker').addEventListener('change', async event => {
+    const chosen = event.target.value;
+    event.target.value = selected;
+    if (dirty() && !await sure('Open the other profile? Your changes to this one are not saved.', 'Discard changes')) return;
+    selected = chosen; previewConfig = null; $('preview-result').hidden = true; $('preview-status').textContent = 'No preview for this profile yet.';
     clearErrors(); render();
     if ($('prompt-disclosure').open) showPrompt();
   });
@@ -134,20 +138,20 @@
     const copy = config(); copy.name = `Copy of ${copy.name}`.slice(0, 100);
     const result = await request('', {expected_version: book.version, config: copy});
     book = result.book; selected = result.profile_id; previewConfig = null; $('preview-result').hidden = true; $('preview-status').textContent = 'No preview for this profile yet.'; render();
-    $('profile-name').focus(); $('profile-status').textContent = 'Profile copy created as a draft.';
+    $('profile-name').focus(); $('profile-status').textContent = 'Copy created as a draft.';
   }));
-  $('reload-profiles').addEventListener('click', () => {
-    if (dirty() && !window.confirm('Discard unsaved edits and reload saved profiles?')) return;
-    action(async () => { book = await request('', null, 'GET'); render(); $('profile-status').textContent = 'Saved profiles reloaded.'; });
+  $('reload-profiles').addEventListener('click', async () => {
+    if (dirty() && !await sure('Load the saved profiles? Your changes are not saved.', 'Discard changes')) return;
+    action(async () => { book = await request('', null, 'GET'); render(); $('profile-status').textContent = 'Loaded again.'; });
   });
   $('publish-profile').addEventListener('click', () => action(async () => {
     book = await request(`/${selected}/publish`, {expected_version: book.version});
-    render(); $('profile-status').textContent = `Published and activated revision ${book.active.revision}.`;
+    render(); $('profile-status').textContent = `Published. New questions use version ${book.active.revision}.`;
   }));
   $('revision-picker').addEventListener('change', renderRevision);
   $('activate-revision').addEventListener('click', () => action(async () => {
     book = await request(`/${selected}/revisions/${$('revision-picker').value}/activate`, {expected_version: book.version});
-    render(); $('profile-status').textContent = `Activated revision ${book.active.revision}. The working draft is preserved.`;
+    render(); $('profile-status').textContent = `New questions use version ${book.active.revision}. The draft is unchanged.`;
   }));
   $('prompt-disclosure').addEventListener('toggle', () => { if ($('prompt-disclosure').open) showPrompt(); });
   $('refresh-prompt').addEventListener('click', showPrompt);
@@ -157,7 +161,7 @@
     action(async () => {
       const draft = config();
       $('preview-result').hidden = true;
-      $('preview-status').textContent = 'Running draft preview. Broader searches can take several minutes…';
+      $('preview-status').textContent = 'Answering. This can take a few minutes…';
       $('preview-result').setAttribute('aria-busy', 'true');
       try {
         const result = await request(`/${selected}/preview`, {config: draft,
@@ -165,15 +169,15 @@
           user_groups: [...new Set($('preview-groups').value.split(',').map(v => v.trim()).filter(Boolean))],
           dataset_id: Number($('preview-dataset').value)});
         previewConfig = signature(draft);
-        $('preview-status').textContent = 'Preview complete. Nothing was published.';
-        $('preview-meta').textContent = `${result.response_kind.replaceAll('_', ' ')} · ${result.query_type} · ${result.elapsed_seconds}s · ${result.chunks_retrieved} retrieved passages`;
+        $('preview-status').textContent = 'Done. Nothing was published.';
+        $('preview-meta').textContent = `${result.response_kind.replaceAll('_', ' ')}, ${result.query_type.replaceAll('_', ' ')}, ${result.elapsed_seconds} s, ${result.chunks_retrieved} passages found`;
         $('preview-answer').textContent = result.answer;
         $('preview-images').replaceChildren(...(result.images || []).map(ref => {
           const figure = document.createElement('figure');
-          const image = document.createElement('img'); image.loading = 'lazy'; image.style.maxWidth = '100%';
+          const image = document.createElement('img'); image.loading = 'lazy';
           image.src = ref.content_url.replace('/api/v1/documents/', '/admin/api/figure-documents/');
           image.alt = ref.caption || ref.figure_id;
-          const caption = document.createElement('figcaption'); caption.textContent = `${ref.filename} · ${ref.caption || ref.figure_id}`;
+          const caption = document.createElement('figcaption'); caption.textContent = `${ref.caption || ref.figure_id} (${ref.filename})`;
           const notices = document.createElement('p'); notices.textContent = (ref.render_warnings || []).join(' ');
           figure.append(image, caption, notices); return figure;
         }));
@@ -182,7 +186,7 @@
         $('preview-evidence').replaceChildren(...result.evidence.map(e => {
           const details = document.createElement('details');
           const summary = document.createElement('summary');
-          summary.textContent = `[${e.evidence_id}] ${e.filename}${e.page == null ? '' : e.page_end > e.page ? ` · pages ${e.page}–${e.page_end}` : ` · page ${e.page}`}${cited.has(e.evidence_id) ? ' · cited' : ' · not cited'}`;
+          summary.textContent = `${e.filename}${e.page == null ? '' : e.page_end > e.page ? `, pages ${e.page} to ${e.page_end}` : `, page ${e.page}`} (${e.evidence_id}, ${cited.has(e.evidence_id) ? 'cited' : 'not cited'})`;
           const passage = document.createElement('pre'); passage.textContent = e.snippet;
           details.append(summary, passage);
           try {
@@ -193,10 +197,10 @@
           } catch (_) { /* No external source link. */ }
           return details;
         }));
-        if (!result.evidence.length) $('preview-evidence').textContent = 'No usable evidence was supplied.';
+        if (!result.evidence.length) $('preview-evidence').textContent = 'None.';
         $('resolved-prompt').textContent = result.system_prompt;
         $('preview-result').hidden = false;
-      } catch (error) { $('preview-status').textContent = 'Preview failed. No settings were changed.'; throw error; }
+      } catch (error) { $('preview-status').textContent = 'That failed. Nothing was changed.'; throw error; }
       finally { $('preview-result').removeAttribute('aria-busy'); }
     });
   });

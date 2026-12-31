@@ -13,6 +13,7 @@ import secrets
 
 from src.citations import citation_label, citation_markdown, numbered_citations, render_citations
 from src.config import settings
+from src.documents_page.links import without_links
 from src.figures.presentation import inline_images, present_answer, replaced
 from src.figures.service import image_bytes
 from src.generation import llm_client
@@ -21,6 +22,22 @@ from src.generation.reasoning import final_text
 TASK_HEADER = "x-sauron-task"
 # Thinking shares this allowance with the visible reply.
 TASK_MAX_TOKENS = 4096
+# Open WebUI asks for "concrete actions" the user might want next. It doesn't know that this
+# assistant only answers questions, and one click sends a suggestion.
+ABOUT_SUGGESTIONS = """### About this assistant (this outranks the guidelines above):
+All this assistant, Sauron, does is answer from the documents in its library. It can:
+- explain, find, quote, summarize or compare what the documents say
+- list its files
+- show the diagrams in the documents, or redraw one in Mermaid
+It can't add, delete, rename, open, send, download or export files, create links, run commands, look at or change devices, search the internet, or set up alerts.
+- Suggest only messages it can probably answer from the documents this chat is about. Stay close to what its answers mention.
+- Suggest nothing about general knowledge, the user's own company, or what an answer says the documents don't cover.
+- Suggest nothing about managing files, the "My documents" page, its link or its limits.
+- After a list of files, suggest questions about the files in it, such as a summary or the diagrams of one by name.
+- If the chat has neither an answer from a document nor a list of files yet, suggest only "list files".
+- Suggest a diagram only if the chat shows or names one, or lists a drawing file.
+- Never suggest again what the user already asked.
+Fewer suggestions, or an empty array, are better than one it can't answer. Reply only with the JSON object."""
 
 
 def message_text(content) -> str:
@@ -31,6 +48,15 @@ def message_text(content) -> str:
         return ""
     return "\n".join(part["text"] for part in content
                      if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str))
+
+
+def _without_links(content):
+    if isinstance(content, str):
+        return without_links(content)
+    if isinstance(content, list):
+        return [{**part, "text": without_links(part["text"])} if isinstance(part, dict) and isinstance(part.get("text"), str) else part
+                for part in content]
+    return content
 
 
 def is_open_webui(headers) -> bool:
@@ -50,8 +76,19 @@ def task_name(headers) -> str:
     return name
 
 
-async def run_task(messages: list[dict]) -> str:
+def _with_note(message: dict, note: str) -> dict:
+    content = message.get("content")
+    if isinstance(content, list):
+        return {**message, "content": [*content, {"type": "text", "text": note}]}
+    return {**message, "content": f"{content or ''}\n{note}"}
+
+
+async def run_task(messages: list[dict], task: str = "") -> str:
     """Do Open WebUI's own job (title, tags, suggestions) without searching documents."""
+    messages = [{**m, "content": _without_links(m.get("content"))} for m in messages]
+    if task == "follow_up_generation" and messages:
+        # At the end, after the text of the chat, which can come from documents.
+        messages[-1] = _with_note(messages[-1], ABOUT_SUGGESTIONS)
     reply = final_text(await asyncio.to_thread(
         llm_client._call_llm, messages, model=settings.vllm_model_name, temperature=0.1, max_tokens=TASK_MAX_TOKENS))
     if not reply:

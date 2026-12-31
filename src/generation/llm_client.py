@@ -11,6 +11,7 @@ from contextvars import ContextVar
 import requests
 
 from src.config import settings
+from src.generation import model_health
 from src.generation.accepted_settings import OPTIONAL, THINKING_HINT, AcceptedSettings, left_out
 from src.generation.http_deadline import post_json
 
@@ -313,11 +314,12 @@ def check_model(base_url: str, api_key: str, model: str) -> list[str]:
 
 def _call_llm(messages: list, model: str, temperature: float, max_tokens: int,
               *, thinking: bool = False, reasoning_mode: str | None = None, effort: str | None = None,
-              on_text=None) -> str:
+              hints: tuple = (), on_text=None) -> str:
     """Call the configured endpoint. ``thinking`` is the legacy SQL hint;
     explicit answer ``reasoning_mode`` uses the caller's unchanged token budget.
-    ``effort`` replaces the configured thinking level for this call. ``on_text``
-    is given the text while it is written, and None whenever the model starts over."""
+    ``effort`` replaces the configured thinking level for this call. ``hints`` names
+    further settings that are left out if the model refuses them. ``on_text`` is given
+    the text while it is written, and None whenever the model starts over."""
     if thinking:
         max_tokens = max(max_tokens, settings.sql_thinking_max_tokens)
     logger.info(f"LLM call: model={model}, temperature={temperature}, max_tokens={max_tokens}, thinking={thinking}, answer_reasoning={reasoning_mode or 'default'}")
@@ -379,7 +381,7 @@ def _call_llm(messages: list, model: str, temperature: float, max_tokens: int,
     try:
         # Without an explicit choice, a thinking control is only the SQL hint.
         explicit = reasoning_mode in {"enabled", "disabled"}
-        resp = _send_accepted(payload, send, deadline=deadline, optional=OPTIONAL if explicit else THINKING_HINT)
+        resp = _send_accepted(payload, send, deadline=deadline, optional=(OPTIONAL if explicit else THINKING_HINT) + hints)
         response = resp.json()
     except requests.Timeout:
         logger.warning("Model request %s timed out after %.1fs", call_id, time.monotonic() - started)
@@ -493,7 +495,7 @@ def generate_stream(system_prompt, user_prompt, temperature=0.1, max_tokens=2048
 
 
 def generate(system_prompt, user_prompt, temperature=0.1, max_tokens=2048, *, thinking=False, reasoning_mode=None,
-             extend=True, full_first=False, on_text=None):
+             extend=True, full_first=False, brief=False, on_text=None):
     """Generate text using the LLM. ``thinking`` enables model reasoning for this call.
     ``on_text`` follows the text while it is written; see ``_call_llm``.
 
@@ -503,29 +505,35 @@ def generate(system_prompt, user_prompt, temperature=0.1, max_tokens=2048, *, th
     without end, and answer the same question at a low level.
 
     ``full_first`` is for steps with long results: it starts with the full output limit,
-    and uses ``max_tokens`` only if the model has no room for that much."""
+    and uses ``max_tokens`` only if the model has no room for that much.
+
+    ``brief`` is for simple steps that are done many times: the model is asked to think
+    little, if it can and if nobody chose a thinking level."""
     full = settings.llm_max_output_tokens
+    brief = brief and settings.llm_reasoning_effort == "default"
 
     def call(limit, **changes):
-        return _call_llm(
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            model=settings.vllm_model_name,
-            temperature=temperature,
-            max_tokens=limit,
-            thinking=thinking,
-            **({"reasoning_mode": reasoning_mode} if reasoning_mode is not None else {}),
-            **({"on_text": on_text} if on_text is not None else {}),
-            **changes,
-        )
+        with model_health.listening():
+            return _call_llm(
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                model=settings.vllm_model_name,
+                temperature=temperature,
+                max_tokens=limit,
+                thinking=thinking,
+                **({"reasoning_mode": reasoning_mode} if reasoning_mode is not None else {}),
+                **({"on_text": on_text} if on_text is not None else {}),
+                **({"effort": "low", "hints": ("reasoning_effort",)} if brief else {}),
+                **changes,
+            )
 
     def call_in_full():
         try:
             return call(max(full, max_tokens))
         except LLMOutputLimitError as limit:
-            if settings.llm_reasoning_effort == "low" or reasoning_mode == "disabled":
+            if brief or settings.llm_reasoning_effort == "low" or reasoning_mode == "disabled":
                 raise
             logger.warning("The model used its full output limit; asking again at a low thinking level")
             try:

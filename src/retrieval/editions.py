@@ -73,10 +73,24 @@ def newer(a, b):
 
 
 def request_context(question, conversation=None):
-    """Last explicit user values win; previous assistant guesses are not evidence."""
-    user_turns=[m.get('content','') for m in (conversation or [])[-8:] if m.get('role')=='user' and isinstance(m.get('content'),str)]
-    text='\n'.join(t[:4000] for t in user_turns)+ '\n'+question
-    versions=re.findall(r'(?i)\b(?:firmware|software|release|version|running)\s*[:=]?\s*v?('+VERSION+r')\b',text)
+    """Last explicit user values win; previous assistant guesses are not evidence.
+
+    A number is a version if the user calls it one, or if it answers Sauron's question
+    about the version.
+    """
+    from src.agent.profiles import CLARIFICATION_QUESTIONS
+    user_turns,versions,asked=[],[],False
+    for m in [*(conversation or [])[-8:], {'role':'user','content':question}]:
+        content=m.get('content') if isinstance(m.get('content'),str) else ''
+        if m.get('role')=='user':
+            content=content if content is question else content[:4000]
+            named=re.findall(r'(?i)\b(?:firmware|software|release|version|running)\s*[:=]?\s*v?('+VERSION+r')\b',content)
+            if asked and not named:
+                named=re.findall(r'(?i)\bv?(\d+(?:\.\d+){1,3}[a-z]?)\b',content) or re.findall(r'(?i)^\s*v?('+VERSION+r')\s*$',content)
+            versions+=named
+            user_turns.append(content)
+        asked=m.get('role')=='assistant' and CLARIFICATION_QUESTIONS['software_version'] in content
+    text='\n'.join(user_turns)
     environments=re.findall(r'(?i)\b(production|prod|lab|staging|test)\b',text)
     products=re.findall(r'(?im)\b(?:product|platform)\s*[:=]\s*([^\n,;]+)',text)
     return {'software_version': versions[-1] if versions else '',

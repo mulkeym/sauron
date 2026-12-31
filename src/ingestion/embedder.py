@@ -1,5 +1,6 @@
-import json
 import logging
+import math
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 import requests
@@ -8,61 +9,86 @@ from src.config import settings
 
 logger = logging.getLogger(__name__)
 
-# Prefix mappings per model family
+# What an embedding model expects in front of a question and of a passage, by words in its name.
 MODEL_PREFIXES = {
     "nomic": {"passage": "search_document: ", "query": "search_query: "},
     "e5": {"passage": "passage: ", "query": "query: "},
+    "nemotron": {"passage": "passage: ", "query": "query: "},
     "default": {"passage": "", "query": ""},
 }
+# About how many characters it takes, at four per token of English text. Tables have about two per token.
+MODEL_CHARS = {
+    "nomic": 8000,      # 8,192 tokens
+    "e5": 1800,         # 512 tokens
+    "nemotron": 16000,  # 8,192 tokens
+    "default": 2000,
+}
+API_BATCH, API_AT_ONCE = 16, 4
+SERVICE_DOWN = ("Sauron can't search the documents right now, because the embedding service doesn't answer. "
+                "Please try again later. If it stays like this, tell the administrator.")
+
+
+def model_family(model: str = "") -> str:
+    model = (model or settings.embedding_model_name).lower()
+    return next((name for name in MODEL_PREFIXES if name in model), "default")
 
 
 def _get_prefixes() -> dict:
-    """Get the right prefixes for the configured model."""
-    model = settings.embedding_model_name.lower()
-    if "nomic" in model:
-        return MODEL_PREFIXES["nomic"]
-    elif "e5" in model:
-        return MODEL_PREFIXES["e5"]
-    return MODEL_PREFIXES["default"]
+    """What stands in front of a question and of a passage: the settings, or what the model's name says."""
+    usual = MODEL_PREFIXES[model_family()]
+    return {"passage": settings.embedding_passage_prefix or usual["passage"],
+            "query": settings.embedding_query_prefix or usual["query"]}
 
 
-def _embed_via_api(texts: list[str], batch_size: int = 16) -> list[list[float]]:
+def ask_service(texts: list[str], *, url: str, model: str, key: str = "", patience: float = 120) -> list[list[float]]:
+    """The vectors an outside service gives, in the order of ``texts``."""
+    from src.retrieval.services import headers
+    resp = requests.post(
+        f"{url.strip().rstrip('/')}/embeddings", json={"model": model, "input": texts},
+        headers=headers(key), timeout=(5, patience), verify=settings.ssl_verify,
+    )
+    resp.raise_for_status()
+    vectors = [item["embedding"] for item in sorted(resp.json()["data"], key=lambda item: item.get("index", 0))]
+    if len(vectors) != len(texts) or not all(vector and all(map(math.isfinite, vector)) for vector in vectors):
+        raise ValueError("The service didn't return a vector for every text.")
+    return vectors
+
+
+def _ask_service(texts: list[str]) -> list[list[float]]:
+    return ask_service(texts, url=settings.embedding_api_url, model=settings.embedding_model_name, key=settings.embedding_api_key)
+
+
+def _embed_batch(texts: list[str]) -> list[list[float]]:
+    """One request. If the service refuses it, each text is sent alone, and a refused text is shortened."""
+    try:
+        return _ask_service(texts)
+    except (requests.HTTPError, ValueError, KeyError, TypeError) as error:
+        if len(texts) > 1:
+            logger.warning("The embedding service refused %d texts together, sending them one by one: %s", len(texts), error)
+            return [_embed_batch([text])[0] for text in texts]
+        refused = getattr(getattr(error, "response", None), "status_code", None) in (400, 413, 422)
+        if refused and len(texts[0]) > 1000:
+            logger.warning("The embedding service refused a text of %d characters, trying its first half", len(texts[0]))
+            return _embed_batch([texts[0][:len(texts[0]) // 2]])
+        raise
+
+
+def _embed_via_api(texts: list[str]) -> list[list[float]]:
     """Call an OpenAI-compatible /v1/embeddings endpoint in batches."""
-    all_embeddings = []
-
-    for i in range(0, len(texts), batch_size):
-        batch = texts[i:i + batch_size]
-        try:
-            resp = requests.post(
-                f'{settings.embedding_api_url}/embeddings',
-                json={"model": settings.embedding_model_name, "input": batch},
-                timeout=120,
-                verify=settings.ssl_verify,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            if 'data' in data:
-                all_embeddings.extend(item['embedding'] for item in data['data'])
-                continue
-        except Exception as e:
-            logger.warning(f"Batch embedding failed (batch {i//batch_size + 1}), trying individually: {e}")
-
-        # Fallback: send individually for this batch
-        for text in batch:
-            try:
-                resp = requests.post(
-                    f'{settings.embedding_api_url}/embeddings',
-                    json={"model": settings.embedding_model_name, "input": text},
-                    timeout=60,
-                    verify=settings.ssl_verify,
-                )
-                resp.raise_for_status()
-                all_embeddings.append(resp.json()['data'][0]['embedding'])
-            except Exception as e:
-                logger.error(f"Individual embedding failed: {e}")
-                raise
-
-    return all_embeddings
+    from src.retrieval import services
+    batches = [texts[i:i + API_BATCH] for i in range(0, len(texts), API_BATCH)]
+    try:
+        if len(batches) == 1:
+            found = [_embed_batch(batches[0])]
+        else:
+            with ThreadPoolExecutor(API_AT_ONCE) as pool:
+                found = list(pool.map(_embed_batch, batches))
+    except Exception as error:
+        logger.error("The embedding service failed: %s", error)
+        services.failed(services.EMBEDDING, error)
+        raise services.NotAvailable(SERVICE_DOWN) from error
+    services.worked(services.EMBEDDING)
+    return [vector for batch in found for vector in batch]
 
 
 @lru_cache(maxsize=1)
@@ -114,16 +140,7 @@ def _embed_via_local(texts: list[str], batch_size: int = 0) -> list[list[float]]
 
 
 def _get_max_embed_chars() -> int:
-    """Return safe max chars based on the embedding model's token limit.
-
-    Token-to-char ratio is ~4 chars/token for English text.
-    """
-    model = settings.embedding_model_name.lower()
-    if "nomic" in model:
-        return 8000   # nomic: 8192 token limit
-    elif "e5" in model:
-        return 1800   # e5: 512 token limit
-    return 2000       # conservative default for unknown models
+    return settings.embedding_max_chars or MODEL_CHARS[model_family()]
 
 
 def _truncate_for_embedding(texts: list[str]) -> list[str]:
@@ -152,5 +169,16 @@ def embed_texts(
 
 
 def embed_query(query: str) -> list[float]:
-    results = embed_texts([query], mode="query")
-    return results[0]
+    return embed_queries([query])[0]
+
+
+def embed_queries(queries: list[str]) -> list[list[float]]:
+    from src.retrieval import index_model, services
+    index_model.require_ready()
+    vectors = embed_texts(queries, mode="query")
+    for vector in vectors:
+        if settings.embedding_mode == "api" and settings.embedding_dimension not in (0, len(vector)):
+            raise services.NotAvailable(
+                f"The embedding service now returns {len(vector)} numbers for a text, but the documents were stored with "
+                f"{settings.embedding_dimension}. The administrator has to restart Sauron, so that it can adapt.")
+    return vectors

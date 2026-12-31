@@ -1,0 +1,30 @@
+{# What one step of the Playground did: `step` is its name, `output` what it gave. #}
+{% macro passages(items) %}{% for c in items %}<div class="passage"><p class="fine">{% if c.metadata.page %}{{ page_label(c.metadata.page, c.metadata.page_end)|capitalize }}, passage{% else %}Passage{% endif %} {{ c.metadata.chunk_index }}, fits {{ "%.2f"|format(c.score) }}</p><pre>{{ c.text }}</pre></div>{% endfor %}{% endmacro %}
+{% if step == "cache_check" %}<p>No earlier answer fits this question.</p>
+{% elif step == "scope" %}{% set can, old = (output.allowed_doc_ids or [])|length, (output.left_out_doc_ids or [])|length %}<p>{{ can }} document{{ "" if can == 1 else "s" }} can be used for this question{% if old %}. {{ old }} other edition{{ " is" if old == 1 else "s are" }} left out{% endif %}.</p>
+{% elif step == "classify" %}
+{% set memory = output.strategy_memory or {} %}
+<dl class="facts"><dt>Kind of question</dt><dd>{{ output.query_type }}</dd>
+  {% if output.reason %}<dt>Why</dt><dd>{{ output.reason }}</dd>{% endif %}
+  {% if output.sub_tasks %}<dt>Searched for</dt><dd>{% for part in output.sub_tasks %}{{ part }}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
+  {% if memory.overrode %}<dt>What worked before</dt><dd>{{ memory.memory_best }} instead of {{ memory.llm_pick }}. It did better in {{ memory.count }} similar questions (by {{ memory.margin }}).</dd>
+  {% elif memory and memory.reason not in (none, "disabled") %}<dt>What worked before</dt><dd>kept {{ memory.llm_pick }} ({{ memory.reason }})</dd>{% endif %}</dl>
+{% elif step == "structured_lookup" %}
+{% set t = output.structured_trace %}
+{% if not t %}<p>No table was searched.</p>{% else %}
+  {% if t.gate %}<p>How well the tables fit the question:</p><table class="plain short"><tbody>{% for name, score, fits in t.gate %}<tr><td>{{ name }}</td><td class="num">{{ "%.2f"|format(score) }}</td><td>{{ "used" if fits else "not used" }}</td></tr>{% endfor %}</tbody></table>
+  {% else %}<p>All tables could be used, without a check how well they fit.</p>{% endif %}
+  {% if t.sql %}<h3>Query</h3><pre>{{ t.sql }}</pre>{% endif %}
+  {% if t.status == "skipped" %}<p>Skipped: {{ t.skip_reason }}{% if t.fell_back %} The documents were searched instead.{% endif %}</p>
+  {% elif t.status == "error" %}<p class="status-err">The query failed: {{ t.error }}</p>{% if t.fell_back %}<p>The documents were read instead.</p>{% endif %}
+  {% elif not t.row_count %}<p>0 rows fit.</p>
+  {% else %}<details><summary>{{ t.row_count }} row{{ "" if t.row_count == 1 else "s" }}, show some</summary><pre>{{ sample }}</pre></details>{% endif %}
+{% endif %}
+{% elif step == "retrieve" %}
+<p>{{ found }} passage{{ "" if found == 1 else "s" }} from {{ files|length }} document{{ "" if files|length == 1 else "s" }}</p>
+{% for name, items in files %}<details><summary>{{ name }} <span class="fine">{{ items|length }} passage{{ "" if items|length == 1 else "s" }}, best fits {{ "%.2f"|format(items|map(attribute="score")|max) }}</span></summary>{{ passages(items) }}</details>{% endfor %}
+{% if notes %}<details open><summary>Noted while reading whole documents <span class="fine">{{ "{:,}".format(notes|length) }} characters</span></summary><pre class="tall-text">{{ notes }}</pre></details>{% endif %}
+{% elif step == "enrich" %}
+{% if graph %}<details open><summary>From the knowledge graph <span class="fine">{{ "{:,}".format(graph|length) }} characters</span></summary><pre class="tall-text">{{ graph }}</pre></details>{% else %}<p>Nothing was added from the knowledge graph.</p>{% endif %}
+{% elif step == "synthesize" %}<p>{{ "{:,}".format(output.answer|length) }} characters with {{ output.citations|length }} source{{ "" if output.citations|length == 1 else "s" }}</p>
+{% endif %}

@@ -1,0 +1,2 @@
+<div id="api-keys-{{ app.id }}" class="scroll"{% if swapped %} hx-swap-oob="true"{% endif %}>{% if keys %}<table><thead><tr><th>Key</th><th>Label</th><th>State</th><th>Created</th><th>Last used</th><th><span class="hide">Actions</span></th></tr></thead>
+<tbody>{% for key in keys %}{% include "api_key.html" %}{% endfor %}</tbody></table>{% else %}<p class="muted">No keys yet.</p>{% endif %}</div>

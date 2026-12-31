@@ -189,14 +189,3 @@ def apply_feedback_boosts_to_chunks(chunks, boosts):
             c.score += b
     chunks.sort(key=lambda c: c.score, reverse=True)
     return chunks
-
-
-def get_feedback_boosts_sync(query_vector, user_groups):
-    """Synchronous wrapper for get_feedback_boosts, for sync strategy callers
-    (e.g. retrieve_lookup runs in a worker thread). Fail-open -> {}."""
-    import asyncio
-    try:
-        return asyncio.run(get_feedback_boosts(query_vector, user_groups))
-    except Exception as e:
-        logger.warning(f"Sync feedback boost fetch failed: {e}")
-        return {}

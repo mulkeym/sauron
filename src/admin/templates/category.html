@@ -1,0 +1,15 @@
+{% set place = "/admin/api/categories/" ~ (category.name|urlencode) %}
+<tr>
+{% if editing %}
+  <td colspan="6"><form class="stack" hx-post="{{ place }}/update" hx-target="closest tr" hx-swap="outerHTML"><h3>{{ category.name }}</h3>
+    <div class="fields"><div class="f all"><label for="edit-description">Description</label><input type="text" id="edit-description" name="description" value="{{ category.description }}"></div>
+      <div class="f"><label for="edit-groups">Groups, separated by commas</label><input type="text" id="edit-groups" name="acl_groups" value="{{ (category.acl_groups or [])|join(', ') }}"></div>
+      <div class="f"><label for="edit-words">Words that point to it, separated by commas</label><input type="text" id="edit-words" name="routing_keywords" value="{{ (category.routing_keywords or [])|join(', ') }}"></div>
+      <div class="f"><label for="edit-grs">NARA GRS number</label><input type="text" id="edit-grs" name="grs_number" value="{{ category.grs_number or '' }}"></div></div>
+    <div class="acts"><button type="submit" class="btn small main">Save</button><button type="button" class="btn small" hx-get="{{ place }}/row" hx-target="closest tr" hx-swap="outerHTML">Cancel</button></div></form></td>
+{% else %}
+  <td class="t">{{ category.name }}</td><td>{{ category.description or "" }}</td><td>{{ (category.acl_groups or [])|join(", ") }}</td><td>{{ (category.routing_keywords or [])|join(", ") }}</td><td>{{ category.grs_number or "" }}</td>
+  <td><div class="acts end"><button type="button" class="btn small" hx-get="{{ place }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
+    <button type="button" class="btn small bad" hx-delete="{{ place }}" hx-confirm="Delete the category “{{ category.name }}”? Its documents stay." data-yes="Delete" hx-target="closest tr" hx-swap="outerHTML">Delete</button></div></td>
+{% endif %}
+</tr>

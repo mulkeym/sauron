@@ -2,6 +2,7 @@ import json
 import logging
 import re
 from src.agent.state import AgentState
+from src.audit import answers
 from src.citations import page_label
 from src.generation.llm_client import generate
 from src.retrieval.models import Citation
@@ -22,6 +23,14 @@ UNREAD_RULE = ("The table has the columns listed as not read by a query. Don't m
                "then say only that it was not looked up, never that the source doesn't have it. Say that the source doesn't "
                "have something only if the question asks for it and neither a column nor another passage holds it.")
 
+# Added when the documents were searched for the question. The record stands above the evidence.
+SEARCH_RULE = ("The search record above the evidence comes from the service and says what was searched; rely on it. "
+               "A gap is only something the question asks for that the evidence doesn't say. That other files, or other parts "
+               "of a file, have nothing on the question is no gap, so don't list it as one. Notes on passages cover all of "
+               "these passages, also when only some of their text is supplied. Excerpts start and end in the middle of a "
+               "file's text. Never call a file, a passage or the supplied text partial, cut off, truncated or incomplete "
+               "because of that.")
+
 FORMAT_REPAIR = "Follow the response format exactly. An answer needs cited Markdown; an abstention has no body."
 QUOTE_REPAIR = ("Correct unsupported quotations and literal commands using their cited original passages. "
                 "Apply the same selected evidence policy and quoted-support requirements above.")
@@ -32,6 +41,12 @@ USER_PROMPT_TEMPLATE = """Evidence:
 Question: {question}
 
 Use the response policy above."""
+
+
+def _user_prompt(pack, state):
+    prompt = USER_PROMPT_TEMPLATE.format(context=pack.model_context or pack.context, question=synthesis_question(state))
+    return f"{pack.record}\n\n{prompt}" if pack.record else prompt
+
 
 def _strip_reasoning_artifacts(text: str) -> str:
     """Remove thinking model reasoning that leaked into the answer."""
@@ -88,7 +103,7 @@ def _filter_relevant_chunks(chunks, question):
     return synthetic + filtered
 
 
-def get_system_prompt(answer_profile=None, *, technical_intent="", repair="", question="", partly_read_table=False, query_type=None):
+def get_system_prompt(answer_profile=None, *, technical_intent="", repair="", question="", partly_read_table=False, query_type=None, searched=False):
     from src.agent.profiles import active_snapshot, AnswerProfile, response_policy
     from src.agent.strategies.technical import GUIDANCE
     snapshot = answer_profile or active_snapshot()
@@ -96,6 +111,8 @@ def get_system_prompt(answer_profile=None, *, technical_intent="", repair="", qu
     parts = [SYSTEM_PROMPT, "Response policy:\n" + response_policy(profile)]
     if partly_read_table:
         parts.append(UNREAD_RULE)
+    if searched:
+        parts.append(SEARCH_RULE)
     from src.figures.service import image_policy
     if image_policy(question, snapshot, query_type):
         parts.append("When a supplied figure passage directly helps explain the answer, discuss and cite it "
@@ -150,6 +167,22 @@ def edition_clarification(state):
 
 
 def synthesis_question(state):
+    """The question as the model gets it, with what the chat adds to it, and the details that also choose
+    the edition of a document: the version, environment and product the user named earlier."""
+    question = _framed_question(state)
+    if not state.get('stands_alone'):
+        return question  # All earlier questions are in it.
+    if state.get('chat_note'):
+        question += '\n' + state['chat_note']
+    from src.retrieval.editions import request_context
+    details = request_context('', state.get('conversation'))
+    named = [f"{label} {details[key]}" for key, label in (
+        ('software_version', 'software version'), ('environment', 'environment:'), ('product', 'product:'))
+        if details[key] and details[key].lower() not in question.lower()]
+    return question + (f"\nNamed by the user earlier, if it matters here: {', '.join(named)}." if named else '')
+
+
+def _framed_question(state):
     """Frame the common 'what is special' idiom as a feature-summary request.
 
     Keep explicit comparisons and multi-part questions unchanged. Retrieval,
@@ -192,7 +225,8 @@ def diagram_listing_answer(state):
     citations = [c for c in pack.citations if c.figure_id]
     if not citations:
         return {"answer": "No stored figures were found for this request within the selected documents and your access groups.",
-                "citations": [], "warnings": pack.warnings, "response_kind": "insufficient_evidence"}
+                "citations": [], "warnings": pack.warnings, "response_kind": "insufficient_evidence",
+                "validation_reason": "no_figures"}
     rows = []
     for c in citations:
         place = page_label(c.page, c.page_end) or (f"slide {c.slide}" if c.slide is not None else "")
@@ -260,6 +294,12 @@ COMBINED = {"map-reduce", "knowledge-graph", "metadata-context"}
 
 
 def synthesize_answer(state: AgentState) -> dict:
+    result = _synthesized(state)
+    answers.made(result)
+    return result
+
+
+def _synthesized(state: AgentState) -> dict:
     from src.config import settings
     from src.generation.reasoning import answer_generation_kwargs
     from src.agent.profiles import active_snapshot
@@ -291,16 +331,19 @@ def synthesize_answer(state: AgentState) -> dict:
     else:
         activity("found", {"passages": len(pack.citations), "documents": list(dict.fromkeys(
             c.filename for c in pack.citations if c.doc_id not in COMBINED))})
+        answers.step("writing")
         answer = generate(
             system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, question=state["question"], partly_read_table=partly_read,
-                                            query_type=state.get("query_type")),
-            user_prompt=USER_PROMPT_TEMPLATE.format(context=pack.model_context or pack.context, question=synthesis_question(state)),
+                                            query_type=state.get("query_type"), searched=bool(pack.record)),
+            user_prompt=_user_prompt(pack, state),
             max_tokens=settings.llm_max_output_tokens, **generation_kwargs,
         )
         from src.agent.quote_support import needs_quoted_support
         require_quotes = needs_quoted_support(state)
         activity("checking")
+        answers.step("checking")  # Writing it again belongs to this step.
         result = finalize_answer(state, answer, pack, aliases=pack.aliases, require_quotes=require_quotes)
+        tries = [(state, answer, pack)]
         reason = result.get("validation_reason")
         if reason in {"invalid_answer_format", "unsupported_quote"}:
             # At most one repair generation. Never override an intentional
@@ -332,22 +375,32 @@ def synthesize_answer(state: AgentState) -> dict:
             activity("rewriting", {"reason": reason})
             answer = generate(
                 system_prompt=get_system_prompt(state["answer_profile"], technical_intent=intent, repair=repair, question=state["question"], partly_read_table=partly_read,
-                                            query_type=state.get("query_type")),
-                user_prompt=USER_PROMPT_TEMPLATE.format(
-                    context=pack.model_context or pack.context, question=synthesis_question(state)),
+                                            query_type=state.get("query_type"), searched=bool(pack.record)),
+                user_prompt=_user_prompt(pack, state),
                 max_tokens=settings.llm_max_output_tokens, **generation_kwargs,
             )
             activity("checking")
             result = finalize_answer(state, answer, pack, aliases=pack.aliases,
                                      require_quotes=require_quotes)
+            tries.append((state, answer, pack))
     if result.get("validation_reason") == "unsupported_quote":
-        # Never serve rejected model claims. Under the partial-evidence policy,
-        # the already authorized originals remain useful even if generation fails.
-        result = original_evidence_fallback(state, pack) or result
+        # Never serve rejected model claims. What else the answer says stays, with a note
+        # in their place. Under the partial-evidence policy, the already authorized
+        # originals remain useful even if generation fails.
+        result = _without_failed_quotations(tries, require_quotes) or original_evidence_fallback(state, pack) or result
     if state.get("preview"):
         result["preview_evidence"] = [c.model_dump() for c in pack.citations]
     return result
 
+
+def _without_failed_quotations(tries, require_quotes):
+    """The try that loses the fewest quotations and commands when those that fail are left out."""
+    kept = []
+    for state, answer, pack in reversed(tries):
+        result = finalize_answer(state, answer, pack, aliases=pack.aliases, require_quotes=require_quotes, leave_out_failed=True)
+        if result["response_kind"] == "answer":
+            kept.append(result)
+    return min(kept, key=lambda result: result["left_out"], default=None)
 
 
 def original_evidence_fallback(state, pack):
@@ -439,8 +492,25 @@ def _parse_answer_response(answer):
     return None
 
 
-def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=False):
-    """Validate source references; this does not certify semantic entailment."""
+def _refused(pack, failures):
+    if any(failure["quote"] for failure in failures):
+        answer = "I could not verify the answer's quotations against their cited original passages."
+    else:
+        answer = "I found passages about this, but the answer came without a quotation from them, so I could not confirm it."
+    names = list(dict.fromkeys(c.filename for c in pack.citations if c.source_kind == "document"))
+    where = f" The passages are from {', '.join(map(_plain, names[:3]))}." if names else ""
+    return {"answer": f"{answer}{where} Please inspect the source documentation or refine the question.",
+            "citations": [], "warnings": pack.warnings + ["Quoted text was not supported by its cited original passage."],
+            "response_kind": "insufficient_evidence", "validation_reason": "unsupported_quote",
+            "unsupported_quotes": failures}
+
+
+def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=False, leave_out_failed=False):
+    """Validate source references; this does not certify semantic entailment.
+
+    ``leave_out_failed`` puts a note in place of quotations and commands that fail, if
+    enough of the answer holds without them.
+    """
     import re
     pack = pack or build_evidence_pack(state)
     answer = _strip_reasoning_artifacts(answer)
@@ -488,7 +558,7 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
     if invalid:
         return {"answer": "I could not validate the answer's source references. Please refine the question or inspect the source documents.",
                 "citations": [], "warnings": pack.warnings + ["Invalid evidence reference in generated answer."],
-                "response_kind": "insufficient_evidence"}
+                "response_kind": "insufficient_evidence", "validation_reason": "sources_unverified"}
     if aliases is not None:
         answer = map_prose(answer, lambda prose: re.sub(r"\[(E[A-Za-z0-9_-]+)\]", lambda match: "[" + aliases[match[1]] + "]", prose))
         ids = {aliases[ref] for ref in ids}
@@ -498,38 +568,49 @@ def finalize_answer(state, answer, pack=None, *, aliases=None, require_quotes=Fa
         # model response or attach unused sources to make it appear grounded.
         return {"answer": "I could not produce an answer with verifiable source references. Please refine the question or inspect the source documents.", "citations": [],
                 "warnings": pack.warnings + ["The generated response had no validated evidence references."],
-                "response_kind": "insufficient_evidence"}
+                "response_kind": "insufficient_evidence", "validation_reason": "sources_unverified"}
     from src.agent.quote_support import (unsupported_quotes, has_source_quote, repair_quotation_punctuation,
-                                         drop_quotation_marks, credit_quotations, unquote_edition_notes, passage_runs)
+                                         drop_quotation_marks, credit_quotations, unquote_edition_notes, passage_runs,
+                                         correct_quotations, leave_out, about_directions, plain_hyphens_in_code,
+                                         QUOTE_LEFT_OUT, COMMAND_LEFT_OUT)
+    answer = plain_hyphens_in_code(answer)
     answer = unquote_edition_notes(repair_quotation_punctuation(answer, citations), pack.citations)
     asked = state.get("typed_question") or state.get("question", "")
     # Notes name no passage where the original didn't fit, so a quote cited to them
     # is checked against the document they were taken from.
     from src.agent.strategies.document_reading import SEVERAL
-    readable = set(state.get("read_in_full") or []) | set(state.get("relevant_doc_ids") or [])
+    readable = set(state.get("relevant_doc_ids") or [])
     documents = {
         c.evidence_id: [x.text for x in state.get("retrieved_chunks", []) if x.metadata.doc_id in readable
                         and (x.metadata.filename == c.filename or c.filename == SEVERAL)]
         for c in citations if c.doc_id == "map-reduce"}
     runs = passage_runs(pack.citations)
+    credited = correct_quotations(answer, pack.citations, asked, documents, runs)
     if not require_quotes:
-        answer = drop_quotation_marks(answer, citations, pack.citations, asked, documents, runs)
-    credited = credit_quotations(answer, pack.citations, asked, documents, runs)
+        credited = drop_quotation_marks(credited, pack.citations, pack.citations, asked, documents, runs)
+    credited = credit_quotations(credited, pack.citations, asked, documents, runs)
     if credited != answer:
         answer = credited
         ids = set(re.findall(r"\[(E[A-Za-z0-9_-]+)\]", map_prose(answer, lambda text: text, code_replacement="")))
         citations = [c for c in pack.citations if c.evidence_id in ids]
     filenames = {c.filename for c in pack.citations}
     failures = unsupported_quotes(answer, citations, asked, documents, filenames, runs)
+    left_out, warnings = 0, list(pack.warnings)
+    if failures and leave_out_failed and not about_directions(state):
+        shown, left_out, holding = leave_out(answer, citations, asked, documents, filenames, runs)
+        words = len(re.findall(r"\w{2,}", shown.replace(QUOTE_LEFT_OUT, "").replace(COMMAND_LEFT_OUT, "")))
+        if left_out <= max(2, holding) and words >= max(20, .6 * len(re.findall(r"\w{2,}", answer))):
+            answer, failures = shown, unsupported_quotes(shown, citations, asked, documents, filenames, runs)
+            many = left_out > 1
+            warnings.append(f"{left_out} quotation{'s' if many else ''} or command{'s were' if many else ' was'} left out of this answer, because "
+                            + ("they were not found word for word in the passages cited there. The places are marked. Check the sources next to them."
+                               if many else "it was not found word for word in the passages cited there. The place is marked. Check the source next to it."))
     if require_quotes and not has_source_quote(answer, asked, citations, filenames):
         failures.append({"quote": "", "evidence_ids": sorted(ids)})
     if failures:
-        return {"answer": "I could not verify the answer's quotations against their cited original passages. "
-                "Please inspect the source documentation or refine the question.",
-                "citations": [], "warnings": pack.warnings + ["Quoted text was not supported by its cited original passage."],
-                "response_kind": "insufficient_evidence", "validation_reason": "unsupported_quote",
-                "unsupported_quotes": failures}
-    return {"answer": answer, "citations": citations, "warnings": pack.warnings, "response_kind": "answer"}
+        return _refused(pack, failures)
+    result = {"answer": answer, "citations": citations, "warnings": warnings, "response_kind": "answer"}
+    return {**result, "left_out": left_out} if leave_out_failed else result
 
 
 def _resolve_sql_source_docs(trace: dict) -> list:
@@ -592,10 +673,15 @@ class EvidencePack:
     citations: list[Citation] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     best_doc_id: str = ""  # the file whose passage fits the question best
+    record: str = ""  # what was searched, for the model
 
 
-NOTES_LABEL = ("notes from reading the whole document. Paraphrase them, and cite the original passage "
+NOTES_LABEL = ("notes from reading the passages found in this file. Paraphrase them, and cite the original passage "
                "that follows an item where there is one")
+
+
+NOTES_CUT = ("The summaries of the files were too long to use in full, so this answer may be incomplete. "
+             "A narrower question will give a more complete answer.")
 
 
 def _evidence_id(identity, text):
@@ -679,16 +765,19 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
     """Pack exact source passages and construct their citations in one pass."""
     from src.config import settings
     from src.agent.quote_support import edition_note
+    from src.agent.search_record import record, summarized
     from src.agent.state import chunk_key
     synthetic = {"map-reduce", "knowledge-graph", "metadata-context"}
     pack = EvidencePack(warnings=list(state.get("warnings", [])))
     parts = []
-    budget = max(0, settings.llm_max_context)
+    search = state.get("search") or {}
+    in_notes = set(search.get("in_notes", []))
+    pack.record = record(search)  # stands above the evidence
+    budget = max(0, settings.llm_max_context - len(pack.record))
     used = 0
     omitted = 0
-    noted = 0  # passages that did not fit, from documents whose notes did
+    notes_left_out = overview_left_out = False
     derived_omitted = 0
-    read_in_full = set(state.get("read_in_full") or [])
     protected = {key: i for i, key in enumerate(state.get('technical_context_keys', []))}
     all_chunks = state.get("retrieved_chunks", [])
     chunks = _filter_relevant_chunks(all_chunks, state["question"])
@@ -713,10 +802,13 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             or (m.content_type == "figure" and (m.doc_id, m.figure_id, c.text) not in native)) else "document"
 
     # Original passages lead, including verified native diagram evidence.
-    # Neighbours come last, so they never take the place of a passage that was found.
+    # Passages in which nothing was found, and then neighbours, come last, so they never take the place of others.
     # A list of diagrams is in order already, and no kind of file goes before another.
+    def place(c):
+        key = repr(chunk_key(c))
+        return (0, protected[key]) if key in protected else (1, -c.score)
     if not state.get("diagram_discovery"):
-        chunks.sort(key=lambda c: (c.beside, source_kind(c) == "derived", protected.get(repr(chunk_key(c)), 10**9), -c.score))
+        chunks.sort(key=lambda c: (c.beside, c.unsure, source_kind(c) == "derived", place(c)))
     # Stored tables and neighbours have scores of their own, which don't compare to the others.
     ranked = [c for c in chunks if c.metadata.doc_id not in synthetic and not c.original and not c.beside]
     pack.best_doc_id = max(ranked, key=lambda c: c.score).metadata.doc_id if ranked else ""
@@ -744,12 +836,22 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             body = _name_tables(body, doc)
         return _evidence_id(trace.get("sql", "database-results"), body), body
     kept_free = min(budget // 2, len(query_part(rows)[1]) + 20) if rows else 0
-    # Notes from reading whole documents cover more than the passages that fit, so
+    # The notes cover more passages than fit, so
     # keep room for them. The allowance is for each one's label.
     reserved = 0 if technical and original_chars else min(budget - kept_free, sum(
         len(c.text) + len(c.metadata.filename) + len(NOTES_LABEL) + 60 for c in chunks if c.metadata.doc_id == "map-reduce"))
     urls = _source_urls({c.metadata.doc_id for c in chunks if c.metadata.doc_id not in synthetic})
     seen_native = set()
+    packed_keys = set()
+
+    def excerpt(c):
+        """Says that a passage is part of a file, so its edges are not taken for the file's."""
+        return "excerpt" if search and not (c.original or c.metadata.figure_id or c.metadata.doc_id in synthetic) else ""
+
+    def counted(c):
+        """The notes cover the passages they were made from. Neighbours, and passages in which the check
+        found nothing for the answer, are an extra."""
+        return not (c.beside or c.unsure or c.metadata.doc_id in synthetic or repr(chunk_key(c)) in in_notes)
     for c in chunks:
         m = c.metadata
         if not c.text.strip():
@@ -758,11 +860,12 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
         native_text = native.get((m.doc_id, m.figure_id, c.text))
         figure_key = (m.doc_id, m.figure_id)
         if complete_figures and native_text is not None and figure_key in seen_native:
+            packed_keys.add(repr(chunk_key(c)))  # all of this page is there already
             continue
         kind = source_kind(c)
         locations = [page_label(m.page, m.page_end),
                      m.section_title or "", f"slide {m.slide}" if m.slide is not None else "",
-                     m.source_locator or ""]
+                     m.source_locator or "", excerpt(c)]
         label = f"[{eid}] Source: {m.filename} ({kind}); " + "; ".join(x for x in locations if x)
         if m.figure_id:
             label += "; source diagram"
@@ -781,19 +884,23 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
         required = len(part) + (2 if parts else 0)
         if kind == "derived" and (derived_used + required > derived_budget
                 or (technical and original_chars and m.content_type != "figure")):
-            derived_omitted += not c.beside
+            if m.doc_id == "knowledge-graph" and not technical:
+                overview_left_out = True
+            else:
+                derived_omitted += not c.beside
             continue
         if used + required > budget - kept_free - (0 if m.doc_id == "map-reduce" else reserved):
-            if c.beside:
-                continue
             if m.doc_id == "map-reduce":
-                read_in_full = set()
-            if m.doc_id in read_in_full:
-                noted += 1
+                notes_left_out = True
+            elif m.doc_id == "knowledge-graph":
+                overview_left_out = True
+            elif m.doc_id in synthetic:
+                derived_omitted += 1
             else:
-                omitted += 1
+                omitted += counted(c)
             continue
         parts.append(part)
+        packed_keys.add(repr(chunk_key(c)))
         if native_text is not None:
             seen_native.add(figure_key)
         used += required
@@ -835,11 +942,16 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
                                  "so it may be incomplete. Ask about a smaller part of the table to see the rest.")
     if derived_omitted:
         pack.warnings.append("Supplemental generated context was limited to prioritize original source passages.")
-    if noted:
-        pack.warnings.append(f"The documents were too long to include word for word, so {noted} passages "
-                             "were read and used as notes.")
+    if not packed_keys.issuperset(in_notes):
+        pack.warnings.append(summarized(len(in_notes), search["names"]))
+    if notes_left_out and NOTES_CUT not in pack.warnings:
+        pack.warnings.append(NOTES_CUT)
     if omitted:
-        pack.warnings.append(f"Context budget excluded {omitted} retrieved passages; coverage may be incomplete.")
+        pack.warnings.append(f"{omitted} of the {sum(map(counted, chunks))} passages found didn't fit, so this answer may be incomplete. "
+                             "A narrower question leaves more room.")
+    if overview_left_out:
+        pack.warnings.append("The overview from the knowledge graph was too long to include. Sauron makes it from your files; "
+                             "the passages found in the files themselves are not affected.")
     pack.context = "\n\n".join(parts)
     # Allocate short aliases only after budgeting. Canonical evidence IDs and
     # source/revision mappings remain unchanged for citations, cache and APIs.

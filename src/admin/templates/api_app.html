@@ -1,0 +1,11 @@
+{% import "macros.html" as ui %}
+{# One program with its keys. #}
+<section class="box{% if not app.active %} idle{% endif %}" id="api-app-{{ app.id }}">
+  <div class="box-head"><div><h3>{{ app.display_name or app.name }} {{ ui.badge(app.active) }}</h3><p class="fine"><code>{{ app.name }}</code> {{ app.description or "" }}</p></div>
+    <div class="acts"><button type="button" class="btn small" hx-post="/admin/api/api-apps/{{ app.id }}/active" hx-vals='{"active": "{{ "false" if app.active else "true" }}"}' hx-target="#api-apps-panel">{{ "Turn off" if app.active else "Turn on" }}</button>
+      <button type="button" class="btn small bad" hx-delete="/admin/api/api-apps/{{ app.id }}" hx-confirm="Delete “{{ app.display_name or app.name }}” and all its keys? The program can't reach Sauron any more." data-yes="Delete" hx-target="#api-apps-panel">Delete</button></div></div>
+  {% include "api_keys.html" %}
+  <form class="acts" hx-post="/admin/api/api-apps/{{ app.id }}/keys" hx-target="#api-key-create-status-{{ app.id }}">
+    <label class="hide" for="key-label-{{ app.id }}">Label of the new key</label><input type="text" id="key-label-{{ app.id }}" name="label" placeholder="Label, such as production"><button type="submit" class="btn">Create a key</button></form>
+  <div id="api-key-create-status-{{ app.id }}" role="status"></div>
+</section>

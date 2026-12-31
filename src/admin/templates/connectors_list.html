@@ -1,0 +1,14 @@
+{% import "macros.html" as ui %}
+<div id="connectors">
+{% if done %}<p class="note plain" role="status">{{ done }}</p>{% endif %}
+{% if connectors %}
+<div class="scroll"><table><thead><tr><th>Name</th><th>First page</th><th>Dataset</th><th class="num">Links</th><th class="num">Pages read</th><th>Last time</th><th>State</th><th><span class="hide">Actions</span></th></tr></thead>
+{% for c in connectors %}
+<tbody class="plain"><tr><td class="t">{{ c.name }}</td><td>{{ c.base_url }}{% if c.additional_urls %} and {{ c.additional_urls|length }} more{% endif %}</td><td>{% for d in datasets if d.id == c.dataset_id %}{{ d.name }}{% else %}None{% endfor %}</td><td class="num">{{ c.crawl_depth }}</td><td class="num">{{ c.pages_ingested }} of {{ c.pages_found }}</td>
+  <td>{% if c.last_crawl %}{{ ui.when(c.last_crawl) }}{% else %}Never{% endif %}</td><td>{{ ui.badge(c.active) }}</td>
+  <td><div class="acts end"><button type="button" class="btn small" data-opens="connector-{{ c.id }}" aria-expanded="false">Edit</button><button type="button" class="btn small" hx-post="/admin/api/connectors/{{ c.id }}/crawl" hx-target="#crawl-{{ c.id }}">Read now</button></div><div id="crawl-{{ c.id }}" role="status"></div></td></tr>
+<tr id="connector-{{ c.id }}" hidden><td colspan="8"><form class="stack" hx-post="/admin/api/connectors/{{ c.id }}/update" hx-target="#saved-{{ c.id }}">{% include "connector_fields.html" %}
+  <div class="acts gap"><button type="submit" class="btn main">Save changes</button><button type="button" class="btn" data-opens="connector-{{ c.id }}">Cancel</button><span id="saved-{{ c.id }}" role="status"></span></div></form></td></tr></tbody>
+{% endfor %}</table></div>
+{% else %}<p class="muted">No connectors yet.</p>{% endif %}
+</div>

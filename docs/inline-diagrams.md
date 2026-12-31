@@ -27,13 +27,13 @@ preview retains its source-image gallery.
 
 ## Configuration
 
-Configure **Settings → Answers & Evidence → Inline diagrams** (also available
+Configure **Settings → Answers → Inline diagrams** (also available
 in **All Settings → Inline diagrams**), or the corresponding
 environment variables, to enable browser-facing links:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `FIGURE_PUBLIC_BASE_URL` | Empty | Browser-facing Sauron HTTP(S) URL, including any reverse-proxy prefix |
+| `FIGURE_PUBLIC_BASE_URL` | Empty | Browser-facing Sauron HTTP(S) URL, including any reverse-proxy prefix. **Settings → My documents** sets the same address, and makes the secret if there is none |
 | `FIGURE_LINK_TTL_SECONDS` | `900` | New link lifetime, from 30 seconds to 24 hours |
 | `FIGURE_LINK_SIGNING_SECRET` | Empty | Dedicated random secret of at least 32 characters |
 
@@ -77,7 +77,8 @@ This can be the OpenWebUI HTTPS hostname with a dedicated proxy prefix.
 For example, `https://example.internal/sauron` is valid. Route
 `/sauron/api/v1/figure-links/...` through the proxy to Sauron. This exact route uses
 its signed URL for authorization, so a proxy must not require a separate login or
-API-key header for it. Keep all other Sauron routes protected. Use HTTPS in
+API-key header for it. Keep all other Sauron routes protected, except
+[My documents](my-documents.md) if you use it. Use HTTPS in
 production. The endpoint serves only stored PNGs with `image/png` and `nosniff`;
 it does not accept a filesystem path or render arbitrary uploaded SVG/HTML.
 

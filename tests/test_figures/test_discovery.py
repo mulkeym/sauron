@@ -39,7 +39,7 @@ async def test_diagram_discovery_bypasses_llm_and_catalog(monkeypatch, has_acces
     monkeypatch.setattr(query_scope, 'resolve_query_scope', AsyncMock(return_value=scope))
     classifier = AsyncMock(side_effect=AssertionError('No model classification for diagram browsing'))
     monkeypatch.setattr(graph_module, '_classify_node_factory', lambda registry: classifier)
-    monkeypatch.setattr(graph_module, '_lookup_then_structured', AsyncMock(side_effect=AssertionError('No catalog/text lookup')))
+    monkeypatch.setattr(graph_module, '_search_text_and_tables', AsyncMock(side_effect=AssertionError('No catalog/text lookup')))
     monkeypatch.setattr(synthesizer, 'generate', MagicMock(side_effect=AssertionError('No generated answer for a figure list')))
     monkeypatch.setattr(reasoning, 'answer_generation_kwargs', MagicMock(side_effect=AssertionError('No provider capability request')))
     chunk = RetrievedChunk(text='Diagram: branch hub topology', score=.03, metadata=ChunkMetadata(
@@ -215,7 +215,7 @@ async def test_normal_explanations_search_figures_according_to_policy(monkeypatc
     scope = QueryScope(('d1',), 'revision')
     monkeypatch.setattr(query_scope, 'resolve_query_scope', AsyncMock(return_value=scope))
     monkeypatch.setattr(graph_module, '_classify_node_factory', lambda registry: AsyncMock(return_value={'query_type':QueryType.LOOKUP}))
-    monkeypatch.setattr(graph_module, '_lookup_then_structured', AsyncMock(return_value={'retrieved_chunks':[]}))
+    monkeypatch.setattr(graph_module, '_search_text_and_tables', AsyncMock(return_value={'retrieved_chunks':[]}))
     monkeypatch.setattr(graph_sources, 'retrieve_graph_sources', AsyncMock(return_value={}))
     chunk = RetrievedChunk(text='Government SD-WAN architecture', score=.9, metadata=ChunkMetadata(
         doc_id='d1', filename='sdwan.pdf', doc_type='pdf', acl_groups=['team'],

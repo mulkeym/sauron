@@ -243,7 +243,13 @@ async def _best_fitting(question, images):
     """
     if len(images) < 2:
         return images
-    from src.ingestion.embedder import embed_query, embed_texts
+    from src.ingestion.embedder import embed_query, embed_texts, model_family
+    if model_family() != "nomic":  # the margin was measured with its vectors
+        fits = await compare(question, images)
+        if not fits:
+            return images
+        ranked = sorted(zip(fits, images), key=lambda pair: -pair[0])
+        return [image for fit, image in ranked if fit >= ranked[0][0] / 2]
     words = [_own_words(i) for i in images]
     try:
         asked = await asyncio.to_thread(embed_query, question)
@@ -379,6 +385,6 @@ def preview_html(images):
             label += f" (slide {ref['slide']})"
         notices = " ".join(ref.get("render_warnings", []))
         if notices:
-            label += " — " + notices
-        result.append(f'<figure><a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener"><img loading="lazy" style="max-width:100%;max-height:650px" src="{html.escape(url, quote=True)}" alt="{html.escape(label, quote=True)}"></a><figcaption>{html.escape(label)}</figcaption></figure>')
+            label += ". " + notices
+        result.append(f'<figure><a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener"><img loading="lazy" src="{html.escape(url, quote=True)}" alt="{html.escape(label, quote=True)}"></a><figcaption>{html.escape(label)}</figcaption></figure>')
     return "".join(result)

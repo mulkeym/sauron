@@ -117,4 +117,4 @@ def test_playground_uses_personas():
     assert resp.status_code == 200
     assert "Mike" in resp.text
     assert 'value="mike"' in resp.text
-    assert "Custom groups" in resp.text
+    assert "Other groups" in resp.text

@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 
+from src.audit import answers
 from src.citations import page_label
 from src.ingestion.embedder import embed_query
 from src.generation.llm_client import generate
@@ -83,18 +84,32 @@ async def agent_query_streamed(
 ) -> RAGResponse:
     """Answer a question, reporting each step.
 
-    ``typed_question`` is what the person wrote when ``question`` is a rewritten
-    follow-up. Only their own words choose document editions and excuse quotes.
+    A ``conversation`` is used once, to work out what the message asks for. From then on
+    ``question`` is the complete one and ``typed_question`` what the person wrote. Only their
+    own words choose document editions and excuse quotes. ``activity`` is told how the message
+    was understood.
     """
+    from src.agent.followup import Asked, resolve
     from src.generation.llm_client import llm_session
+    from src.retrieval.index_model import require_ready
+    require_ready()
     from src.agent.profiles import active_snapshot
     answer_profile = active_snapshot()
     with llm_session(headers=session_headers, agent_id=agent_id, session_id=session_id):
+        asked = Asked(question, typed_question is not None)
+        if conversation and typed_question is None:
+            typed_question = question
+            asked = await resolve(question, conversation)
+            question = asked.question
+            if activity is not None:
+                activity("understood", {"typed": typed_question, "asked": asked})
+            conversation = [{**m, "content": m["content"][:4000]} for m in conversation]
         result = await _agent_query_streamed_bound(
             question=question, user_groups=user_groups, vector_store=vector_store,
             schema_registry=schema_registry, metadata_store=metadata_store,
             step_callback=step_callback, skip_cache=skip_cache, answer_profile=answer_profile, conversation=conversation,
-            typed_question=typed_question, activity=activity,
+            typed_question=typed_question, stands_alone=asked.stands_alone,
+            chat_note=asked.note(typed_question or question), activity=activity,
         )
 
         from src.figures.service import answer_images
@@ -106,13 +121,14 @@ async def agent_query_streamed(
         if (image_policy(question, answer_profile) and any(c.figure_id for c in result.citations) and not result.images
                 and not every_diagram_question(question)):  # A list of all of them shows none on purpose.
             result.warnings.append("The cited diagram image is unavailable; its indexed description is included in the evidence.")
+        answers.sent(result.citations, result.warnings, result.images)
         return result
 
 
 async def _agent_query_streamed_bound(
     question: str, user_groups: list[str], vector_store, schema_registry,
     metadata_store=None, step_callback=None, skip_cache: bool = False, answer_profile=None, conversation=None,
-    typed_question: str | None = None, activity=None,
+    typed_question: str | None = None, stands_alone: bool = False, chat_note: str = "", activity=None,
 ) -> RAGResponse:
     from src.agent.profiles import active_snapshot
     answer_profile = answer_profile or active_snapshot()
@@ -127,6 +143,7 @@ async def _agent_query_streamed_bound(
     if decision.accepted:
         cached = decision.cached
         citations = [Citation(**c) for c in cached.get("citations", [])]
+        answers.made({"response_kind": "answer"})  # Only complete answers are kept.
         return RAGResponse(answer=cached["answer"], citations=citations,
                            cached=True, cached_query=cached.get("cached_query"), query_type="cache")
 
@@ -138,6 +155,7 @@ async def _agent_query_streamed_bound(
         schema_registry=schema_registry, metadata_store=metadata_store,
         step_callback=step_callback,
         answer_profile=answer_profile, conversation=conversation, typed_question=typed_question,
+        stands_alone=stands_alone, chat_note=chat_note,
         **({"activity": activity} if activity is not None else {}),
     )
 

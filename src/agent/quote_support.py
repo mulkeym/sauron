@@ -6,12 +6,23 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from difflib import SequenceMatcher
+from functools import lru_cache
+
+# The passages of an answer are compared with each of its quotations, so their cleaned-up
+# text is kept. An answer has up to a few hundred of them.
+_remembered = lru_cache(maxsize=1024)
 
 
+# Signs that only look different: a typographic apostrophe, a hyphen that doesn't break, a minus sign.
+_SAME_SIGNS = str.maketrans({"\u2019": "'", "\u2018": "'", "\u2010": "-", "\u2011": "-", "\u2212": "-"})
+
+
+@_remembered
 def normalize_quote(text: str) -> str:
     # PDF extraction may omit spaces or wrap lines. Preserve case, punctuation,
     # negation, numbers and direction; never fuzzy-match a different statement.
-    text = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).replace("\u00ad", "")
+    text = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).replace("\u00ad", "").translate(_SAME_SIGNS)
     # Do not merge separate numeric values ("9 0" must not become "90").
     return re.sub(r"(?<!\d) | (?!\d)", "", text)
 
@@ -145,7 +156,7 @@ def unsupported_quotes(answer, citations, question="", documents=None, filenames
     paragraphs = re.split(r"\n\s*\n", answer)
     for paragraph, ids in zip(paragraphs, _paragraph_sources(paragraphs)):
         for quote, is_code in literal_spans(paragraph):
-            needle = normalize_quote(quote)
+            needle = normalize_quote(quote if is_code else re.sub(r"\n[ \t]*>", "\n", quote))  # a quotation in a Markdown quote
             # Quoting a term from the user's question is not a source quotation.
             if not needle or (not is_code and needle.rstrip(".,;:!?") in normalize_quote(question)):
                 continue
@@ -161,6 +172,7 @@ def unsupported_quotes(answer, citations, question="", documents=None, filenames
     return failures
 
 
+@_remembered
 def _wording(text: str) -> str:
     """Only the words, numbers and signs of a text: no capitals, spaces or ordinary
     punctuation. Whatever separates two numbers stays, and so does a minus sign."""
@@ -246,8 +258,9 @@ def credit_quotations(answer, supplied, question="", documents=None, runs=None):
     words must be whole and exact, and a short value such as "60 seconds" is left out, so
     it can't borrow a passage about something else. Only passages the model was given count,
     from a document its paragraph cites, or the answer when the paragraph cites nothing.
-    Its own citations stay, and so do code and quotations that no passage contains. One
-    that runs over several passages in a row gets all of them.
+    Its own citations stay, and so does all that no passage contains. One that runs over
+    several passages in a row gets all of them. A command gets a citation only if it is long
+    enough to be told from a label and its paragraph cites nothing.
     """
     by_id = {c.evidence_id: c for c in supplied}
     runs = passage_runs(supplied) if runs is None else runs
@@ -263,12 +276,12 @@ def credit_quotations(answer, supplied, question="", documents=None, runs=None):
             return min(pages, default=float("inf"))
 
         def replace(match):
-            quote = match[1]
-            if (quote is None or (_is_label(quote) and re.search(r"\d", quote))
+            quote, is_code = match[1] or match[0][1:-1], match[1] is None
+            if ((is_code and (ids or _is_label(quote))) or (_is_label(quote) and re.search(r"\d", quote))
                     or not unsupported_quotes(match[0] + refs, supplied, question, documents, runs=runs)):
                 return match[0]
             # The comma or full stop before the closing mark is often the answer's own.
-            for exact in dict.fromkeys((quote, quote.rstrip(".,"))):
+            for exact in dict.fromkeys((quote,) if is_code else (quote, quote.rstrip(".,"))):
                 words = r"(?<!\w)" + r"\s*".join(map(re.escape, exact.split())) + r"(?!\w)"
                 sources = [c for c in supplied if c.source_kind == "document" and c.doc_id in {x.doc_id for x in cited}
                            and normalize_quote(exact) in normalize_quote(primary_text(c.snippet))
@@ -286,6 +299,150 @@ def credit_quotations(answer, supplied, question="", documents=None, runs=None):
             return match[0]
         return re.sub(r'`[^`\n]+`|["“]([^"”]+)["”]', replace, text)
     return _change_paragraphs(answer, paragraph)
+
+
+# Words that a quotation may add to the document's own without saying anything else.
+_FILLERS = set("a an the of to and that which this these is are then also please your".split())
+# Words that lead into a quotation. They belong in front of it.
+_LEADS = _FILLERS | set("with by from in on at for as it has have be".split())
+# Words that decide what a sentence says. They may be missing from neither side.
+_DECIDING = re.compile(r"no|not|never|none|nor|neither|without|cannot|\w+n['’]t|only|unless|except|until|before|after|if|when|optional|may|can|must|should")
+_JOINT = re.compile(r"\s*(?:\[\s*(?:\.{3}|…)\s*\]|\.{3,}|…)[\s.]*")
+
+
+def _words(text):
+    """(word, start, end) of each word, without the punctuation around it. Signs before a number stay."""
+    found = []
+    for match in re.finditer(r"\S+", text):
+        word = re.sub(r"[–—]", "-", unicodedata.normalize("NFKC", match[0]).translate(_SAME_SIGNS)).casefold().strip(".,:;?!'\"‘’“”()[]{}*_#|•·")
+        if word:
+            found.append((word, match.start(), match.end()))
+    return found
+
+
+@_remembered
+def _vocabulary(text):
+    return frozenset(word for word, *_ in _words(text))
+
+
+def _harmless(extra, missing, length):
+    """Whether words a quotation adds and lacks are only fillers and other forms of a word."""
+    missing = list(missing)
+    for word in extra:
+        form = next((other for other in missing if other != word and min(len(word), len(other)) > 3 and abs(len(word) - len(other)) <= 2
+                     and not re.search(r"\d", word + other) and (word.startswith(other) or other.startswith(word))), None)
+        if form:
+            missing.remove(form)
+        elif word not in _FILLERS:
+            return False
+    lost = [word for word in missing if word not in _FILLERS]
+    return len(lost) <= max(1, length // 8) and not any(_DECIDING.fullmatch(word) or re.search(r"\d", word) for word in lost)
+
+
+def _closest(written, text):
+    """The part of the original that a quotation repeats with harmless changes, or ""."""
+    quoted = [word for word, *_ in _words(written)]
+    # Without most of its words, no part of the text can repeat the quotation (see below).
+    if len(quoted) < 5 or sum(word in _vocabulary(text) for word in quoted) < .8 * len(quoted):
+        return ""
+    words = _words(text)
+    if len(words) < 5:
+        return ""
+    original = [word for word, *_ in words]
+    blocks = [m for m in SequenceMatcher(None, original, quoted, autojunk=False).get_matching_blocks() if m.size]
+    if not blocks:
+        return ""
+    longest = max(blocks, key=lambda m: m.size)
+    near = [m for m in blocks if abs((m.a - m.b) - (longest.a - longest.b)) <= 3 + len(quoted) // 8]
+    if sum(m.size for m in near) < .8 * len(quoted):
+        return ""
+    first, last = near[0].a, near[-1].a + near[-1].size
+    # A word that was changed at an end isn't between two that match.
+    before, after = near[0].b, len(quoted) - near[-1].b - near[-1].size
+    for start, end in dict.fromkeys(((first, last), (max(0, first - before), last + after))):
+        matched = {i for m in near for i in range(m.a, m.a + m.size)}
+        extra = [word for i, word in enumerate(quoted) if not any(m.b <= i < m.b + m.size for m in near)]
+        missing = [word for i, word in enumerate(original[start:end], start) if i not in matched]
+        if end <= len(words) and _harmless(extra, missing, end - start):
+            return " ".join(text[words[start][1]:words[end - 1][2]].split())
+    return ""
+
+
+def correct_quotations(answer, supplied, question="", documents=None, runs=None):
+    """Put the document's own words back into a quotation that differs from them harmlessly.
+
+    Models join two sentences with "…", add a full stop or drop an article. A quotation has
+    to be exact, so it gets the original words, each joined part its own marks, and the
+    citation of its passage. Another number, a "not", a "must" for a "can" and any word that
+    the document doesn't use are no harmless changes. Nor is a change in code. Only
+    passages the model was given count, from a document its paragraph or answer cites.
+    """
+    runs = passage_runs(supplied) if runs is None else runs
+    by_id = {c.evidence_id: c for c in supplied}
+    singles = [([c.evidence_id], c.doc_id, primary_text(c.snippet)) for c in supplied if c.source_kind == "document" and not c.figure_id]
+    passages = [(*single, normalize_quote(single[2])) for single in singles] + [run for run in runs if len(run[0]) > 1]
+    everywhere = _cited_ids(answer)
+
+    def paragraph(text, ids):
+        refs = "".join(f"[{eid}]" for eid in ids)
+        cited = {by_id[eid].doc_id for eid in ids or everywhere if eid in by_id}
+        candidates = sorted((run for run in passages if run[1] in cited), key=lambda run: (len(set(run[0]) - ids), len(run[0])))
+
+        def original(part):
+            """(words that lead into it, the words of the document, its passages)"""
+            for exact in (part, part.rstrip(".,")):
+                words = r"(?<!\w)" + r"\s*".join(map(re.escape, exact.split())) + r"(?!\w)"
+                for run, _, whole, plain in candidates:
+                    if not _is_label(exact) and normalize_quote(exact) in plain and re.search(words, whole):
+                        return "", exact, run
+            lead, rest = "", part
+            while True:
+                for run, _, whole, _ in candidates:
+                    exact = _closest(rest, whole)
+                    if exact and not re.search(r'["“”`|]|\[E', exact):
+                        return lead, exact, run
+                word, _, rest = rest.lstrip().partition(" ")
+                if word.casefold() not in _LEADS or len(lead.split()) == 2:
+                    return None
+                lead += word + " "
+
+        def replace(match):
+            quote = match[1]
+            if quote is None or not unsupported_quotes(match[0] + refs, supplied, question, documents, runs=runs):
+                return match[0]
+            quote = re.sub(r"\n[ \t]*>", "\n", quote)
+            whole = original(quote)  # The document can have an ellipsis itself.
+            if whole and normalize_quote(whole[1]) == normalize_quote(quote.rstrip(".,")):
+                return match[0]  # It only lacks its citation, see credit_quotations.
+            parts = [whole] if whole else [original(part) for part in _JOINT.split(quote) if part.strip()]
+            if not parts or None in parts:
+                return match[0]
+            added = "".join(f" [{eid}]" for eid in dict.fromkeys(eid for *_, run in parts for eid in run) if eid not in ids)
+            fixed = " … ".join(f"{lead}{match[0][0]}{exact}{match[0][-1]}" for lead, exact, _ in parts) + added
+            return match[0] if unsupported_quotes(fixed + refs, supplied, question, documents, runs=runs) else fixed
+        return re.sub(r'`[^`\n]+`|["“]([^"”]+)["”]', replace, text)
+    return _change_paragraphs(answer, paragraph)
+
+
+QUOTE_LEFT_OUT = "*(quotation left out: not found word for word in the cited passages)*"
+COMMAND_LEFT_OUT = "*(command left out: not found word for word in the cited passages)*"
+
+
+def leave_out(answer, citations, question="", documents=None, filenames=(), runs=None):
+    """The answer with a visible note in place of each quotation and command that fails, how many
+    there were, and how many hold."""
+    count = {True: 0, False: 0}
+
+    def paragraph(text, ids):
+        refs = "".join(f"[{eid}]" for eid in ids)
+
+        def replace(match):
+            fails = bool(unsupported_quotes(match[0] + refs, citations, question, documents, filenames, runs))
+            count[fails] += 1
+            return match[0] if not fails else QUOTE_LEFT_OUT if match[0][0] != "`" else COMMAND_LEFT_OUT
+        return re.sub(r'`[^`\n]+`|["“][^"”]+["”]', replace, text)
+    shown = _change_paragraphs(answer, paragraph)
+    return shown, count[True], count[False]
 
 
 def has_source_quote(answer, question="", citations=None, filenames=()):
@@ -310,18 +467,34 @@ def has_source_quote(answer, question="", citations=None, filenames=()):
     return False
 
 
+def about_directions(state):
+    return bool(re.search(r"\b(?:directions?|upstream|downstream|arrows?)\b|\btwo\s+lines\b", state.get("question", ""), re.I))
+
+
 def needs_quoted_support(state):
     # General troubleshooting can be a cited paraphrase. Literal quotations and
     # commands are still checked independently, whether or not one is required.
     return (state.get("technical_intent") in {"procedure", "command_reference"}
             or (state.get("technical_intent") == "troubleshooting"
                 and bool(re.search(r"\b(?:commands?|syntax|procedure|step[- ]by[- ]step)\b", state.get("question", ""), re.I)))
-            or bool(re.search(r"\b(?:directions?|upstream|downstream|arrows?)\b|\btwo\s+lines\b",
-                              state.get("question", ""), re.I)))
+            or about_directions(state))
+
+
+def _excerpted_files(pack, refs, needles):
+    """The files whose excerpts in a cited knowledge graph contain these quotations, most first."""
+    found = {}
+    for c in pack.citations:
+        if c.evidence_id in refs and c.doc_id == "knowledge-graph":
+            _, *excerpts = re.split(r"(?m)^Source excerpt \[(.*?)\]: ", c.snippet)
+            for name, text in zip(excerpts[::2], excerpts[1::2]):
+                text = normalize_quote(text)
+                found.setdefault(name, set()).update(n for n in needles if n in text)
+    return sorted((name for name in found if found[name]), key=lambda name: -len(found[name]))
 
 
 def retrieve_quote_support(state, pack, failures):
-    """Search at most two already cited, authorized documents (256 rows each).
+    """Search at most two already cited, authorized documents (256 rows each). For a
+    quotation from the knowledge graph that is the document its excerpt is from.
 
     Exact quote matches plus up to six reranked primary spans are new evidence
     for regeneration. Never substitute a citation into the old answer.
@@ -335,13 +508,17 @@ def retrieve_quote_support(state, pack, failures):
     if not groups or not allowed:
         return None
     refs = {eid for f in failures for eid in f["evidence_ids"]}
-    doc_ids = list(dict.fromkeys(c.doc_id for c in pack.citations
-                                if c.evidence_id in refs and c.doc_id in allowed))[:2]
+    needles = [normalize_quote(f["quote"]) for f in failures[:8] if f["quote"]]
+    doc_ids = [c.doc_id for c in pack.citations if c.evidence_id in refs and c.doc_id in allowed]
+    files = _excerpted_files(pack, refs, needles)
     store = get_metadata_store()
 
     async def authorized():
         result = []
-        for doc_id in doc_ids:
+        if files:
+            usable = [d for d in await store.list_documents(groups) if d.doc_id in allowed]
+            doc_ids.extend(d.doc_id for name in files for d in usable if d.filename == name)
+        for doc_id in list(dict.fromkeys(doc_ids))[:2]:
             doc = await store.get_document(doc_id)
             revision = state.get("edition_decisions", {}).get(doc_id, {}).get("source_revision")
             if (doc is not None and revision and doc.content_hash == revision
@@ -359,7 +536,6 @@ def retrieve_quote_support(state, pack, failures):
                           and c.metadata.chunk_size_tier == "medium")
     if not candidates:
         return None
-    needles = [normalize_quote(f["quote"]) for f in failures[:8] if f["quote"]]
     exact = [c for c in candidates if any(n in normalize_quote(primary_text(c.text)) for n in needles)]
     if needles and not exact:
         return None
@@ -372,6 +548,11 @@ def retrieve_quote_support(state, pack, failures):
     for c in selected:
         existing[chunk_key(c)] = c.model_copy(update={"score": priority})
     return {**state, "retrieved_chunks": list(existing.values())}
+
+
+def plain_hyphens_in_code(answer):
+    """Commands are copied. Models write some with a hyphen that no program understands."""
+    return re.sub(r"```[\s\S]*?(?:```|$)|`[^`\n]+`", lambda code: re.sub("[\u2010\u2011]", "-", code[0]), answer)
 
 
 def repair_quotation_punctuation(answer, citations):

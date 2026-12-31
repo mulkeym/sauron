@@ -1,29 +1,18 @@
 {% extends "settings_base.html" %}
-{% block title %}Schema Hints - SAURON{% endblock %}
+{% import "macros.html" as ui %}
+{% block title %}Table hints - Sauron{% endblock %}
 {% block settings_content %}
-<h1>Schema Hints <span style="font-size:0.8rem;color:#888;">(read-only)</span></h1>
-<p class="section-desc">Domain knowledge injected into text-to-SQL: value glossaries (code &rarr; meaning) and column/table notes, grouped by scope.</p>
-
-{% if not groups %}
-<p>No schema hints yet &mdash; they're added by seed scripts (e.g. <code>scripts/seed_military_paygrade_glossary.py</code>).</p>
-{% else %}
+{% call ui.head("Table hints", "What codes and columns in your tables mean. Sauron uses this when it looks something up in a table. The hints can only be read here.") %}{% endcall %}
 {% for g in groups %}
-<div class="settings-section">
-  <h2>{{ g.scope_label }}</h2>
-  {% for h in g.hints %}
-    {% if h.hint_type == "value_glossary" %}
-    <details>
-      <summary>value_glossary &middot; column "{{ h.target_column }}" &middot; {{ h.provenance }} &middot; {{ h.count }} values</summary>
-      <table style="margin:0.5rem 0;">
-        {% for e in h.entries %}<tr><td style="padding-right:1rem;"><code>{{ e.code }}</code></td><td>&rarr; {{ e.meaning }}</td></tr>{% endfor %}
-      </table>
-    </details>
-    {% else %}
-    <p><strong>{{ h.hint_type }}</strong>{% if h.target_column %} &middot; column "{{ h.target_column }}"{% endif %} &middot; {{ h.provenance }}<br>
-       <span style="color:#555;">{{ h.text }}</span></p>
-    {% endif %}
-  {% endfor %}
-</div>
+<section class="part"><h2>{{ g.scope_label }}</h2>
+{% for h in g.hints %}
+  {% if h.hint_type == "value_glossary" %}
+  <details><summary>Column “{{ h.target_column }}”: {{ h.count }} codes</summary><p class="fine">Source: {{ h.provenance }}</p>
+    <table><thead><tr><th>Code</th><th>Meaning</th></tr></thead><tbody>{% for e in h.entries %}<tr><td><code>{{ e.code }}</code></td><td>{{ e.meaning }}</td></tr>{% endfor %}</tbody></table></details>
+  {% else %}
+  <div><h3>{% if h.target_column %}Column “{{ h.target_column }}”{% else %}The whole table{% endif %}</h3><p>{{ h.text }}</p><p class="fine">Source: {{ h.provenance }}</p></div>
+  {% endif %}
 {% endfor %}
-{% endif %}
+</section>
+{% else %}<p class="muted">No hints yet. They are added with scripts, such as <code>scripts/seed_military_paygrade_glossary.py</code>.</p>{% endfor %}
 {% endblock %}

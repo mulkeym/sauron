@@ -1,10 +1,28 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
 
+from src.audit import answers
+
 logger = logging.getLogger(__name__)
+
+# Tools for agents that answer a question. The others look something up.
+ANSWERING_TOOLS = {"ask", "summarize_topic", "compare"}
+_running: set[QueryActivitySpan] = set()
+
+
+def answers_a_question(source: str, tool: str) -> bool:
+    return source != "mcp" or tool in ANSWERING_TOOLS
+
+
+def running_questions() -> list[float]:
+    """For how many seconds each question that is being answered has been going, longest first."""
+    now = time.monotonic()
+    return sorted((now - span.record.started for span in _running if answers_a_question(span.source, span.tool)), reverse=True)
+
 
 SOURCE_LABELS = {
     "mcp": "MCP",
@@ -26,6 +44,7 @@ async def record_query_activity(
     status: str = "ok",
     cache_hit: bool = False,
     error: str = "",
+    record: answers.Record | None = None,
     store=None,
 ) -> None:
     try:
@@ -43,13 +62,16 @@ async def record_query_activity(
             status=status,
             cache_hit=cache_hit,
             error=error,
+            **({"result": record.result, "reason": record.reason, "steps": record.steps, "sources": record.sources,
+                "notes": record.notes, "pictures": record.pictures} if record else {}),
         )
     except Exception as exc:
         logger.warning("Failed to record query activity: %s", exc)
 
 
-@dataclass
+@dataclass(eq=False)
 class QueryActivitySpan:
+    """Follows one question or tool call from start to end, and then records it."""
     source: str
     tool: str
     username: str = ""
@@ -60,16 +82,26 @@ class QueryActivitySpan:
     status: str = "ok"
     error: str = ""
     store: object | None = None
-    _start: float = 0.0
+    record: answers.Record = field(default_factory=answers.Record)
 
     async def __aenter__(self) -> QueryActivitySpan:
-        self._start = time.time()
+        self.record = answers.Record()
+        self._outer = answers._current.set(self.record)
+        _running.add(self)
         return self
 
+    def failed(self, error: BaseException) -> None:
+        self.status, self.error = "error", (str(error) or type(error).__name__)[:200]
+        self.record.failed(error)
+
     async def __aexit__(self, exc_type, exc, tb) -> bool:
-        if exc_type is not None:
-            self.status = "error"
-            self.error = str(exc)[:200]
+        _running.discard(self)
+        answers._current.reset(self._outer)
+        if exc is not None:
+            self.failed(exc)
+        elif self.status == "error" and self.record.result != answers.FAILED:
+            self.record.result, self.record.reason = answers.FAILED, "internal"
+        duration = self.record.close()
         await record_query_activity(
             source=self.source,
             tool=self.tool,
@@ -77,13 +109,26 @@ class QueryActivitySpan:
             user_groups=self.user_groups,
             query_text=self.query_text,
             strategy=self.strategy,
-            duration_seconds=round(time.time() - self._start, 2),
+            duration_seconds=round(duration, 2),
             status=self.status,
             cache_hit=self.cache_hit,
             error=self.error,
+            record=self.record,
             store=self.store,
         )
         return False
+
+
+async def forget_old_questions(store) -> None:
+    """Delete old questions now and every hour, for as long as the server runs."""
+    from src.config import settings
+    while True:
+        try:
+            if gone := await store.forget_questions(settings.question_history_days):
+                logger.info("Deleted %s questions older than %s days", gone, settings.question_history_days)
+        except Exception:
+            logger.warning("Old questions could not be deleted; trying again in an hour", exc_info=True)
+        await asyncio.sleep(3600)
 
 
 def query_activity_span(

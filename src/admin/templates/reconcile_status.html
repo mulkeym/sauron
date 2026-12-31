@@ -1,0 +1,8 @@
+{% set done = status.scanned + status.skipped + status.auto_merged %}
+{% set found = "Joined: " ~ status.auto_merged ~ ". To decide: " ~ status.proposed ~ "." %}
+{% if status.running %}<div class="stack" hx-get="/admin/api/settings/reconcile-status" hx-trigger="every 2s" hx-swap="outerHTML">
+  <p>{{ "Stopping after this pair." if status.stop_requested else "Comparing " ~ status.current_pair|truncate(80) }}</p>
+  <div class="meter"><i style="--share: {{ status.progress_pct }}%"></i></div>
+  <p class="fine">{{ status.progress_pct }}%, {{ "{:,}".format(done) }} of {{ "{:,}".format(status.total_pairs) }} pairs. {{ found }}</p></div>
+{% elif status.done %}<span class="status-ok">{{ "Stopped." if status.stop_requested else "Finished." }} {{ found }}</span>{% if status.proposed %} <a href="/admin/knowledge-graph">Decide</a>{% endif %}
+{% else %}<span class="muted">Not running.</span>{% endif %}

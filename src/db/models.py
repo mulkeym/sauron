@@ -23,11 +23,43 @@ class DocumentRecord(Base):
     source_url: Mapped[str] = mapped_column(String, default="")
     summary: Mapped[str] = mapped_column(String, default="")
     metadata_tags: Mapped[dict] = mapped_column(JSON, default=dict)
+    # src/ingestion/reading.py says what is in it. Empty if it was read before this was kept.
+    reading: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     uploaded_by: Mapped[str] = mapped_column(String, default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
     )
+
+
+class UploadRecord(Base):
+    """A file that was uploaded, or is to be read again, and isn't ready. Gone once it is."""
+    __tablename__ = "uploads"
+    job_id: Mapped[str] = mapped_column(String, primary_key=True)
+    action: Mapped[str] = mapped_column(String)  # add, replace, read again
+    filename: Mapped[str] = mapped_column(String)
+    doc_id: Mapped[str] = mapped_column(String, default="", index=True)  # what is replaced or read again
+    dataset_id: Mapped[int] = mapped_column(default=0, index=True)
+    acl_groups: Mapped[list] = mapped_column(JSON, default=list)
+    follows: Mapped[bool] = mapped_column(default=False)  # its dataset decides about the groups
+    uploaded_by: Mapped[str] = mapped_column(String, default="")
+    size: Mapped[int] = mapped_column(default=0)
+    state: Mapped[str] = mapped_column(String, default="open")  # open, failed, interrupted
+    why: Mapped[str] = mapped_column(String, default="")
+    fix: Mapped[str] = mapped_column(String, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class DocumentActivity(Base):
+    """Who changed which file. Stays when the file is deleted."""
+    __tablename__ = "document_activity"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    who: Mapped[str] = mapped_column(String, default="")
+    action: Mapped[str] = mapped_column(String)  # added, replaced, read again, deleted
+    doc_id: Mapped[str] = mapped_column(String, index=True)
+    filename: Mapped[str] = mapped_column(String, default="")
+    dataset_id: Mapped[int] = mapped_column(default=0)
 
 
 class FigureAssetRecord(Base):
@@ -45,6 +77,15 @@ class FigureLinkRecord(Base):
     expires_at: Mapped[int] = mapped_column(index=True)
 
 
+class PageAccess(Base):
+    """A link to the page "My documents", or a session there. Its token is never kept."""
+    __tablename__ = "page_access"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String, default="")
+    groups: Mapped[list] = mapped_column(JSON, default=list)
+    expires_at: Mapped[int] = mapped_column(index=True)
+
+
 class Dataset(Base):
     __tablename__ = "datasets"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -53,6 +94,7 @@ class Dataset(Base):
     description: Mapped[str] = mapped_column(String, default="")
     owner: Mapped[str] = mapped_column(String, default="admin")
     default_acl_groups: Mapped[list] = mapped_column(JSON, default=list)
+    managing_groups: Mapped[list] = mapped_column(JSON, default=list)  # may change its files, if they can read it too
     allowed_categories: Mapped[list] = mapped_column(JSON, default=list)
     active: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -237,6 +279,13 @@ class QueryActivity(Base):
     status: Mapped[str] = mapped_column(String, default="ok")
     cache_hit: Mapped[bool] = mapped_column(default=False)
     error: Mapped[str] = mapped_column(String, default="")
+    # What became of it (see src/audit/answers.py). Empty for questions from before this was recorded.
+    result: Mapped[str | None] = mapped_column(String)
+    reason: Mapped[str | None] = mapped_column(String)
+    steps: Mapped[dict | None] = mapped_column(JSON)
+    sources: Mapped[list | None] = mapped_column(JSON)
+    notes: Mapped[list | None] = mapped_column(JSON)
+    pictures: Mapped[int | None] = mapped_column()
 
 
 class QueryFeedback(Base):

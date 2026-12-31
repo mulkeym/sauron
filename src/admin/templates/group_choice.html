@@ -1,12 +1,5 @@
-<div class="group-choice">
-    <div class="checkbox-grid">
-        {% for group in group_options %}
-        <label class="checkbox-chip" title="{{ group.name }}"><input type="checkbox" name="groups" value="{{ group.name }}"{% if group.name in chosen %} checked{% endif %}> {{ group.name }}{% if not group.known %} <span class="muted">(not in Sauron's list)</span>{% endif %}</label>
-        {% endfor %}
-    </div>
-    <div style="margin-top:0.6rem;">
-        <input type="text" class="new-group" aria-label="Another group" placeholder="Another group" style="max-width:220px; display:inline-block;" onkeydown="if (event.key === 'Enter') { event.preventDefault(); addGroup(this); }">
-        <button type="button" class="small secondary" onclick="addGroup(this)">Add group</button>
-        <span class="new-group-problem status-err"></span>
-    </div>
+{% set field = field or "groups" %}
+<div class="group-choice stack" data-field="{{ field }}">
+  <div class="chips">{% for group in group_options %}<label class="chip"><input type="checkbox" name="{{ field }}" value="{{ group.name }}"{% if group.name in chosen %} checked{% endif %}><span>{{ group.name }}{% if not group.known %} <span class="muted">(not in Sauron's list)</span>{% endif %}</span></label>{% endfor %}</div>
+  <div class="acts"><input type="text" class="new-group" aria-label="{{ another or 'Another group' }}" placeholder="Another group"><button type="button" class="btn" data-adds-group>Add group</button><span class="new-group-problem status-err"></span></div>
 </div>

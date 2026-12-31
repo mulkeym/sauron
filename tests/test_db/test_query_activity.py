@@ -35,11 +35,11 @@ async def test_list_caps_at_limit(store):
 
 
 @pytest.mark.asyncio
-async def test_truncates_query_text_and_error(store):
+async def test_keeps_the_whole_question_and_shortens_the_error(store):
     row = await store.add_query_activity(
         source="mcp",
         tool="ask",
-        query_text="x" * 600,
+        query_text="x" * 600 + " and which VLAN?",
         status="error",
         error="e" * 300,
         user_groups=["finance", "executives"],
@@ -47,9 +47,15 @@ async def test_truncates_query_text_and_error(store):
         duration_seconds=1.25,
         cache_hit=True,
     )
-    assert len(row.query_text) == 500
+    assert row.query_text.endswith("and which VLAN?")
     assert len(row.error) == 200
     assert row.user_groups == ["finance", "executives"]
     assert row.strategy == "lookup"
     assert row.duration_seconds == 1.25
     assert row.cache_hit is True
+
+
+@pytest.mark.asyncio
+async def test_a_question_that_was_cut_shows_it(store):
+    row = await store.add_query_activity(source="mcp", tool="ask", query_text="x" * 30_000)
+    assert len(row.query_text) < 21_000 and row.query_text.endswith("[…]")

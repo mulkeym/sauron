@@ -188,8 +188,9 @@ def _strip_web_boilerplate(text: str) -> str:
 
 
 def _parse_pdf(path: Path) -> ParsedDocument:
+    from pypdf import PdfReader
+    from pypdf.errors import FileNotDecryptedError
     try:
-        from pypdf import PdfReader
         reader = PdfReader(str(path))
         pages = []
         for number, page in enumerate(reader.pages):
@@ -197,7 +198,10 @@ def _parse_pdf(path: Path) -> ParsedDocument:
             if page_text.strip():
                 pages.append(DocumentBlock("paragraph", len(pages), page_text, page=number))
         text = "\n".join(page.text for page in pages)
-        return ParsedDocument(filename=path.name, doc_type="pdf", text=text, blocks=pages)
+        return ParsedDocument(filename=path.name, doc_type="pdf", text=text, blocks=pages,
+                              metadata={"pages": len(reader.pages)})
+    except FileNotDecryptedError as error:
+        raise ValueError("This PDF is protected with a password.") from error
     except Exception:
         from unstructured.partition.pdf import partition_pdf
         elements = partition_pdf(str(path))
@@ -543,7 +547,8 @@ def _parse_pptx(path: Path) -> ParsedDocument:
             block.figure.following_text = after_context[0].text if after_context else ""
 
     text = render_document_blocks(blocks)
-    return ParsedDocument(filename=path.name, doc_type="pptx", text=text, blocks=blocks)
+    return ParsedDocument(filename=path.name, doc_type="pptx", text=text, blocks=blocks,
+                          metadata={"slides": len(presentation.slides)})
 
 
 def _sniff_workbook_format(path: Path) -> str | None:

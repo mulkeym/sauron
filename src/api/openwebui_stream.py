@@ -14,13 +14,14 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 
-from src.agent.followup import standalone_question
+from src.agent.followup import Asked
 from src.api import openwebui
 from src.api.openwebui_draft import NOTICE, Draft, safe
 from src.api.routes_ingest import get_metadata_store, get_schema_registry, get_vector_store
 from src.config import settings
 from src.generation.llm_client import LLMOutputLimitError, llm_session, stop_model_calls_on_cancel
 from src.generation.rag_chain import agent_query_streamed
+from src.retrieval.services import NotAvailable
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,16 @@ class _Reply:
 
 
 def _count(number: int, thing: str) -> str:
-    return f"{number} {thing}" + ("" if number == 1 else "s")
+    return f"{number:,} {thing}" + ("" if number == 1 else "s")
+
+
+def _understood(typed: str, asked: Asked) -> str:
+    """What a message in a running chat was taken to mean, if that is more than what it says."""
+    if not asked.stands_alone:
+        return "Searching for this message together with your earlier questions.\n\n"
+    return "".join(f"{label}: {text}\n\n" for label, text in (
+        ("Understood as", asked.question if asked.question != typed else ""), ("Form of the answer", asked.form),
+        ("Columns of the earlier table", ", ".join(asked.columns)), ("What you said about your situation", asked.situation)) if text)
 
 
 class _Progress:
@@ -86,15 +96,20 @@ class _Progress:
 
     def lines(self, name: str, detail: dict | None) -> list[str]:
         detail = detail or {}
+        if name == "understood":
+            return self._note(safe(_understood(**detail)))
         if name == "classify.done":
             return [_status("Searching your documents")]
+        if name == "checked":
+            fit = f"{detail['useful']:,} {'fits' if detail['useful'] == 1 else 'fit'} your question"
+            return [_status(f"Checked {_count(detail['checked'], 'passage')}, {fit}")]
         if name == "reading":
             now = time.monotonic()
             if now - self.reading_shown < READING_SECONDS:
                 return []
             self.reading_shown = now
             done = f", {detail['done']} of {detail['total']} parts done" if detail["done"] else ""
-            return [_status("Reading your documents in full" + done)]
+            return [_status("Summarizing what was found" + done)]
         if name == "found":
             names, passages = detail["documents"], _count(detail["passages"], "passage")
             if not names:
@@ -136,13 +151,8 @@ async def _prepare(reply: _Reply, report, *, question, conversation, groups, ide
     async with query_activity_span(source="openai", tool="chat.completions", username=identity.username,
                                    user_groups=list(groups), query_text=question) as span:
         with stop_model_calls_on_cancel():
-            search_question = question
-            if for_open_webui:
-                with llm_session(headers=headers, agent_id=agent_id):
-                    search_question = await standalone_question(question, conversation)
             result = await agent_query_streamed(
-                question=search_question, typed_question=question,
-                conversation=[{**m, "content": m["content"][:4000]} for m in conversation],
+                question=question, conversation=conversation,
                 user_groups=groups, vector_store=get_vector_store(), schema_registry=get_schema_registry(),
                 metadata_store=store, step_callback=report, session_headers=headers, agent_id=agent_id,
                 activity=report if for_open_webui else None,
@@ -199,7 +209,8 @@ async def stream_answer(*, question: str, conversation: list[dict], groups: list
             logger.exception("A streamed answer failed")
             if for_open_webui:
                 yield _status("Couldn't finish the answer", done=True)
-            yield _line({"error": {"message": openwebui.TOO_LONG if isinstance(exc, LLMOutputLimitError) else FAILED}})
+            message = openwebui.TOO_LONG if isinstance(exc, LLMOutputLimitError) else str(exc) if isinstance(exc, NotAvailable) else FAILED
+            yield _line({"error": {"message": message}})
             yield "data: [DONE]\n\n"
             return
         for line in remaining:

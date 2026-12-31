@@ -34,6 +34,7 @@ class RetrievedChunk(BaseModel):
     metadata: ChunkMetadata
     original: str | None = None  # a stored table to show instead of ``text``, the indexed passage about one of its rows
     beside: bool = False         # not found itself, but right before or after a passage that was
+    unsure: bool = False         # among the best matches, but the check found nothing in it for the answer
 
 
 class Citation(BaseModel):

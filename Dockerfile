@@ -10,7 +10,7 @@
 # digest updates those. If the base falls too far behind, new packages stop
 # working with it: the 2026-09 base's OpenSSL 4.0.2 has no SHA-224, which pip
 # needs, and the 2026-12 Python package has no copy of its own.
-ARG WOLFI_IMAGE=cgr.dev/chainguard/wolfi-base@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc
+ARG WOLFI_IMAGE=cgr.dev/chainguard/wolfi-base@sha256:dc17cfca41dcfd5aad6efab3e3c74708112ceef2f53f08fb09c9e5db8cb55127
 
 # Stage 0: native document renderers that Wolfi does not package:
 #   - Inkscape 1.4.x (EMF -> PNG), with the gtkmm-3 C++ binding stack it needs
@@ -615,4 +615,6 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
 USER 65532:65532
 
 ENTRYPOINT ["scripts/entrypoint.sh"]
-CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8080"]
+# Browsers and proxies keep idle connections for up to five minutes. If Sauron closed one first, the
+# next upload, click or question on it would be lost, because a POST isn't sent again.
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8080", "--timeout-keep-alive", "330"]

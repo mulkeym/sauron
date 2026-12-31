@@ -104,6 +104,13 @@ def test_running_out_of_room_is_never_a_finished_answer(server, monkeypatch):
         llm_client.generate("s", "u", max_tokens=settings.llm_max_output_tokens, on_text=lambda text: None)
 
 
+def test_a_simple_step_that_ran_out_of_room_is_not_asked_the_same_again(server):
+    server.scripts.extend([[piece("Step 1. Turn off"), piece(finish="length"), "data: [DONE]"]] * 3)
+    with pytest.raises(llm_client.LLMOutputLimitError):
+        llm_client.generate("s", "u", max_tokens=settings.llm_max_output_tokens, brief=True, on_text=lambda text: None)
+    assert len(server.scripts) == 2
+
+
 def test_an_error_in_the_middle_is_an_error(server):
     server.scripts.append([piece("Half"), {"error": {"message": "overloaded"}}])
     with pytest.raises(RuntimeError):

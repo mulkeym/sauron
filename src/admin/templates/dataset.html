@@ -1,93 +1,52 @@
 {% extends "base.html" %}
-{% block title %}{{ dataset.name }} - SAURON{% endblock %}
+{% import "macros.html" as ui %}
+{% block title %}{{ dataset.name }} - Sauron{% endblock %}
 {% block content %}
-<p style="margin-bottom:0.5rem;"><a class="text-link" href="/admin/datasets">← All datasets</a></p>
-<h1>{{ dataset.name }} <span class="badge {{ 'on' if dataset.active else 'off' }}">{{ "On" if dataset.active else "Off" }}</span></h1>
-{% if done %}<p class="upload-result upload-ok" role="status">{{ done }}</p>{% endif %}
-
-<div class="settings-section">
-    <h2>Settings</h2>
-    <form id="dataset-form" hx-post="/admin/api/datasets/{{ dataset.id }}" hx-swap="none" hx-disinherit="*" hx-disabled-elt="find button[type=submit]" autocomplete="off">
-        <input type="hidden" name="seen" value="{{ version }}">
-        <div class="form-row">
-            <div class="form-group">
-                <label for="name">Name</label>
-                <input type="text" id="name" name="name" value="{{ dataset.name }}" required>
-            </div>
-            <div class="form-group">
-                <label for="description">Description</label>
-                <input type="text" id="description" name="description" value="{{ dataset.description }}">
-            </div>
-        </div>
-        <div class="form-group">
-            <label class="switch-row"><input type="checkbox" name="active" value="on"{% if dataset.active %} checked{% endif %}> <span><strong>On.</strong> Answers can use these documents.</span></label>
-        </div>
-        <div class="form-group">
-            <strong>Who can use it</strong>
-            <p class="muted">People in any of these groups get answers from this dataset. This covers its documents, the tables in them, and documents you add later.</p>
-            {% include "group_choice.html" %}
-        </div>
-        {% if own %}
-        <div class="form-group">
-            <label class="switch-row"><input type="checkbox" name="include_own" value="on"> <span>Also use these groups for the {{ own | length }} document{{ "" if own | length == 1 else "s" }} that {{ "has its" if own | length == 1 else "have their" }} own.</span></label>
-        </div>
-        {% endif %}
-        <div id="effect" class="effect-box" aria-live="polite" hx-post="/admin/api/datasets/{{ dataset.id }}/preview" hx-trigger="change from:#dataset-form" hx-include="#dataset-form" hx-sync="this:replace">
-            {% include "dataset_effect.html" %}
-        </div>
-        <button type="submit">Save</button> <span class="htmx-indicator">Saving...</span>
-        <p id="dataset-error" class="status-err" role="alert"></p>
-    </form>
-</div>
-
-<h2 style="margin:2rem 0 1rem;">Documents ({{ documents | length }})</h2>
+<a class="back" href="/admin/datasets">All datasets</a>
+<div class="head"><div><h1>{{ dataset.name }} {{ ui.badge(dataset.active) }}</h1>{% if dataset.description %}<p>{{ dataset.description }}</p>{% endif %}</div>
+  <div class="end"><button type="button" class="btn main" data-opens="upload" aria-expanded="{{ 'false' if documents else 'true' }}">{{ ui.icon("up") }}Upload files</button></div></div>
+{% if done %}<p class="note plain gap-after" role="status">{{ done }}</p>{% endif %}
+<section class="part" id="upload"{% if documents %} hidden{% endif %}><h2>Upload files</h2>
+  {% if not chosen %}<p class="note">Choose who can use this dataset first. Until then, a new document only gets the groups of its category, if it has any.</p>
+  {% else %}<p>The groups below can use them as soon as they are read. Large files take a few minutes.</p>{% endif %}
+  <form class="stack" hx-post="/admin/api/documents/upload" hx-target="#upload-status" hx-encoding="multipart/form-data">
+    <input type="hidden" name="dataset_id" value="{{ dataset.id }}"><input type="hidden" name="auto_categorize" value="true"><input type="hidden" name="build_graph" value="true">
+    {% include "upload_fields.html" %}
+    <div class="acts gap"><button type="submit" class="btn main">Upload</button><span class="htmx-indicator" role="status">Uploading…</span></div><p class="status-err" role="alert"></p></form>
+  <div id="upload-status" role="status"></div>
+</section>
+<section class="part"><h2>Documents</h2>
 <div id="read-again-status" class="sticky-status" aria-live="polite"></div>
 {% if documents %}
-<table>
-    <thead><tr><th>Document</th><th>Who can use it</th><th>Tables</th><th>Added</th><th>Actions</th></tr></thead>
-    {% for doc in documents %}
-    {% set own_tables = tables.get(doc.doc_id, []) %}
-    <tbody id="document-{{ doc.doc_id }}">
-        <tr>
-            <td>{{ doc.filename }}</td>
-            <td>{% if doc.own_groups %}<span class="badge own">Own groups</span> {{ doc.acl_groups | join(", ") or "nobody" }}{% elif doc.acl_groups and not chosen %}{{ doc.acl_groups | join(", ") }}, until you choose who can use the dataset{% else %}Same as dataset{% endif %}</td>
-            <td>{{ own_tables | length }} table{{ "" if own_tables | length == 1 else "s" }}</td>
-            <td>{{ doc.created_at.strftime('%Y-%m-%d') if doc.created_at else '—' }}</td>
-            <td>
-                <button class="small" hx-get="/admin/api/documents/{{ doc.doc_id }}/access" hx-target="next .document-editor > td">Access</button>
-                <button class="small" hx-get="/admin/api/documents/{{ doc.doc_id }}/move" hx-target="next .document-editor > td">Move</button>
-                {% include "read_again_button.html" %}
-                <button class="danger small" hx-delete="/admin/api/documents/{{ doc.doc_id }}" hx-confirm="Delete {{ doc.filename }}? This also deletes its {{ own_tables | length }} table{{ '' if own_tables | length == 1 else 's' }}, and can't be undone." hx-target="closest tbody" hx-swap="outerHTML">Delete</button>
-                <p class="status-err" role="alert"></p>
-            </td>
-        </tr>
-        <tr class="document-editor"><td colspan="5"></td></tr>
-    </tbody>
-    {% endfor %}
-</table>
-{% else %}
-<p>No documents yet.</p>
-{% endif %}
-
-<div class="settings-section" style="margin-top:2rem;">
-    <h2>Add documents</h2>
-    {% if not chosen %}
-    <p class="status-err">Choose who can use this dataset first. Until then, a new document only gets the groups of its category, if it has any.</p>
-    {% else %}
-    <p class="section-desc">They can be used by the groups above as soon as they're loaded. Large files take a few minutes.</p>
-    {% endif %}
-    <form hx-post="/admin/api/documents/upload" hx-target="#upload-status" hx-encoding="multipart/form-data">
-        <input type="hidden" name="dataset_id" value="{{ dataset.id }}">
-        <input type="hidden" name="auto_categorize" value="true">
-        <input type="hidden" name="build_graph" value="true">
-        <div class="form-group">
-            <label for="files">Files</label>
-            <input type="file" id="files" name="files" multiple required accept=".emf,.vsdx,.pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.conf,.cfg,.ini,.yaml,.yml,.json,.xml,.log,.sh,.html,.htm">
-        </div>
-        <button type="submit">Upload</button> <span class="htmx-indicator">Uploading...</span>
-        <p class="status-err" role="alert"></p>
-    </form>
-    <div id="upload-status" style="margin-top:1rem;"></div>
-</div>
+<div class="scroll"><table><thead><tr><th>Name</th><th>Who can use it</th><th>Tables</th><th>Added</th><th><span class="hide">Actions</span></th></tr></thead>
+{% for doc in documents %}
+{% set own_tables = tables.get(doc.doc_id, []) %}
+<tbody id="document-{{ doc.doc_id }}" class="plain"><tr><td class="t">{{ doc.filename }}</td>
+  <td>{% if doc.own_groups %}Own groups: {{ doc.acl_groups|join(", ") or "nobody" }}{% elif doc.acl_groups and not chosen %}{{ doc.acl_groups|join(", ") }}, until you choose who can use the dataset{% else %}Same as dataset{% endif %}</td>
+  <td class="nowrap">{% if own_tables %}{{ own_tables|length }} table{{ "" if own_tables|length == 1 else "s" }}{% else %}None{% endif %}</td>
+  <td class="nowrap">{{ ui.when(doc.created_at, "date") }}</td>
+  <td><div class="acts end"><button type="button" class="btn small quiet" hx-get="/admin/api/documents/{{ doc.doc_id }}/access" hx-target="next .document-editor > td">Access</button>
+    <button type="button" class="btn small quiet" hx-get="/admin/api/documents/{{ doc.doc_id }}/move" hx-target="next .document-editor > td">Move</button>
+    {% include "read_again_button.html" %}
+    <button type="button" class="btn small quiet bad" hx-delete="/admin/api/documents/{{ doc.doc_id }}" hx-confirm="Delete “{{ doc.filename }}”?{% if own_tables %} This also deletes its {{ own_tables|length }} table{{ '' if own_tables|length == 1 else 's' }}.{% endif %} It can't be undone." data-yes="Delete" hx-target="closest tbody" hx-swap="outerHTML">Delete</button></div>
+    <p class="status-err" role="alert"></p></td></tr>
+  <tr class="document-editor"><td colspan="5"></td></tr></tbody>
+{% endfor %}</table></div>
+{% else %}<p class="muted">No documents yet.</p>{% endif %}
+</section>
+<section class="part"><h2>Settings</h2>
+  <form id="dataset-form" hx-post="/admin/api/datasets/{{ dataset.id }}" hx-swap="none" hx-disinherit="*" hx-disabled-elt="find button[type=submit]" autocomplete="off">
+    <input type="hidden" name="seen" value="{{ version }}">
+    <div class="set"><label for="name">Name</label><input type="text" id="name" name="name" value="{{ dataset.name }}" required></div>
+    <div class="set"><label for="description">Description</label><input type="text" id="description" name="description" value="{{ dataset.description }}"></div>
+    <div class="set"><b>In answers</b><p class="help">Turned off, its documents are left out of every answer. Nothing is deleted.</p><label class="tick"><input type="checkbox" name="active" value="on"{% if dataset.active %} checked{% endif %}><span>Answers can use these documents</span></label></div>
+    <div class="set"><b>Who can use it</b><p class="help">People in any of these groups get answers from this dataset. This covers its documents, the tables in them, and documents you add later.</p>{% include "group_choice.html" %}</div>
+    <div class="set"><b>Managed by</b><p class="help">People in any of these groups who can also use the dataset may add, replace and delete its documents from Open WebUI. Leave it empty to keep that to administrators.
+      {% if my_documents.on %}Their page is <a href="{{ my_documents.url }}" target="_blank" rel="noopener">{{ my_documents.url }}</a> (<a href="{{ my_documents.settings_url }}">settings</a>).{% else %}Their page, My documents, is off. <a href="{{ my_documents.settings_url }}">Turn it on</a>{% endif %}</p>
+      {% with field = "managing", chosen = managing, another = "Another managing group" %}{% include "group_choice.html" %}{% endwith %}</div>
+    {% if own %}<div class="set"><b>Documents with own groups</b><p class="help">{{ own|length }} document{{ " has its" if own|length == 1 else "s have their" }} own.</p><label class="tick"><input type="checkbox" name="include_own" value="on"><span>Use the groups above for {{ "it" if own|length == 1 else "them" }} too</span></label></div>{% endif %}
+    <div id="effect" class="effect-box" aria-live="polite" hx-post="/admin/api/datasets/{{ dataset.id }}/preview" hx-trigger="change from:#dataset-form" hx-include="#dataset-form" hx-sync="this:replace">{% include "dataset_effect.html" %}</div>
+    <div class="savebar"><button type="submit" class="btn main">Save changes</button><span class="htmx-indicator">Saving…</span><p id="dataset-error" data-shows-errors class="status-err" role="alert"></p></div></form>
+</section>
 {% include "dataset_script.html" %}
 {% endblock %}

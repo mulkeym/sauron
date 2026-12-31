@@ -77,6 +77,31 @@ def test_quote_retrieval_checks_current_acl_dataset_and_revision(monkeypatch):
     assert retrieve_quote_support({**state, 'allowed_doc_ids': []}, p, failures) is None
 
 
+@pytest.mark.parametrize('changes, found', [
+    ({}, True), ({'allowed_doc_ids': ['other']}, False), ({'user_groups': ['strangers']}, False), ({'dataset_id': 2}, False),
+])
+def test_a_quotation_from_the_knowledge_graph_is_looked_up_in_its_document(monkeypatch, changes, found):
+    from src.api import routes_ingest
+    graph = Citation(evidence_id='Egraph', doc_id='knowledge-graph', filename='knowledge_graph', doc_type='graph', chunk_index=0, relevance=.5, source_kind='derived',
+                     snippet='Knowledge Graph Context:\nDerived graph relationship [map.pdf]: READY: A status.\nSource excerpt [other.pdf]: Nothing.\n'
+                             'Source excerpt [guide.pdf]: Before that,\n' + citation().snippet)
+    docs = [SimpleNamespace(doc_id=i, filename=f'{n}.pdf', content_hash='saved', acl_groups=['team'], dataset_id=1)
+            for i, n in (('doc', 'guide'), ('other', 'other'), ('map', 'map'))]
+    async def usable(groups=None):
+        return [d for d in docs if set(groups) & set(d.acl_groups)]
+    store = SimpleNamespace(get_document=AsyncMock(side_effect=lambda i: next(d for d in docs if d.doc_id == i)), list_documents=usable)
+    vs = MagicMock()
+    vs.read_document_page.return_value = ([RetrievedChunk(text=citation().snippet, score=.5, metadata=ChunkMetadata(
+        doc_id='doc', filename='guide.pdf', doc_type='pdf', chunk_index=1, start_char=0, acl_groups=['team']))], False)
+    monkeypatch.setattr(routes_ingest, 'get_metadata_store', lambda: store)
+    monkeypatch.setattr(routes_ingest, 'get_vector_store', lambda: vs)
+    state = {'question': 'when to restore?', 'user_groups': ['team'], 'allowed_doc_ids': ['doc', 'other', 'map'], 'dataset_id': 1,
+             'edition_decisions': {i: {'source_revision': 'saved'} for i in ('doc', 'other', 'map')}, **changes}
+    repaired = retrieve_quote_support(state, EvidencePack(citations=[graph]), [{'quote': 'not READY within 90 seconds', 'evidence_ids': ['Egraph']}])
+    assert [c.args[0] for c in vs.read_document_page.call_args_list] == (['doc'] if found else [])
+    assert bool(repaired) == found and (not found or repaired['retrieved_chunks'][0].metadata.doc_id == 'doc')
+
+
 def test_quote_repair_regenerates_against_new_evidence_never_relabels_old_answer(monkeypatch):
     from src.agent import synthesizer, quote_support
     state = {'question': 'when to restore?', 'answer_profile': snapshot('test', 1, AnswerProfile(name='test'))}
@@ -192,7 +217,7 @@ def test_an_exact_quotation_keeps_its_quotation_marks():
     'The level is "5 DBM" [Etext].',                                # lost its minus sign
     'Traffic goes "Jade-B to Jade-A" [Etext].',                     # the other direction
     'It says "always trust, never verify" [Etext].',                # another meaning
-    'It says "every branch must use two tunnels" [Etext].',         # a sentence from a passage it doesn't cite
+    'It says "every branch must use two tunnels" [Etext].',         # a sentence from a document it doesn't cite
     'Run `Show System Status` [Etext].',                            # a command must match exactly
     'It is on "page 6" [Etext].',                                   # no source is from that page
     'It says "a summary of another file" [Etext].',                 # the summary of a file it doesn't cite
@@ -202,7 +227,14 @@ def test_other_words_numbers_directions_and_commands_are_still_rejected(answer):
     source = citation(text='Never trust, always verify. Wait 90 seconds. Jade-A to Jade-B is -5 dBm. Run show system status.')
     source.page = 5
     other = citation('Eother', 'Document: other.pdf\nSummary: A summary of another file.\n\nEvery branch must use two tunnels.')
+    other.doc_id = 'doc-2'
     assert plain(answer, source, other)['validation_reason'] == 'unsupported_quote'
+
+
+def test_a_sentence_from_another_passage_of_the_document_gets_its_words_and_citation():
+    source, other = citation(text='Never trust, always verify.'), citation('Eother', 'Every branch must use two tunnels.')
+    assert plain('It says "every branch must use two tunnels" [Etext].', source, other)['answer'] == (
+        'It says "Every branch must use two tunnels." [Eother] [Etext].')
 
 
 def test_the_name_of_a_cited_picture_is_not_a_quotation():
@@ -442,3 +474,199 @@ def test_a_line_is_not_a_title_because_a_passage_starts_within_the_one_before_it
     assert plain(f'They are {quote} [E4].', *cut(text), other)['validation_reason'] == 'unsupported_quote'
     whole = quote.replace('because the', 'because the people who usually do this on the')
     assert plain(f'They are {whole} [E4].', *cut(text), other)['response_kind'] == 'answer'
+
+
+BACKUP = ('Note\nFrom release 4.2, the nightly backup of the site controller stops when disk usage exceeds the designated limit. '
+          'When that happens, free some space first. The administrator can ensure that usage at /srv/data/ remains below 80%.\n'
+          '• Click Create Archive.\n• (Optional) Enter a comment for the archive\nDo not restart the controller while an archive is created.')
+
+
+@pytest.mark.parametrize('written, shown', [
+    # Two sentences joined
+    ('From release 4.2, the nightly backup of the site controller stops… The administrator can ensure that usage at /srv/data/ remains below 80%',
+     '"From release 4.2, the nightly backup of the site controller stops" … "The administrator can ensure that usage at /srv/data/ remains below 80%"'),
+    ('the nightly backup of the site controller stops ... [...] free some space first.',
+     '"the nightly backup of the site controller stops" … "free some space first."'),
+    # A full stop or an article that the document doesn't have, one it does, and another form of a word
+    ('(Optional) Enter a comment for the archive. Do not restart the controller while an archive is created.',
+     '"(Optional) Enter a comment for the archive Do not restart the controller while an archive is created."'),
+    ('the nightly backup of the site controller stops when the disk usage exceeds the designated limits',
+     '"the nightly backup of the site controller stops when disk usage exceeds the designated limit."'),
+    ('nightly backup of site controller stops when disk usage exceeds designated limit',
+     '"nightly backup of the site controller stops when disk usage exceeds the designated limit."'),
+])
+def test_a_quotation_with_harmless_changes_gets_the_words_of_the_document(written, shown):
+    result = plain(f'Before you start: "{written}" [Etext]', citation(text=BACKUP), require_quotes=True)
+    assert result['answer'] == f'Before you start: {shown} [Etext]' and not result['warnings']
+
+
+@pytest.mark.parametrize('written', [
+    'the nightly backup of the site controller stops when disk usage exceeds 70% of the designated limit',   # adds a number
+    'From release 4.3, the nightly backup of the site controller stops when disk usage exceeds the limit',    # another number
+    'Do restart the controller while an archive is created.',                                                 # lost its "not"
+    'the nightly backup of the site controller never stops when disk usage exceeds the designated limit',     # adds a "never"
+    'the nightly backup of the site controller starts when disk usage exceeds the designated limit',          # another word
+    'The administrator must ensure that usage at /srv/data/ remains below 80%',                               # "can" became "must"
+    'From release 4.2, the nightly backup of the site controller stops… The administrator can ensure that usage at /srv/data/ remains below 90%',  # one part is wrong
+    'backup of the controller',                                                                               # too short to tell
+    'the controller site of backup nightly the stops usage disk when',                                        # another order
+    'From release 4.2, the nightly backup of the controller site stops when disk usage exceeds the designated limit', # two words swapped
+])
+def test_a_quotation_that_says_something_else_is_not_corrected(written):
+    assert plain(f'It says "{written}" [Etext].', citation(text=BACKUP), require_quotes=True)['validation_reason'] == 'unsupported_quote'
+
+
+def test_the_corrected_quotation_names_its_passage_and_stays_in_its_document():
+    source, other = citation('Ebackup', BACKUP), citation('Eother', 'Something else.')
+    written = 'nightly backup of site controller stops when disk usage exceeds designated limit'
+    assert '[Ebackup]' in plain(f'It says "{written}" [Eother].', source, other)['answer']
+    other.doc_id, other.filename = 'doc-2', 'other.pdf'
+    assert plain(f'It says "{written}" [Eother].', source, other)['validation_reason'] == 'unsupported_quote'
+
+
+def test_commands_are_never_corrected():
+    source = citation(text='Run show the system status of all devices in the site to check it.')
+    answer = 'Run `show system status of all devices in site` [Etext].'
+    assert plain(answer, source)['validation_reason'] == 'unsupported_quote'
+
+
+GOOD = ('To create an archive, open the controller and check the space first. "Click Create Archive." [E1] Then wait until the '
+        'archive is listed. Keep the archive on another machine, because the controller only keeps the last ones [E1].')
+
+
+def twice(monkeypatch, *drafts, intent='procedure', question='How do I create an archive?'):
+    from src.agent import synthesizer, quote_support
+    state = {'question': question, 'technical_intent': intent, 'answer_profile': snapshot('test', 1, AnswerProfile(name='test'))}
+    pack = EvidencePack(context='source', citations=[citation(text=BACKUP)], aliases={'E1': 'Etext'})
+    monkeypatch.setattr(synthesizer, 'build_evidence_pack', lambda _: pack)
+    monkeypatch.setattr(quote_support, 'retrieve_quote_support', lambda *args: None)
+    generator = MagicMock(side_effect=['SAURON_STATUS: answer\n' + draft for draft in drafts])
+    monkeypatch.setattr(synthesizer, 'generate', generator)
+    result = synthesize_answer(state)
+    return result, generator.call_count
+
+
+def test_a_harmless_change_needs_no_second_try(monkeypatch):
+    result, tries = twice(monkeypatch, GOOD.replace('Click Create Archive.', 'the nightly backup of site controller stops when disk usage exceeds the designated limit'))
+    assert tries == 1 and result['response_kind'] == 'answer'
+    assert '"the nightly backup of the site controller stops when disk usage exceeds the designated limit."' in result['answer']
+
+
+def test_only_the_quotation_that_fails_twice_is_left_out(monkeypatch):
+    wrong = ' Afterwards "restart the controller at once" [E1].'
+    result, tries = twice(monkeypatch, GOOD + wrong, GOOD + wrong)
+    assert tries == 2 and result['response_kind'] == 'answer' and result['citations']
+    assert 'restart the controller' not in result['answer'] and '"Click Create Archive."' in result['answer']
+    assert 'Afterwards *(quotation left out: not found word for word in the cited passages)* [Etext].' in result['answer']
+    assert result['warnings'] == ['1 quotation or command was left out of this answer, because it was not found word for word in the passages cited there. '
+                                  'The place is marked. Check the source next to it.']
+
+
+def test_a_command_that_is_not_in_the_documents_is_left_out_too(monkeypatch):
+    wrong = ' Then run `erase archive all` [E1] and `reload now` [E1].'
+    result, _ = twice(monkeypatch, GOOD + wrong, GOOD + wrong)
+    assert 'erase' not in result['answer'] and 'reload' not in result['answer']
+    assert result['answer'].count('*(command left out: not found word for word in the cited passages)*') == 2
+    assert result['warnings'][0].startswith('2 quotations or commands were left out')
+
+
+def test_the_try_that_loses_less_is_shown(monkeypatch):
+    one, two = ' Then run `erase one` [E1].', ' Then run `erase one` [E1] and `erase two` [E1].'
+    first, _ = twice(monkeypatch, 'First try. ' + GOOD + one, 'Second try. ' + GOOD + two)
+    assert first['answer'].startswith('First try.') and first['warnings'][0].startswith('1 ')
+    same, _ = twice(monkeypatch, 'First try. ' + GOOD + one, 'Second try. ' + GOOD + one)
+    assert same['answer'].startswith('Second try.')
+
+
+@pytest.mark.parametrize('draft', [
+    'Run `erase all` [E1].',                                                                          # nothing would be left
+    GOOD.replace('"Click Create Archive."', '"Press the red button"'),                                 # no exact quotation is left
+    GOOD + ' Use `a1` [E1], `a2` [E1], `a3` [E1] and `a4` [E1].',                                      # most of it is made up
+])
+def test_an_answer_that_does_not_hold_is_still_refused(monkeypatch, draft):
+    result, tries = twice(monkeypatch, draft, draft)
+    assert tries == 2 and result['response_kind'] == 'insufficient_evidence' and not result['citations']
+    assert 'guide.pdf' in result['answer']  # where to look
+
+
+@pytest.mark.parametrize('draft', ['The archive is made with `erase archive all` [E1].',
+                                   'The archive is made with `erase archive all` [E1] and `reload now` [E1].'])
+def test_an_answer_of_gaps_is_no_answer(monkeypatch, draft):
+    assert twice(monkeypatch, draft, draft, intent='', question='What is an archive?')[0]['response_kind'] == 'insufficient_evidence'
+
+
+def test_a_question_about_directions_is_never_answered_with_a_gap(monkeypatch):
+    draft = GOOD + ' Traffic flows "from the controller to the archive" [E1].'
+    assert twice(monkeypatch, draft, draft, intent='', question='In which direction does traffic flow?')[0]['response_kind'] == 'insufficient_evidence'
+
+
+def test_the_reason_for_a_refusal_is_the_real_one(monkeypatch):
+    result, _ = twice(monkeypatch, *['Open the controller and create an archive there [E1].'] * 2)
+    assert 'without a quotation' in result['answer'] and 'could not verify' not in result['answer']
+
+
+def test_a_left_out_place_in_a_list_or_table_keeps_the_layout(monkeypatch):
+    draft = GOOD + '\n\n| Step | Command |\n|---|---|\n| Check | `erase archive all` [E1] |\n\n1. Run `reload now` [E1].\n2. Wait [E1].'
+    result, _ = twice(monkeypatch, draft, draft)
+    assert '| Check | *(command left out: not found word for word in the cited passages)* [Etext] |' in result['answer']
+    assert '1. Run *(command left out: not found word for word in the cited passages)* [Etext].\n2. Wait [Etext].' in result['answer']
+
+
+STEPS = ('The router’s speed test uses the SD-WAN control plane.\n1. From the menu, choose Tools > Operational Commands.\n'
+         '2. Do one of the following:\n• For one device, click ... adjacent to the device.\n'
+         'This file has a name similar to host-20210602.tar.gz, where the numeric field is the date.\nRun show control connections detail to check it.')
+
+
+@pytest.mark.parametrize('answer', [
+    'It says "The router\'s speed test uses the SD-WAN control plane." [Etext]',                          # another apostrophe
+    'It says "The router’s speed test uses the SD\u2011WAN control plane." [Etext]',                     # another hyphen
+    '> "1. From the menu, choose Tools > Operational Commands.\n> 2. Do one of the following:\n> • For one device, click ... adjacent to the device." [Etext]',
+])
+def test_signs_that_only_look_different_are_no_difference(answer):
+    assert plain(answer, citation(text=STEPS), require_quotes=True)['answer'] == answer
+
+
+def test_an_ellipsis_of_the_document_does_not_split_the_quotation():
+    answer = 'Then "For one device click ... adjacent to the device" [Etext].'
+    assert plain(answer, citation(text=STEPS))['answer'] == 'Then "For one device, click ... adjacent to the device." [Etext].'
+
+
+def test_a_word_that_leads_into_the_quotation_moves_out_of_it():
+    answer = 'You get a file "with a name similar to host-20210602.tar.gz, where the numeric field is the date" [Etext].'
+    assert plain(answer, citation(text=STEPS), require_quotes=True)['answer'] == (
+        'You get a file with "a name similar to host-20210602.tar.gz, where the numeric field is the date." [Etext].')
+    never = answer.replace('"with', '"never')
+    assert plain(never, citation(text=STEPS), require_quotes=True)['validation_reason'] == 'unsupported_quote'
+
+
+def test_a_command_without_a_source_gets_the_passage_it_is_in():
+    source, start = citation(text=STEPS), 'The control plane is described [Etext].\n\n'
+    result = plain(start + 'Run `show control connections detail` first.', source, citation('Eother', 'Other text.'), require_quotes=True)
+    assert result['answer'] == start + 'Run `show control connections detail` [Etext] first.'
+    for other in ('show control', 'show control connections all', 'Show control connections detail', 'show control connections detai'):
+        assert plain(start + f'Run `{other}` first.', source, require_quotes=True)['validation_reason'] == 'unsupported_quote', other
+
+
+def test_a_command_can_be_copied():
+    source = citation(text='Run show control-connections --all to check it.')
+    answer = 'Run `show control\u2011connections --all` [Etext].\n\n```\nshow control\u2010connections --all\n```'
+    assert plain(answer, source, require_quotes=True)['answer'] == answer.replace('\u2011', '-').replace('\u2010', '-')
+
+
+def test_a_long_answer_does_not_clean_up_every_passage_for_every_quotation(monkeypatch):
+    """An overview with 60 quotations from 200,000 characters took minutes to check."""
+    import types
+    import unicodedata
+    from src.agent import quote_support
+    cleaned = []
+    monkeypatch.setattr(quote_support, "unicodedata", types.SimpleNamespace(
+        normalize=lambda form, text: cleaned.append(len(text)) or unicodedata.normalize(form, text)))
+    supplied = [Citation(doc_id="guide", filename="guide.pdf", doc_type="pdf", relevance=1, chunk_index=i, chunk_size_tier="large",
+                         source_kind="document", evidence_id=f"E{i}", snippet=f"Passage {i} of the run. " + f"Site {i} has an uplink of {i} Gbps today. " * 40)
+                for i in range(20)]
+    answer = "\n\n".join(f'- "Site {i} has one uplink of {i} Gbps today and nothing else" [E{i}]' for i in range(20))
+    quote_support.correct_quotations(answer, supplied)
+    quote_support.drop_quotation_marks(answer, supplied, supplied)
+    quote_support.credit_quotations(answer, supplied)
+    size = sum(len(c.snippet) for c in supplied)
+    assert sum(cleaned) < 60 * size, f"{sum(cleaned) / size:.0f} times the text of all passages"

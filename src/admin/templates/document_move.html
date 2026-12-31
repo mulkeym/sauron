@@ -1,13 +1,8 @@
-<form id="move-{{ doc.doc_id }}" hx-post="/admin/api/documents/{{ doc.doc_id }}/move" hx-swap="none" hx-disinherit="*" autocomplete="off">
-    <label>Move <strong>{{ doc.filename }}</strong> to
-        <select name="dataset_id">
-            {% for dataset in datasets %}<option value="{{ dataset.id }}">{{ dataset.name }}{% if not dataset.active %} (off){% endif %}</option>{% endfor %}
-            <option value="0">No dataset</option>
-        </select>
-    </label>
-    <label class="choice"><input type="checkbox" name="keep" value="on"{% if doc.own_groups %} checked{% endif %}> Keep the groups it has now ({{ doc.acl_groups | join(", ") or "nobody" }})</label>
-    <div class="effect-box" hx-post="/admin/api/documents/{{ doc.doc_id }}/move/preview" hx-trigger="load, change from:#move-{{ doc.doc_id }}" hx-include="#move-{{ doc.doc_id }}" hx-sync="this:replace" aria-live="polite"></div>
-    <button type="submit" class="small">Move</button>
-    <button type="button" class="small secondary" onclick="this.closest('td').replaceChildren()">Cancel</button>
-    <p class="status-err" role="alert"></p>
+<form class="stack" id="move-{{ doc.doc_id }}" hx-post="/admin/api/documents/{{ doc.doc_id }}/move" hx-swap="none" hx-disinherit="*" autocomplete="off">
+  <h3>Move {{ doc.filename }}</h3>
+  <div class="f"><label for="move-to-{{ doc.doc_id }}">To</label><select id="move-to-{{ doc.doc_id }}" name="dataset_id" class="short">{% for dataset in datasets %}<option value="{{ dataset.id }}">{{ dataset.name }}{% if not dataset.active %} (off){% endif %}</option>{% endfor %}<option value="0">No dataset</option></select></div>
+  <label class="tick"><input type="checkbox" name="keep" value="on"{% if doc.own_groups %} checked{% endif %}><span>Keep the groups it has now ({{ doc.acl_groups|join(", ") or "nobody" }})</span></label>
+  <div class="effect-box" hx-post="/admin/api/documents/{{ doc.doc_id }}/move/preview" hx-trigger="load, change from:#move-{{ doc.doc_id }}" hx-include="#move-{{ doc.doc_id }}" hx-sync="this:replace" aria-live="polite"></div>
+  <div class="acts"><button type="submit" class="btn small main">Move</button><button type="button" class="btn small" data-closes>Cancel</button></div>
+  <p class="status-err" role="alert"></p>
 </form>

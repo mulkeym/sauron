@@ -1,0 +1,15 @@
+{% import "macros.html" as ui %}
+<tr id="persona-row-{{ persona.name }}"{% if not persona.active %} class="idle"{% endif %}>
+{% if editing %}
+  <td colspan="6"><form class="stack" hx-post="/admin/api/personas/{{ persona.name|urlencode }}/update" hx-target="closest tr" hx-swap="outerHTML">
+    <div class="fields"><div class="f"><label for="edit-display">Shown as</label><input type="text" id="edit-display" name="display_name" value="{{ persona.display_name }}"></div><div class="f"><label for="edit-role">Role</label><input type="text" id="edit-role" name="role" value="{{ persona.role }}"></div></div>
+    {% include "group_boxes.html" %}
+    <div class="f"><label for="edit-extra">More groups, separated by commas</label><input type="text" id="edit-extra" name="extra_groups"></div>
+    <div class="acts"><button type="submit" class="btn small main">Save</button><button type="button" class="btn small" hx-get="/admin/api/personas/{{ persona.name|urlencode }}/row" hx-target="closest tr" hx-swap="outerHTML">Cancel</button></div></form></td>
+{% else %}
+  <td class="t">{{ persona.display_name or persona.name }}</td><td><code>{{ persona.name }}</code></td><td>{{ persona.role or "" }}</td><td>{{ (persona.groups or [])|join(", ") }}</td><td>{{ ui.badge(persona.active) }}</td>
+  <td class="num"><div class="acts end"><button type="button" class="btn small" hx-get="/admin/api/personas/{{ persona.name|urlencode }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
+    <button type="button" class="btn small" hx-post="/admin/api/personas/{{ persona.name|urlencode }}/active" hx-vals='{"active": "{{ "false" if persona.active else "true" }}"}' hx-target="closest tr" hx-swap="outerHTML">{{ "Turn off" if persona.active else "Turn on" }}</button>
+    <button type="button" class="btn small bad" hx-delete="/admin/api/personas/{{ persona.name|urlencode }}" hx-confirm="Delete the test person “{{ persona.display_name or persona.name }}”?" data-yes="Delete" hx-target="closest tr" hx-swap="outerHTML">Delete</button></div></td>
+{% endif %}
+</tr>

@@ -18,7 +18,7 @@ async def test_playground_deadline_stops_spinner_and_cancels_query():
         await routes._run_playground_with_deadline('deadline-test', blocked(), .01)
         job = routes._playground_jobs['deadline-test']
         assert job['step'] == 'error' and not job['active_substep']
-        assert 'overall deadline' in job['error'] and 'synthesize' in job['error']
+        assert 'time limit of 0.01 seconds' in job['error'] and 'Write and check the answer' in job['error']
         assert cancelled.is_set()
     finally:
         routes._playground_jobs.pop('deadline-test')

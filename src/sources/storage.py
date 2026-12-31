@@ -99,7 +99,8 @@ class OriginalStore:
             shutil.copyfileobj(stream, out)
 
     def retain(self, path, doc_id, revision, filename=""):
-        """Also used for administrator backfill: bytes must match catalog SHA-256."""
+        """Also used for administrator backfill: bytes must match catalog SHA-256.
+        With a ``filename``, only types that can't come from a crawled page are kept."""
         if self.root is None or (
             filename and Path(filename).suffix.lower() not in ORIGINAL_EXTENSIONS
         ):
@@ -149,6 +150,16 @@ class OriginalStore:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
             os.close(directory_fd)
+
+    def keep_only(self, doc_id, revision):
+        """Remove the originals of other versions of a document."""
+        if not self.root:
+            return
+        directory = self._directory(doc_id, "0" * 64)
+        if directory.is_dir() and not directory.is_symlink():
+            for blob in directory.glob("*.blob"):
+                if blob.stem != revision:
+                    blob.unlink(missing_ok=True)
 
     def delete_document(self, doc_id):
         if not self.root:

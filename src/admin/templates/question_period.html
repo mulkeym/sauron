@@ -1,0 +1,7 @@
+{# Period and place. Both pages keep them in their address. #}
+<div class="tools" id="period">
+  <nav class="tabs" aria-label="Period">{% for number, name in periods.items() %}<a href="{{ link(request.url.path, number, place, **keep) }}"{% if number == days %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+  <form>{% for name, value in dict(keep, days=days).items() if value %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <label class="hide" for="from">Asked in</label>
+    <select id="from" name="from" data-submit autocomplete="off"><option value="">Asked anywhere</option>{% for key, name in places.items() %}<option value="{{ key }}"{% if key == place %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></form>
+</div>

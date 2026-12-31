@@ -1,35 +1,18 @@
 {% extends "settings_base.html" %}
-{% block title %}System - Settings{% endblock %}
+{% import "macros.html" as ui %}
+{% block title %}System - Sauron{% endblock %}
 {% block settings_content %}
-<h1>System</h1>
-<form hx-post="/admin/api/settings" hx-target="#save-status" hx-swap="innerHTML">
-<div class="settings-section">
-    <h3>Native MCP</h3>
-    <div class="form-row">
-        <div class="form-group">
-            <label>Endpoint</label>
-            <input type="text" value="{{ settings.mcp_path }} (API port)" disabled>
-            <span style="font-size:0.8rem; color:#6b7280;">Streamable HTTP; shares the API process and port.</span>
-        </div>
-        <div class="form-group">
-            <label>Status / OpenWebUI identity</label>
-            <input type="text" value="{{ 'Enabled' if settings.mcp_enabled else 'Disabled' }} / {{ 'Configured' if settings.mcp_openwebui_jwt_secret else 'Not configured' }}" disabled>
-            <span style="font-size:0.8rem; color:#6b7280;">Configure MCP and its identity secret through deployment environment variables.</span>
-        </div>
-    </div>
-    <div class="form-row">
-        <div class="form-group">
-            <label>Vector Database Path</label>
-            <input type="text" value="{{ settings.lancedb_path }}" disabled>
-        </div>
-        <div class="form-group">
-            <label>Vector Database Table</label>
-            <input type="text" value="{{ settings.lancedb_table_name }}" disabled>
-        </div>
-    </div>
-    <span style="font-size:0.8rem; color:#6b7280;">LanceDB is embedded — no server required. Data stored locally.</span>
-</div>
-  <button type="submit">Save</button>
-  <span id="save-status" style="margin-left:0.5rem;"></span>
+{% call ui.head("System") %}{% endcall %}
+<form hx-post="/admin/api/settings" hx-target="#save-status">
+<section class="part"><h2>Recorded questions</h2>
+  {{ ui.number("question_history_days", "Keep questions for (days)", "Older questions and the names of the people who asked are deleted, checked every hour. 0 keeps them for ever. What Sauron learned from questions, with their wording, and backups stay until you delete them under Maintenance.", settings.question_history_days, 0, 3650) }}
+</section>
+<section class="part"><h2>Interface for agents (MCP)</h2><p>Set when Sauron is started, in its environment.</p>
+  <dl class="facts"><dt>State</dt><dd>{{ "On" if settings.mcp_enabled else "Off" }}</dd><dt>Path</dt><dd><code>{{ settings.mcp_path }}</code>, on the same port as this page</dd><dt>Users of Open WebUI</dt><dd>{{ "Recognized" if settings.mcp_openwebui_jwt_secret else "Not set up" }}</dd></dl>
+</section>
+<section class="part"><h2>Passages of the documents</h2><p>Kept in a LanceDB database inside Sauron.</p>
+  <dl class="facts"><dt>Folder</dt><dd><code>{{ settings.lancedb_path }}</code></dd><dt>Table</dt><dd><code>{{ settings.lancedb_table_name }}</code></dd></dl>
+</section>
+{{ ui.save() }}
 </form>
 {% endblock %}

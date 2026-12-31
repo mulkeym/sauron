@@ -6,6 +6,7 @@ import time
 import threading
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
 from src.config import settings
@@ -26,6 +27,14 @@ class IngestStep(StrEnum):
     FAILED = "failed"
 
 
+TERMINAL = (IngestStep.COMPLETE, IngestStep.FAILED)
+ALREADY = "This file is already "  # how the reason begins if nothing was added
+
+
+class Busy(RuntimeError):
+    """Someone's change to the same document isn't finished."""
+
+
 @dataclass
 class IngestJob:
     job_id: str
@@ -43,6 +52,13 @@ class IngestJob:
     graph_only: bool = False
     read_again: bool = False  # replaces the content of the document doc_id
     staged_id: str = ""  # where its new content is until it is complete
+    action: str = "add"  # add, replace (file_path is the new version of doc_id), read again
+    size: int = 0
+    reader_groups: list[str] | None = None  # who uploaded it; None if they may see every document
+    own_file: bool = False  # someone uploaded it, so its original is kept whatever its type
+    taken: bool = False  # a worker has it
+    stored: bool = False  # answers use it. What follows can't undo that.
+    problem: dict = field(default_factory=dict)  # why it failed and what to do, for people who upload
     step: IngestStep = IngestStep.QUEUED
     progress: str = ""
     doc_id: str = ""
@@ -68,23 +84,70 @@ class IngestQueue:
                 source_url: str = "",
                 auto_categorize: bool = True, build_graph: bool = True,
                 inherited_groups: list[str] | None = None) -> str:
-        job_id = str(uuid.uuid4())[:8]
         job = IngestJob(
-            job_id=job_id, filename=filename, file_path=file_path,
+            job_id=str(uuid.uuid4())[:8], filename=filename, file_path=file_path,
             acl_groups=acl_groups, uploaded_by=uploaded_by,
             category=category, dataset_id=dataset_id, source_url=source_url,
             auto_categorize=auto_categorize, build_graph=build_graph, inherited_groups=inherited_groups,
         )
-        self._jobs[job_id] = job
+        self._jobs[job.job_id] = job
+        return self._start(job)
+
+    def _start(self, job) -> str:
         if self._queue:
-            self._queue.put_nowait(job_id)
-        return job_id
+            self._queue.put_nowait(job.job_id)
+        return job.job_id
+
+    async def submit(self, store, *, action: str = "add", doc=None, **fields) -> str:
+        """Like ``enqueue``, for what people do with files: add one, or replace or read again ``doc``.
+        The database knows it until it is ready, so nobody has to find out by themselves that a
+        restart or a failure stopped it. Raises ``Busy`` if ``doc`` is being changed already."""
+        if doc is None:
+            job = IngestJob(job_id=str(uuid.uuid4())[:8], action=action, **fields)
+        else:
+            if self.changing(doc.doc_id):
+                raise Busy(f"{doc.filename} is being read already. Wait until that is done.")
+            job = self._about(doc, action, **fields)
+        job.own_file = True
+        self._jobs[job.job_id] = job
+        try:
+            await store.open_upload(
+                job_id=job.job_id, action=action, filename=job.filename, doc_id=job.doc_id, dataset_id=job.dataset_id,
+                acl_groups=job.acl_groups, follows=job.inherited_groups is not None, uploaded_by=job.uploaded_by, size=job.size)
+        except BaseException:
+            self._jobs.pop(job.job_id, None)
+            raise
+        return self._start(job)
+
+    async def cancel(self, store, job_id: str) -> bool:
+        """Take back an upload that no worker has begun with."""
+        job = self._jobs.get(job_id)
+        if job is None or job.taken or job.graph_only:
+            return False
+        del self._jobs[job_id]
+        if job.file_path:
+            Path(job.file_path).unlink(missing_ok=True)
+        await store.close_upload(job_id)
+        return True
+
+    def changing(self, doc_id: str) -> IngestJob | None:
+        """The job that is replacing the content of a document, if there is one."""
+        return next((job for job in self._jobs.values() if job.read_again and job.doc_id == doc_id
+                     and not job.stored and job.step not in TERMINAL), None)
+
+    @staticmethod
+    def _about(doc, action, *, filename="", file_path="", **fields) -> IngestJob:
+        return IngestJob(
+            job_id=str(uuid.uuid4())[:8], action=action, filename=filename or doc.filename, file_path=file_path,
+            acl_groups=list(doc.acl_groups or []), category=doc.category or "", dataset_id=doc.dataset_id or 0,
+            doc_id=doc.doc_id, auto_categorize=False, read_again=True,
+            inherited_groups=None if doc.own_groups else list(doc.acl_groups or []),
+            progress="Waiting to be read again" if action == "read again" else "Waiting to be read", **fields)
 
     def enqueue_graph_rebuild(self, doc) -> str:
         """Rebuild one existing document without uploading, parsing, or reindexing it."""
-        terminal = (IngestStep.COMPLETE, IngestStep.FAILED)
         for job in self._jobs.values():
-            if job.graph_only and job.doc_id == doc.doc_id and job.step not in terminal:
+            if job.graph_only and job.doc_id == doc.doc_id and job.step not in TERMINAL:
                 return job.job_id
         job_id = str(uuid.uuid4())[:8]
         job = IngestJob(
@@ -99,19 +162,11 @@ class IngestQueue:
 
     def enqueue_read_again(self, doc) -> str:
         """Read a document's kept original again. It stays the same document, with new content."""
-        terminal = (IngestStep.COMPLETE, IngestStep.FAILED)
-        for job in self._jobs.values():
-            if job.read_again and job.doc_id == doc.doc_id and job.step not in terminal:
-                return job.job_id
-        job_id = str(uuid.uuid4())[:8]
-        self._jobs[job_id] = IngestJob(
-            job_id=job_id, filename=doc.filename, file_path="", acl_groups=list(doc.acl_groups or []),
-            uploaded_by="admin", category=doc.category or "", dataset_id=doc.dataset_id, doc_id=doc.doc_id,
-            auto_categorize=False, read_again=True, progress="Waiting to be read again",
-        )
-        if self._queue:
-            self._queue.put_nowait(job_id)
-        return job_id
+        if active := self.changing(doc.doc_id):
+            return active.job_id
+        job = self._about(doc, "read again", uploaded_by="admin")
+        self._jobs[job.job_id] = job
+        return self._start(job)
 
     def get_job(self, job_id: str) -> IngestJob | None:
         return self._jobs.get(job_id)
@@ -125,8 +180,7 @@ class IngestQueue:
         Used to block destructive operations (e.g. purging the knowledge graph)
         while an in-flight ingestion could still be writing to it.
         """
-        terminal = (IngestStep.COMPLETE, IngestStep.FAILED)
-        return any(job.step not in terminal for job in self._jobs.values())
+        return any(job.step not in TERMINAL for job in self._jobs.values())
 
     def update_step(self, job_id: str, step: IngestStep, progress: str = ""):
         job = self._jobs.get(job_id)
@@ -184,12 +238,16 @@ class IngestQueue:
         while True:
             job_id = await self._queue.get()
             job = self._jobs.get(job_id)
-            if not job:
+            if not job or job.taken:
                 self._queue.task_done()
                 continue
+            job.taken, stopped = True, False
             try:
+                from src.retrieval import index_model
+                await index_model.until_ready()
                 await self._process_job(job, vector_store, metadata_store)
             except asyncio.CancelledError:
+                stopped = True  # its upload stays open, and is called interrupted at the next start
                 self.fail_job(job_id, "Ingestion interrupted by application shutdown")
                 await self._cleanup_failed_job(job, vector_store, metadata_store)
                 raise
@@ -197,6 +255,7 @@ class IngestQueue:
                 error_msg = f"{str(e)}\n{traceback.format_exc()}"
                 logger.error(f"Ingestion failed for {job.filename} at step {job.step}: {error_msg}")
                 self.fail_job(job_id, self._read_again_error(e) if job.read_again else error_msg)
+                job.problem = self._explain(job, e)
                 # Roll back partial writes so a failed job can't orphan chunks.
                 # Ingestion writes vectors before committing metadata, so a
                 # mid-flight failure would otherwise leave LanceDB chunks with
@@ -204,6 +263,11 @@ class IngestQueue:
                 # to exactly this job (a no-op if nothing was written yet).
                 await self._cleanup_failed_job(job, vector_store, metadata_store)
             finally:
+                if job.step == IngestStep.FAILED and not job.stored and not stopped:
+                    if job.problem:
+                        await self._note(metadata_store, "fail_upload", job, job.problem["why"], job.problem["fix"])
+                    else:
+                        await self._note(metadata_store, "close_upload", job)
                 self._queue.task_done()
                 # Worker failures must not leak uploaded source files.
                 if job.file_path and job.step in (IngestStep.COMPLETE, IngestStep.FAILED):
@@ -211,6 +275,49 @@ class IngestQueue:
                         Path(job.file_path).unlink(missing_ok=True)
                     except OSError as exc:
                         logger.warning("Could not remove upload %s: %s", job.filename, exc)
+
+    @staticmethod
+    async def _note(store, method, job, *values):
+        """Keep the list of open uploads right. The work itself doesn't depend on it."""
+        try:
+            await getattr(store, method)(job.job_id, *values)
+        except Exception as error:
+            logger.warning("The upload of %s could not be noted: %s", job.filename, error)
+
+    async def _ready(self, job, store):
+        """Answers use the file from here on, whatever happens to its knowledge graph."""
+        job.stored = True
+        await self._note(store, "close_upload", job, job.doc_id)
+
+    @staticmethod
+    async def _already_there(job, existing, store) -> dict:
+        elsewhere = await store.get_dataset(existing.dataset_id) if existing.dataset_id != job.dataset_id else None
+        if elsewhere:
+            return {"why": f"{ALREADY}in the dataset {elsewhere.name}, as {existing.filename}.",
+                    "fix": "Everyone who can read this dataset can use it there."}
+        if existing.dataset_id != job.dataset_id:
+            return {"why": f"{ALREADY}in Sauron, as {existing.filename}, but in no dataset.",
+                    "fix": "Ask an administrator to move it to this dataset."}
+        return {"why": "This is the same file as the one that is here." if existing.doc_id == job.doc_id
+                else f"{ALREADY}here, as {existing.filename}.",
+                "fix": 'To have Sauron read that one once more, choose "Read again" for it.'}
+
+    @staticmethod
+    def _explain(job, error) -> dict:
+        from src.datasets.service import DocumentDeleted, PartlyReplaced
+        from src.ingestion.reading import explain
+        if isinstance(error, DocumentDeleted) and job.action == "read again":
+            return {}  # nobody waits for it
+        if isinstance(error, DocumentDeleted):
+            return {"why": "This file was deleted before its new version was read.", "fix": "Upload it again if you still need it."}
+        if isinstance(error, PartlyReplaced):
+            return {"why": "Only part of this file's content was replaced.", "fix": "Read it again to complete this."}
+        if job.action == "add":
+            return explain(error, job.filename)
+        replacing = job.action == "replace"
+        told = explain(error, job.filename, "Replace it again" if replacing else "Read it again")
+        return {"why": "The new version couldn't be read. The earlier one stays in use." if replacing
+                else "This file couldn't be read again. The earlier version stays in use.", "fix": f"{told['why']} {told['fix']}"}
 
     @staticmethod
     def _read_again_error(error) -> str:
@@ -230,7 +337,7 @@ class IngestQueue:
         read again keeps what it had: only its unfinished new content goes.
         """
         doc_id = job.staged_id if job.read_again else job.doc_id
-        if job.graph_only or not doc_id:
+        if job.graph_only or not doc_id or job.stored:
             return
         try:
             vector_store.delete_by_doc_id(doc_id)
@@ -402,7 +509,8 @@ class IngestQueue:
             self.fail_job(job.job_id, job.warnings[-1] if job.warnings else "Knowledge graph rebuild failed")
 
     async def _open_original(self, job, metadata_store):
-        """The document that is read again. Its kept original becomes the file of the job."""
+        """The document that gets new content. If no new version was uploaded, its kept original
+        becomes the file of the job."""
         import tempfile
         from src.datasets.service import DocumentDeleted
         from src.sources.storage import OriginalStore
@@ -410,6 +518,8 @@ class IngestQueue:
         if doc is None:
             raise DocumentDeleted("The document was deleted before it was read again.")
         job.acl_groups, job.category, job.dataset_id = list(doc.acl_groups or []), doc.category or "", doc.dataset_id
+        if job.action == "replace":
+            return doc
         with tempfile.NamedTemporaryFile(delete=False, suffix=Path(doc.filename).suffix) as file:
             job.file_path = file.name
         try:
@@ -445,6 +555,7 @@ class IngestQueue:
         from src.retrieval.models import ChunkMetadata
 
         earlier = await self._open_original(job, metadata_store) if job.read_again else None
+        new_version = job.action == "replace"
         doc_id = str(uuid.uuid4())
         file_path = Path(job.file_path)
 
@@ -454,12 +565,15 @@ class IngestQueue:
             with file_path.open("rb") as stream:
                 return hashlib.file_digest(stream, "sha256").hexdigest()
         content_hash = await asyncio.to_thread(hash_file)
+        size = file_path.stat().st_size
 
         # Check by content hash
-        existing = None if earlier else await metadata_store.find_by_content_hash(content_hash)
+        existing = None if earlier and not new_version else await metadata_store.find_by_content_hash(
+            content_hash, job.reader_groups, job.acl_groups)
         if existing:
             self.fail_job(job.job_id, f"Duplicate: identical content already ingested as '{existing.filename}' (doc_id: {existing.doc_id[:8]}...). "
                                       'To have Sauron read that file once more, choose "Read again" for it on the Documents page.')
+            job.problem = await self._already_there(job, existing, metadata_store)
             try:
                 file_path.unlink(missing_ok=True)
             except Exception:
@@ -547,7 +661,7 @@ class IngestQueue:
             metadata = await asyncio.to_thread(describe_document, parsed.text, enriched_prose, parsed.filename)
             doc_summary = metadata.get("summary", "")
             job.metadata_tags = metadata
-            if earlier and not doc_summary:
+            if earlier and not doc_summary and not new_version:
                 # The model gave no answer. What it wrote before is about the same file.
                 doc_summary, job.metadata_tags = earlier.summary or "", dict(earlier.metadata_tags or {})
             counts = ", ".join(f"{len(v)} {k}" for k, v in metadata.items() if isinstance(v, list) and v)
@@ -675,30 +789,38 @@ class IngestQueue:
 
             from src.api.routes_ingest import get_schema_registry
             from src.datasets.service import record_document, replace_document
-            found = {"chunk_count": total_chunks, "summary": doc_summary, "metadata_tags": {
+            from src.ingestion.reading import facts
+            found = {"chunk_count": total_chunks, "summary": doc_summary, "reading": {**facts(prepared), "size": size}, "metadata_tags": {
                 **job.metadata_tags, "document_identity": parsed.metadata.get("document_identity", {}),
                 "ingestion_warnings": prepared.warnings}}
             if earlier:
                 self.update_step(job.job_id, IngestStep.STORING, "Replacing the earlier version")
+                if new_version:
+                    found |= {"filename": parsed.filename, "doc_type": parsed.doc_type, "content_hash": content_hash, "source_url": "",
+                              "uploaded_by": job.uploaded_by, "created_at": datetime.now(timezone.utc)}
                 # A shutdown waits for this, so that it can't stop halfway.
                 swap = asyncio.create_task(replace_document(
-                    metadata_store, vector_store, get_schema_registry(), doc_id=job.doc_id, staged_id=doc_id, **found))
+                    metadata_store, vector_store, get_schema_registry(), doc_id=job.doc_id, staged_id=doc_id,
+                    who=job.uploaded_by, file=file_path if new_version else None, **found))
                 try:
                     await asyncio.shield(swap)
                 except asyncio.CancelledError:
                     await asyncio.wait([swap])
                     raise
                 doc_id, job.staged_id = job.doc_id, ""
+                await self._ready(job, metadata_store)
                 job.build_graph = await self._is_in_graph(job)
             else:
                 from src.sources.storage import OriginalStore
-                await asyncio.to_thread(OriginalStore().retain, file_path, doc_id, content_hash, parsed.filename)
+                await asyncio.to_thread(OriginalStore().retain, file_path, doc_id, content_hash,
+                                        "" if job.own_file else parsed.filename)
                 await record_document(
                     metadata_store, vector_store, get_schema_registry(), inherited=job.inherited_groups,
                     doc_id=doc_id, filename=parsed.filename, doc_type=parsed.doc_type,
                     acl_groups=job.acl_groups, uploaded_by=job.uploaded_by, category=category,
                     content_hash=content_hash, dataset_id=job.dataset_id, source_url=job.source_url, **found,
                 )
+                await self._ready(job, metadata_store)
             if category and category != "uncategorized" and not earlier:
                 existing = await metadata_store.get_category(category)
                 if not existing:
@@ -731,7 +853,7 @@ class IngestQueue:
             # Done
             if earlier:
                 known = (earlier.metadata_tags or {}).get("ingestion_warnings") or []
-                job.progress = " ".join(["Read again, and in use now.", *(w for w in job.warnings if w not in known)])
+                job.progress = " ".join(["Replaced, and in use now." if new_version else "Read again, and in use now.", *(w for w in job.warnings if w not in known)])
             self.complete_job(job.job_id, doc_id=doc_id, chunk_count=total_chunks,
                               entity_count=job.entity_count, relationship_count=job.relationship_count)
 

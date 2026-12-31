@@ -50,8 +50,11 @@ async def _resolve_ingest_groups(
     dataset_id: int,
     user: UserContext,
 ) -> tuple[list[str], list[str] | None]:
-    """Prefer explicit acl_groups; else the dataset's; else caller's JWT groups.
-    Also says which come from the dataset, so that the document follows it later."""
+    """The groups of a new document: those of its dataset, which has to be one that the caller manages.
+    A caller with ALL groups may choose others, or no dataset. Also says which come from the
+    dataset, so that the document follows it later."""
+    from src.datasets.access import manages, reads
+    from src.datasets.service import inherited_groups
     try:
         groups = json.loads(acl_groups) if acl_groups else []
     except json.JSONDecodeError:
@@ -59,9 +62,17 @@ async def _resolve_ingest_groups(
     if not isinstance(groups, list):
         groups = []
     groups = [str(g) for g in groups if g]
-    from src.datasets.service import inherited_groups
     dataset = await get_metadata_store().get_dataset(dataset_id) if dataset_id else None
     inherited = inherited_groups(dataset, groups)
+    if "ALL" not in user.groups:
+        if not dataset_id:
+            raise HTTPException(422, "Choose the dataset for this file (dataset_id). GET /api/v1/datasets lists yours.")
+        if dataset is None or not reads(dataset, user.groups):
+            raise HTTPException(404, "Dataset not found")
+        if not manages(dataset, user.groups):
+            raise HTTPException(403, "You can read this dataset, but not change it. That takes one of its managing groups.")
+        if inherited is None:
+            raise HTTPException(403, "Only an administrator can give a file other groups than its dataset has.")
     return groups or inherited or list(user.groups or []), inherited
 
 
@@ -106,9 +117,9 @@ async def ingest_file_async(
     groups, inherited = await _resolve_ingest_groups(acl_groups, dataset_id, user)
     tmp_path = await save_upload(file)
     await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
-    job_id = ingest_queue.enqueue(
-        filename=file.filename, file_path=str(tmp_path),
-        acl_groups=groups, uploaded_by=user.username,
+    job_id = await ingest_queue.submit(
+        get_metadata_store(), filename=file.filename, file_path=str(tmp_path), size=tmp_path.stat().st_size,
+        acl_groups=groups, uploaded_by=user.username, reader_groups=list(user.groups),
         category=category, dataset_id=dataset_id or 0,
         auto_categorize=auto_categorize == "true", inherited_groups=inherited,
     )
@@ -191,7 +202,7 @@ async def list_documents(user: UserContext = Depends(require_auth)):
 
 @router.delete("/documents/{doc_id}", response_model=DeleteDocumentResponse)
 async def delete_document(doc_id: str, user: UserContext = Depends(require_auth)):
-    """Delete an accessible document and all of its indexed artifacts."""
+    """Delete a document of a dataset that the caller manages, with everything read from it."""
     store = get_metadata_store()
     doc = await store.get_document(doc_id)
     if doc is None:
@@ -200,43 +211,25 @@ async def delete_document(doc_id: str, user: UserContext = Depends(require_auth)
     if doc.dataset_id in await store.off_dataset_ids():
         raise HTTPException(status_code=404, detail="Document not found")
 
-    user_groups = set(user.groups or [])
-    document_groups = set(doc.acl_groups or [])
-    has_access = (
-        "ALL" in user_groups
-        or "ALL" in document_groups
-        or bool(user_groups & document_groups)
-    )
-    if not has_access:
+    from src.datasets.access import manages, sees
+    from src.datasets.removal import delete_document as remove
+    if not sees(doc, user.groups):
         raise HTTPException(status_code=403, detail="Not authorized to delete this document")
+    if "ALL" not in user.groups:
+        dataset = await store.get_dataset(doc.dataset_id) if doc.dataset_id else None
+        if dataset is None or not manages(dataset, user.groups):
+            raise HTTPException(403, "You can read this document, but not delete it. That takes a managing group of its dataset.")
 
-    filename = doc.filename
-    await store.delete_document(doc_id)
-    await store.delete_entities_for_doc(doc_id)
-    get_vector_store().delete_by_doc_id(doc_id)
-
-    from src.ingestion.tabular_ingest import cleanup_spreadsheet_tables
-    await cleanup_spreadsheet_tables(doc_id, store, get_schema_registry())
-
-    # Keep LightRAG consistent before reporting a successful API deletion.
-    remaining = await store.list_documents(None)
-    if remaining:
-        from src.knowledge.graph_rag import reconcile_lightrag_with_metadata
-        live_ids = {d.doc_id for d in remaining if getattr(d, "doc_id", None)}
-        await reconcile_lightrag_with_metadata(live_ids)
-    else:
-        from src.knowledge.graph_rag import hard_purge_lightrag
-        await hard_purge_lightrag(reason="all metadata documents deleted")
-
+    # The graph is cleaned up before a deletion counts as successful.
+    filename = await remove(store, get_vector_store(), get_schema_registry(), doc_id, user.username)
     return DeleteDocumentResponse(doc_id=doc_id, filename=filename)
 
 
 @router.get("/datasets", response_model=list[DatasetInfo])
 async def list_datasets(user: UserContext = Depends(require_auth)):
-    """List active dataset workspaces (for upload targeting and UI filters)."""
-    del user  # auth required; datasets themselves are not ACL-filtered today
-    store = get_metadata_store()
-    datasets = await store.list_datasets(active_only=True)
+    """The datasets that the caller can read, and whether they may change their files."""
+    from src.datasets.access import manages, reads
+    datasets = [d for d in await get_metadata_store().list_datasets(active_only=True) if reads(d, user.groups)]
     return [
         DatasetInfo(
             id=d.id,
@@ -245,6 +238,7 @@ async def list_datasets(user: UserContext = Depends(require_auth)):
             description=d.description or "",
             default_acl_groups=list(d.default_acl_groups or []),
             active=bool(d.active),
+            can_manage=manages(d, user.groups),
         )
         for d in datasets
     ]

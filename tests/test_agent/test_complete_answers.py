@@ -47,7 +47,7 @@ def test_page_text_leaves_room_for_the_rows_of_a_table_query(monkeypatch):
     assert "site-0000" in pack.model_context and "site-0039" in pack.model_context
     assert len(pack.context) <= 20000 and "page 10 " in pack.context
     assert not any("table rows" in w for w in pack.warnings)
-    assert any("retrieved passages" in w for w in pack.warnings), "the page text that did not fit is still counted"
+    assert any("of the 30 passages found didn't fit" in w for w in pack.warnings), "the page text that did not fit is still counted"
 
 
 @pytest.mark.parametrize("sql,rows,question,told", [

@@ -1,0 +1,79 @@
+"""The documents of a day that a question names."""
+from __future__ import annotations
+
+import logging
+import re
+
+logger = logging.getLogger(__name__)
+
+
+def documents_of_date(question: str, user_groups: list[str] | None = None) -> list[str] | None:
+    """If the question mentions a specific date, find documents with that date in metadata or filename."""
+    month_names = {
+        'jan': '01', 'january': '01', 'feb': '02', 'february': '02',
+        'mar': '03', 'march': '03', 'apr': '04', 'april': '04',
+        'may': '05', 'jun': '06', 'june': '06', 'jul': '07', 'july': '07',
+        'aug': '08', 'august': '08', 'sep': '09', 'september': '09',
+        'oct': '10', 'october': '10', 'nov': '11', 'november': '11',
+        'dec': '12', 'december': '12',
+    }
+
+    q_lower = question.lower()
+
+    m = re.search(r'(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\w*\.?\s+(\d{1,2})', q_lower)
+    if m:
+        month = month_names.get(m.group(1)[:3], '')
+        day = m.group(2).zfill(2)
+        if month and day:
+            # Build date patterns to search for in metadata and filenames
+            # e.g. "01-30", "Jan 30", "January 30", "1/30", "Jan. 30"
+            month_word = m.group(1)[:3].capitalize()
+            date_patterns = [
+                f"-{month}-{day}",        # 2026-01-30 in filenames
+                f"{month}-{day}",          # 01-30
+                f"{month}/{day}",          # 01/30
+                f"{month_word} {int(day)}", # Jan 30
+                f"{month_word}. {int(day)}", # Jan. 30
+            ]
+
+            try:
+                # Search metadata_tags.dates field across all documents
+                from src.api.routes_ingest import get_metadata_store
+                import asyncio
+                store = get_metadata_store()
+
+                # Run async in sync context
+                async def _find_by_metadata():
+                    docs = await store.list_documents(user_groups)
+                    matched = set()
+                    for doc in docs:
+                        # Check metadata dates
+                        meta = getattr(doc, 'metadata_tags', {}) or {}
+                        doc_dates = meta.get('dates', [])
+                        for d in doc_dates:
+                            d_lower = d.lower()
+                            if any(p.lower() in d_lower for p in date_patterns):
+                                matched.add(doc.doc_id)
+                                break
+
+                        # Also check filename as fallback
+                        if doc.doc_id not in matched:
+                            if any(p in doc.filename for p in date_patterns):
+                                matched.add(doc.doc_id)
+                    return list(matched)
+
+                try:
+                    loop = asyncio.get_running_loop()
+                    import concurrent.futures
+                    with concurrent.futures.ThreadPoolExecutor() as pool:
+                        matched_ids = pool.submit(asyncio.run, _find_by_metadata()).result()
+                except RuntimeError:
+                    matched_ids = asyncio.run(_find_by_metadata())
+
+                if matched_ids:
+                    logger.info(f"Date filter: '{month_word} {int(day)}' matched {len(matched_ids)} documents via metadata+filename")
+                    return matched_ids
+            except Exception:
+                pass
+
+    return None

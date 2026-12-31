@@ -51,6 +51,8 @@ class QueryType(StrEnum):
 class AgentState(TypedDict, total=False):
     question: str
     typed_question: str | None  # the person's own words, when question is a rewritten follow-up
+    chat_note: str  # what the chat adds for the step that writes the answer: format, situation
+    stands_alone: bool  # question is complete, so nothing of the conversation is attached to it
     diagram_discovery: bool  # direct search/list/show of stored figures
     every_figure: bool  # the question asks for all of them, so none are searched for
     figure_total: int  # how many figures the files in scope have
@@ -68,8 +70,8 @@ class AgentState(TypedDict, total=False):
     answer: str
     citations: list[Citation]
     warnings: Annotated[list[str], _merge_warnings]
-    read_in_full: list[str]  # doc_ids a broad question read to the end
-    relevant_doc_ids: list[str]  # doc_ids that reading found something in
+    relevant_doc_ids: list[str]  # doc_ids that the search found something in
+    search: dict  # what was searched for the answer, see search_record
     answer_profile: dict  # immutable request snapshot of one published/draft profile
     response_kind: str  # answer, clarification, or insufficient_evidence
     conversation: list[dict]

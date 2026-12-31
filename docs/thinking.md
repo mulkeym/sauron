@@ -4,11 +4,11 @@
 
 For Gemma 4 thinking, 1.0 is a useful starting point: direct local tests completed at that temperature while the same prompt at 0.1 remained in reasoning past the test deadline. This is a latency finding, not an accuracy guarantee. Evaluate grounded answers before adopting it. The setting does not automatically switch when changing models.
 
-In **Admin → Settings → Models → Final answer generation**, select a **Reasoning (thinking)** preference:
+In **Settings → Models → Final answer generation**, choose under **Thinking**:
 
-- **Provider default:** omit reasoning controls. This is the application/migration default, not a promise that a provider turns reasoning off.
-- **Enabled:** request thinking for final answers, their bounded repairs and answer previews.
-- **Disabled:** explicitly request no thinking when the model/provider supports disabling it.
+- **As the server decides:** omit reasoning controls. This is the application/migration default, not a promise that a provider turns reasoning off.
+- **On:** request thinking for final answers, their bounded repairs and answer previews.
+- **Off, if the model allows it:** explicitly request no thinking when the model/provider supports disabling it.
 
 Use **Check thinking support** for the selected endpoint/model. These settings are also available in All Settings and as `LLM_ANSWER_THINKING` / `LLM_REASONING_ADAPTER`. Saving applies the preference immediately. There is no profile override. Query cache scope already fingerprints all settings, so changing either answer control cannot reuse an answer generated under another preference.
 

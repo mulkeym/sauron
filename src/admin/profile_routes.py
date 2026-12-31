@@ -123,7 +123,7 @@ async def preview_profile(profile_id: str, request: PreviewRequest):
     if profile_id not in book["profiles"]:
         raise HTTPException(404, "Profile not found")
     try:
-        async with asyncio.timeout(min(settings.async_query_timeout_seconds, 600)):
+        async with asyncio.timeout(settings.answer_time_limit):
             return await run_preview(profile_id, request)
     except TimeoutError as exc:
         raise HTTPException(504, "Preview timed out. Try focused retrieval or a narrower question.") from exc

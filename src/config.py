@@ -51,12 +51,16 @@ class Settings(BaseSettings):
         description="Auto verifies OpenRouter model metadata. Select vLLM template only when your server and chat template support enable_thinking; this cannot override server restrictions.")
     llm_reasoning_effort: Literal["default", "low", "medium", "high"] = Field(
         default="default", title="Thinking level",
-        description="How long the model thinks before it writes. Lower is faster and may miss detail. Applies to answers, question sorting and the knowledge graph. Leave at Provider default if your model server doesn't support levels.")
+        description="How long the model thinks before it writes. Lower is faster and may miss detail. Applies to answers, question sorting and the knowledge graph. At Provider default, Sauron asks for little thinking only when it checks passages. Leave at Provider default if your model server doesn't support levels.")
 
     # Embeddings
     embedding_mode: Literal["local", "api"] = "local"  # local model or external endpoint
     embedding_api_url: str = "http://localhost:8000/v1"  # OpenAI-compatible /v1/embeddings endpoint (only used when mode=api)
     embedding_model_name: str = "nomic-ai/nomic-embed-text-v1"  # local default; set to API model name when mode=api
+    embedding_api_key: str = ""  # leave empty if the endpoint asks for none
+    embedding_query_prefix: str = Field(default="", title="Text in front of a question", description="Some embedding models expect it. Empty: chosen by the model's name.")
+    embedding_passage_prefix: str = Field(default="", title="Text in front of a passage", description="Some embedding models expect it. Empty: chosen by the model's name.")
+    embedding_max_chars: int = Field(default=0, ge=0, title="Longest text for the embedding model (characters)", description="The rest of a longer text doesn't count for finding it by meaning. 0: chosen by the model's name.")
     embedding_batch_size: int = Field(default=4, ge=1, le=512, title="Local embedding batch size",
         description="Maximum passages per local model batch. Applies to all chunk tiers; larger batches use more memory. Changes apply on the next request.")
     embedding_cpu_threads: int = Field(default=0, ge=0, le=256, title="Embedding CPU threads",
@@ -140,8 +144,10 @@ class Settings(BaseSettings):
     max_parallel_async_query: int = 3  # concurrent async query worker slots
     async_query_ttl_seconds: int = 3600  # how long finished async jobs are retained
     max_async_query_jobs: int = 100  # cap on tracked async jobs (reject new submits past this)
-    async_query_timeout_seconds: int = 600  # per-job ceiling so a wedged query can't hold a slot forever
-    llm_concurrency: int = 4  # concurrent LLM calls (map-reduce, entity extraction, pictures and tables of a file)
+    async_query_timeout_seconds: int = Field(
+        default=600, ge=1, title="Time limit for the rest of an answer (seconds)",
+        description="For everything but the search, which has a limit of its own. It counts for the Playground, previews and questions that programs send in the background.")
+    llm_concurrency: int = 4  # concurrent LLM calls (checking and summarizing passages, entity extraction, pictures and tables of a file)
 
     # Knowledge graph (LightRAG) extract tuning
     # Smaller chunks = more extract LLM calls (slower, sometimes better for tiny models).
@@ -215,7 +221,16 @@ class Settings(BaseSettings):
     # Final-N reranking
     rerank_final_enabled: bool = True
     rerank_final_top_n: int = 50  # cap on chunks the final CrossEncoder pass scores/leads
-    rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"  # the built-in one
+    rerank_mode: Literal["local", "api"] = "local"  # built-in model or external endpoint
+    rerank_api_url: str = ""  # POST {address}/rerank (only used when mode=api)
+    rerank_api_model: str = ""
+    rerank_api_key: str = ""  # leave empty if the endpoint asks for none
+
+    # Searching the documents for an answer
+    search_time_limit_seconds: int = Field(
+        default=900, ge=0, title="Time limit for searching (seconds)",
+        description="A question that many passages belong to takes longer. At the limit, the answer uses what was found and says so. 0 sets no limit.")
 
     # Chunking
     chunk_size: int = 1024
@@ -235,6 +250,7 @@ class Settings(BaseSettings):
 
     # Audit
     audit_log_path: str = "data/audit.jsonl"
+    question_history_days: int = Field(default=90, ge=0, le=3650, title="Keep questions for (days)", description="Questions, who asked them and their sources are deleted after this many days. 0 keeps them.")
 
     # Staged technical-document rollout; metadata capture is independent of selection.
     revision_selection_enabled: bool = Field(default=True, description="Select established newest applicable editions after ACL/dataset checks. Ambiguous editions remain available.")
@@ -271,6 +287,8 @@ class Settings(BaseSettings):
     source_download_jwt_secret: str = Field(default="", title="Original-download signing secret", description="Dedicated secret of at least 32 characters, shared with OpenWebUI original-download settings. Separate from MCP authentication. Leave blank when editing to keep the saved value.")
     source_download_webui_url: str = Field(default="", title="OpenWebUI public URL", description="Browser-facing OpenWebUI URL used in original-document links, including any reverse-proxy prefix.")
 
+    documents_page_max_mb: int = Field(default=100, ge=1, le=102400, title="Largest upload in My documents (MiB)", description="Largest file that managers of a dataset can upload on the page \"My documents\". The page sends large files in pieces, so a reverse proxy can have a lower limit.")
+
     # Embedded figure / image extraction (PDF vision + OCR)
     figure_store_enabled: bool = Field(default=True, description="Retain extracted PNGs for new ingestions. Existing documents require figure backfill.")
     figure_store_max_per_doc: int = Field(default=100, ge=1, le=1000)
@@ -287,7 +305,7 @@ class Settings(BaseSettings):
         description="When Sauron is used as a model in Open WebUI, send diagrams inside the answer so they are saved with the chat. First set ENABLE_CHAT_RESPONSE_BASE64_IMAGE_URL_CONVERSION=true on Open WebUI; without it, chats store large raw image text. Saved diagrams stay in a chat even if the person later loses access to the document.")
     openwebui_show_draft: bool = Field(default=True, title="Show drafts in Open WebUI",
         description="While Sauron answers in Open WebUI, show the text as the model writes it, inside the \"Thinking\" section above the answer. It is marked as a draft, because it has not been checked against the documents yet. The checked answer always appears separately. Drafts stay in the chat, in that section.")
-    figure_public_base_url: str = Field(default="", title="Diagram public base URL", description="Browser-facing Sauron URL, including any reverse-proxy prefix. Configure this and a diagram signing secret to return expiring inline PNG links to ordinary chat clients. Blank keeps authenticated/native image delivery.")
+    figure_public_base_url: str = Field(default="", title="Public address of Sauron", description="The address where people's browsers reach Sauron: its own address and port, or its address behind a reverse proxy, including the path there. Links to diagrams and the page \"My documents\" use it. Both also need the signing secret. Blank keeps authenticated/native image delivery.")
     figure_link_ttl_seconds: int = Field(default=900, ge=30, le=86400, title="Diagram link lifetime (seconds)", description="Lifetime of a newly issued diagram link (30 seconds to 24 hours). Old chat images cannot be fetched after expiry; previously downloaded copies cannot be revoked.")
     figure_link_signing_secret: str = Field(default="", title="Diagram link signing secret", description="Dedicated random secret of at least 32 characters, shared by all Sauron replicas. Rotating or clearing it revokes existing links. Leave blank when editing to keep the saved value.")
 
@@ -307,13 +325,13 @@ class Settings(BaseSettings):
         if not value:
             return value
         if any(ch.isspace() or ord(ch) < 32 or ch in "\\<>\"'()" for ch in value):
-            raise ValueError("Diagram public base URL must be an absolute HTTP(S) URL without whitespace or Markdown delimiters")
+            raise ValueError("Public address of Sauron must be an absolute HTTP(S) URL without whitespace or Markdown delimiters")
         parsed = urlsplit(value)
         if (parsed.scheme not in {"http", "https"} or not parsed.hostname
                 or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment):
-            raise ValueError("Diagram public base URL must be HTTP(S), without credentials, query or fragment")
+            raise ValueError("Public address of Sauron must be HTTP(S), without credentials, query or fragment")
         parsed.port  # Validate malformed ports as well.
-        return value.rstrip("/")
+        return parsed.scheme + value[len(parsed.scheme):].rstrip("/")  # links are recognized by "http" in small letters
 
     @field_validator("figure_link_signing_secret")
     @classmethod
@@ -333,6 +351,14 @@ class Settings(BaseSettings):
     figure_page_render_dpi_scale: float = 1.5  # pypdfium2 render scale (~108 dpi at 1.5)
     figure_render_text_sparse_pages: bool = True  # full-page render when page text is sparse
     figure_sparse_text_chars: int = 40  # below this, treat page as image-heavy
+
+    @property
+    def answer_time_limit(self) -> int | None:
+        """Seconds for a whole answer where somebody has to give up at some point: the search has a limit
+        of its own, which must not be cut short. None if there is no limit."""
+        if not self.search_time_limit_seconds or not self.async_query_timeout_seconds:
+            return None
+        return self.search_time_limit_seconds + self.async_query_timeout_seconds
 
     @property
     def api_key_list(self) -> list[str]:

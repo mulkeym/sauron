@@ -52,10 +52,10 @@ async def test_analytical_runs_sql_against_duckdb(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_analytical_falls_back_when_no_schemas(monkeypatch):
-    import src.agent.strategies.map_reduce as mr
-    async def fake_mr(state, vector_store, schema_registry):
-        return {"retrieved_chunks": [], "fellback": True}
-    monkeypatch.setattr(mr, "retrieve_map_reduce", fake_mr)
+    from src.agent.strategies import search
+    async def documents(state, vector_store):
+        return {"retrieved_chunks": [], "fellback": True, "warnings": []}
+    monkeypatch.setattr(search, "retrieve", documents)
 
     state = {"question": "x", "user_groups": ["ALL"], "retrieval_attempts": 0}
     result = await retrieve_analytical(state, vector_store=MagicMock(), schema_registry=SchemaRegistry())
@@ -67,10 +67,10 @@ async def test_analytical_falls_back_when_sql_references_disallowed_table(tmp_pa
     reg, table = _make_pay_duckdb(tmp_path, monkeypatch)
     # LLM emits SQL referencing a table the user is NOT allowed -> allowlist rejects -> fallback
     monkeypatch.setattr(structured, "generate", lambda **kw: 'SELECT * FROM "doc_other_secret"')
-    import src.agent.strategies.map_reduce as mr
-    async def fake_mr(state, vector_store, schema_registry):
-        return {"retrieved_chunks": [], "fellback": True}
-    monkeypatch.setattr(mr, "retrieve_map_reduce", fake_mr)
+    from src.agent.strategies import search
+    async def documents(state, vector_store):
+        return {"retrieved_chunks": [], "fellback": True, "warnings": []}
+    monkeypatch.setattr(search, "retrieve", documents)
 
     state = {"question": "x", "user_groups": ["ALL"], "retrieval_attempts": 0}
     result = await retrieve_analytical(state, vector_store=MagicMock(), schema_registry=reg)
@@ -119,7 +119,7 @@ async def test_analytical_narrows_tables_before_sql(monkeypatch):
 @pytest.mark.asyncio
 async def test_analytical_skips_when_router_declines(monkeypatch):
     """When the router declines (no table is relevant to the question), the
-    structured step skips and the analytical path falls back to map-reduce —
+    structured step skips and the analytical path falls back to the documents —
     instead of forcing SQL against an irrelevant table."""
     from src.config import settings
     monkeypatch.setattr(settings, "sql_table_routing_enabled", True)
@@ -139,35 +139,35 @@ async def test_analytical_skips_when_router_declines(monkeypatch):
         return {}
     monkeypatch.setattr(structured, "resolve_hints_for_schemas", _no_hints)
 
-    import src.agent.strategies.map_reduce as mr
+    from src.agent.strategies import search
 
-    async def fake_mr(state, vector_store, schema_registry):
-        return {"retrieved_chunks": [], "fellback_mr": True}
-    monkeypatch.setattr(mr, "retrieve_map_reduce", fake_mr)
+    async def documents(state, vector_store):
+        return {"retrieved_chunks": [], "fellback": True, "warnings": []}
+    monkeypatch.setattr(search, "retrieve", documents)
 
     result = await retrieve_analytical(
         {"question": "list DHA contracts", "user_groups": ["ALL"], "retrieval_attempts": 0},
         vector_store=MagicMock(), schema_registry=_Reg())
-    assert result.get("fellback_mr") is True
+    assert result.get("fellback") is True
     assert result["structured_trace"]["status"] == "skipped"
 
 
 @pytest.mark.asyncio
 async def test_analytical_falls_back_when_no_answerable_table(tmp_path, monkeypatch):
     """A question no table can answer (model declines to write SQL) must skip the
-    structured step cleanly and fall back to map-reduce — not surface an error."""
+    structured step cleanly and fall back to the documents — not surface an error."""
     reg, table = _make_pay_duckdb(tmp_path, monkeypatch)
     monkeypatch.setattr(structured, "generate",
                         lambda **kw: "No table here contains contract data.")
-    import src.agent.strategies.map_reduce as mr
+    from src.agent.strategies import search
 
-    async def fake_mr(state, vector_store, schema_registry):
-        return {"retrieved_chunks": [], "fellback_mr": True}
-    monkeypatch.setattr(mr, "retrieve_map_reduce", fake_mr)
+    async def documents(state, vector_store):
+        return {"retrieved_chunks": [], "fellback": True, "warnings": []}
+    monkeypatch.setattr(search, "retrieve", documents)
 
     state = {"question": "list DHA contracts", "user_groups": ["ALL"], "retrieval_attempts": 0}
     result = await retrieve_analytical(state, vector_store=MagicMock(), schema_registry=reg)
-    assert result.get("fellback_mr") is True
+    assert result.get("fellback") is True
     assert result["structured_trace"]["status"] == "skipped"
 
 

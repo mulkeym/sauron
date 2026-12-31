@@ -34,10 +34,12 @@ async def library(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "tabular_duckdb_path", str(tmp_path / "tables.duckdb"))
     for place in ("src.ingestion.embedder.embed_texts", "src.ingestion.tabular_ingest.embed_texts"):
         monkeypatch.setattr(place, embed)
-    for place in ("src.ingestion.embedder.embed_query", "src.agent.strategies.lookup.embed_query"):
-        monkeypatch.setattr(place, lambda text: [0.1, 0.2, 0.3])
-    monkeypatch.setattr("src.agent.strategies.lookup.get_feedback_boosts_sync", lambda *a: {})
-    monkeypatch.setattr("src.agent.strategies.sweep._extract_date_filter", lambda *a: None)
+    monkeypatch.setattr("src.ingestion.embedder.embed_query", lambda text: [0.1, 0.2, 0.3])
+    monkeypatch.setattr("src.agent.strategies.search.embed_queries", embed)
+    monkeypatch.setattr("src.agent.strategies.search.get_feedback_boosts", AsyncMock(return_value={}))
+    monkeypatch.setattr("src.agent.strategies.search.generate", lambda user_prompt, **k: ", ".join(re.findall(r"\[Passage (\d+)\]", user_prompt)))
+    monkeypatch.setattr("src.retrieval.prf.expand_query_with_prf", AsyncMock(side_effect=lambda q, v, *a: (q, v)))
+    monkeypatch.setattr("src.retrieval.dates.documents_of_date", lambda *a: None)
     monkeypatch.setattr("src.agent.graph.retrieve_structured", AsyncMock(return_value={}))
     monkeypatch.setattr("src.figures.service.image_policy", lambda *a: False)
     monkeypatch.setattr(synthesizer, "_source_urls", lambda ids: {})
@@ -85,6 +87,7 @@ async def library(tmp_path, monkeypatch):
         return sorted(found, key=lambda c: -c.score)[:top_k]
     monkeypatch.setattr(lib.store, "hybrid_search_reranked", search)
     monkeypatch.setattr(lib.store, "hybrid_search", search)
+    monkeypatch.setattr(lib.store, "fit", lambda question, texts: [0.9 for _ in texts])
     monkeypatch.setattr(lib.store, "rerank_chunks", lambda chunks, *a, **k: lib.reranked.extend(chunks))
     return lib
 

@@ -1,17 +1,13 @@
 {% extends "settings_base.html" %}
-{% block title %}All Settings - Settings{% endblock %}
+{% import "macros.html" as ui %}
+{% block title %}All settings - Sauron{% endblock %}
 {% block settings_content %}
-<h1>All Settings</h1>
-<p class="section-desc">Every application configuration field is available here. Saved values persist in the data volume. Fields marked “restart required” take effect after Sauron restarts. Changing embedding models also requires rebuilding the document index.</p>
-<form hx-post="/admin/api/settings" hx-target="#save-status" hx-swap="innerHTML">
+{% call ui.head("All settings", "Every setting there is. Some only take effect after Sauron is restarted; they say so.") %}{% endcall %}
+<form hx-post="/admin/api/settings" hx-target="#save-status">
   <input type="hidden" name="keep_blank_secrets" value="true">
   {% for group, fields in catalog.items() %}
-  <details class="settings-section" {% if loop.first %}open{% endif %}>
-    <summary><strong>{{ group }}</strong> ({{ fields|length }})</summary>
-    {% include "settings_fields.html" %}
-  </details>
+  <details class="fold"{% if loop.first %} open{% endif %}><summary>{{ group }} <span class="fine">{{ fields|length }}</span></summary>{% include "settings_fields.html" %}</details>
   {% endfor %}
-  <button type="submit">Save all settings</button>
-  <span id="save-status" role="status" aria-live="polite"></span>
+  {{ ui.save() }}
 </form>
 {% endblock %}

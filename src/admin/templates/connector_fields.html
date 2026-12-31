@@ -1,0 +1,15 @@
+{# The fields of a web connector: `c` is one, or none for a new one. #}
+{% set id = "conn-" ~ (c.id if c else "new") %}
+{% set depth = c.crawl_depth if c else 1 %}
+<div class="fields">
+  <div class="f"><label for="{{ id }}-name">Name</label><input type="text" id="{{ id }}-name" name="name" value="{{ c.name if c else '' }}" placeholder="Vendor release notes" required></div>
+  <div class="f"><label for="{{ id }}-url">First page</label><input type="text" id="{{ id }}-url" name="base_url" value="{{ c.base_url if c else '' }}" placeholder="https://docs.example.com/releases/" required></div>
+  <div class="f"><label for="{{ id }}-set">Dataset</label><select id="{{ id }}-set" name="dataset_id"><option value="0">None</option>{% for d in datasets %}<option value="{{ d.id }}"{% if c and c.dataset_id == d.id %} selected{% endif %}>{{ d.name }}{% if not d.active %} (off){% endif %}</option>{% endfor %}</select></div>
+  <div class="f"><label for="{{ id }}-category">Category</label><input type="text" id="{{ id }}-category" name="category" value="{{ c.category if c else '' }}" placeholder="Found by itself"></div>
+  <div class="f"><label for="{{ id }}-groups">Groups, separated by commas</label><input type="text" id="{{ id }}-groups" name="acl_groups" value="{{ (c.acl_groups or [])|join(', ') if c else '' }}" placeholder="Same as the dataset"></div>
+  <div class="f"><label for="{{ id }}-depth">Links to follow</label><select id="{{ id }}-depth" name="crawl_depth">{% for value, label in [(0, "None, only this page"), (1, "One level"), (2, "Two levels"), (3, "Three levels")] %}<option value="{{ value }}"{% if value == depth %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+  <div class="f"><label for="{{ id }}-pattern">Only links that match (regular expression)</label><input type="text" id="{{ id }}-pattern" name="url_pattern" value="{{ c.url_pattern if c else '' }}" placeholder="/releases/.*"><small>Empty: every link on the same site.</small></div>
+  <div class="f"><label for="{{ id }}-max">Pages at most</label><input type="number" id="{{ id }}-max" name="max_pages" value="{{ c.max_pages if c else 100 }}" min="1"></div>
+  <div class="f"><label for="{{ id }}-types">Only files of these types, separated by commas</label><input type="text" id="{{ id }}-types" name="download_file_types" value="{{ (c.download_file_types or [])|join(', ') if c else '' }}" placeholder="pdf, docx"><small>Pages are then only searched for links. Empty: pages and files.</small></div>
+  <div class="f"><label for="{{ id }}-more">More first pages, one per line</label><textarea id="{{ id }}-more" name="additional_urls" rows="3">{{ (c.additional_urls or [])|join("\n") if c else "" }}</textarea></div>
+</div>

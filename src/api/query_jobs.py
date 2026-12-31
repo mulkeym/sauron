@@ -12,6 +12,7 @@ import uuid
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from src.audit.activity import query_activity_span
 from src.generation.rag_chain import agent_query_streamed
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,7 @@ class QueryJobQueue:
         from src.config import settings
         self._ttl = ttl_seconds if ttl_seconds is not None else settings.async_query_ttl_seconds
         self._max_jobs = max_jobs if max_jobs is not None else settings.max_async_query_jobs
-        self._job_timeout = job_timeout if job_timeout is not None else settings.async_query_timeout_seconds
+        self._job_timeout = job_timeout
         self._jobs: dict[str, QueryJob] = {}
         self._queue: asyncio.Queue | None = None
         self._worker_running = False
@@ -180,63 +181,41 @@ class QueryJobQueue:
             if job is None:
                 self._queue.task_done()
                 continue
-            t0 = time.time()
+            from src.config import settings
+            timeout = self._job_timeout if self._job_timeout is not None else settings.answer_time_limit
             try:
                 vector_store, schema_registry, metadata_store = self._stores
                 job.status = QueryStatus.PROCESSING
-                # Cap each job so a wedged query (e.g. a hung vLLM call) can't hold
-                # a worker slot forever. The ceiling is generous — this mode exists
-                # for long queries — and only catches genuinely stuck work.
-                result = await asyncio.wait_for(
-                    agent_query_streamed(
-                        question=job.question, user_groups=job.groups,
-                        vector_store=vector_store, schema_registry=schema_registry,
-                        metadata_store=metadata_store,
-                        step_callback=lambda node, detail=None, _t=token: self.update_step(_t, node, detail),
-                        skip_cache=job.skip_cache, conversation=job.conversation,
-                        session_id=job.session_id, agent_id=job.agent_id,
-                    ),
-                    timeout=self._job_timeout,
-                )
-                citation_dicts = [c.model_dump() for c in result.citations]
-                job.warnings = result.warnings
-                job.images = result.images
-                self.complete(token, answer=result.answer, citations=citation_dicts,
-                              cached=result.cached, cached_query=result.cached_query)
-                strategy = result.query_type or ""
-                if not strategy and job.classification:
-                    strategy = str(job.classification.get("query_type") or "")
-                from src.audit.activity import record_query_activity
-                await record_query_activity(
-                    source="rest", tool="query_async",
-                    username=job.username, user_groups=job.groups,
-                    query_text=job.question, strategy=strategy,
-                    duration_seconds=round(time.time() - t0, 2),
-                    status="ok", cache_hit=bool(result.cached),
-                )
+                async with query_activity_span(source="rest", tool="query_async", username=job.username,
+                                               user_groups=job.groups, query_text=job.question) as span:
+                    # Cap each job so a wedged query (e.g. a hung vLLM call) can't hold
+                    # a worker slot forever. The ceiling is generous — this mode exists
+                    # for long queries — and only catches genuinely stuck work.
+                    result = await asyncio.wait_for(
+                        agent_query_streamed(
+                            question=job.question, user_groups=job.groups,
+                            vector_store=vector_store, schema_registry=schema_registry,
+                            metadata_store=metadata_store,
+                            step_callback=lambda node, detail=None, _t=token: self.update_step(_t, node, detail),
+                            skip_cache=job.skip_cache, conversation=job.conversation,
+                            session_id=job.session_id, agent_id=job.agent_id,
+                        ),
+                        timeout=timeout,
+                    )
+                    span.cache_hit = bool(result.cached)
+                    span.strategy = result.query_type or str((job.classification or {}).get("query_type") or "")
+                    citation_dicts = [c.model_dump() for c in result.citations]
+                    job.warnings = result.warnings
+                    job.images = result.images
+                    self.complete(token, answer=result.answer, citations=citation_dicts,
+                                  cached=result.cached, cached_query=result.cached_query)
             except asyncio.TimeoutError:
-                logger.error(f"Async query {token} timed out after {self._job_timeout}s")
+                logger.error(f"Async query {token} timed out after {timeout}s")
                 self.fail(token, "Query timed out")
-                from src.audit.activity import record_query_activity
-                await record_query_activity(
-                    source="rest", tool="query_async",
-                    username=job.username, user_groups=job.groups,
-                    query_text=job.question,
-                    duration_seconds=round(time.time() - t0, 2),
-                    status="error", error="Query timed out",
-                )
             except Exception as e:
                 # Log the full detail server-side; return only a generic message.
                 logger.error(f"Async query {token} failed: {e}\n{traceback.format_exc()}")
                 self.fail(token, _GENERIC_ERROR)
-                from src.audit.activity import record_query_activity
-                await record_query_activity(
-                    source="rest", tool="query_async",
-                    username=job.username, user_groups=job.groups,
-                    query_text=job.question,
-                    duration_seconds=round(time.time() - t0, 2),
-                    status="error", error=_GENERIC_ERROR,
-                )
             self._queue.task_done()
 
 

@@ -157,21 +157,21 @@ async def test_preview_uses_real_graph_without_changing_live_profile_or_cache(mo
     from src.admin.profile_routes import PreviewRequest, run_preview
     from src.api import routes_ingest
     from src.agent import synthesizer
-    from src.agent.strategies import lookup
     from src.db.schema_registry import SchemaRegistry
 
     metadata = AsyncMock()
     metadata.list_documents.return_value = [SimpleNamespace(doc_id="d1", acl_groups=["team"], dataset_id=0)]
     vs = MagicMock()
-    vs.hybrid_search_reranked.return_value = [RetrievedChunk(text="Use the documented branch template.", score=1,
+    vs.hybrid_search.return_value = [RetrievedChunk(text="Use the documented branch template.", score=1,
         metadata=ChunkMetadata(doc_id="d1", filename="guide.md", doc_type="md", chunk_index=0, start_char=0, acl_groups=["team"]))]
-    vs.expand_window.side_effect = lambda chunks, window: chunks
+    vs.fit.side_effect = lambda question, texts: [0.9 for _ in texts]
+    vs.neighbours.return_value = []
     monkeypatch.setattr(routes_ingest, "get_metadata_store", lambda: metadata)
     monkeypatch.setattr(routes_ingest, "get_vector_store", lambda: vs)
     monkeypatch.setattr(routes_ingest, "get_schema_registry", SchemaRegistry)
-    monkeypatch.setattr(lookup, "embed_query", lambda q: [0.1, 0.2])
-    monkeypatch.setattr(lookup, "get_feedback_boosts_sync", lambda *a: {})
-    monkeypatch.setattr("src.agent.strategies.sweep._extract_date_filter", lambda *a: None)
+    monkeypatch.setattr("src.agent.strategies.search.embed_queries", lambda texts: [[0.1, 0.2] for _ in texts])
+    monkeypatch.setattr("src.agent.strategies.search.get_feedback_boosts", AsyncMock(return_value={}))
+    monkeypatch.setattr("src.agent.strategies.search.generate", lambda **k: "1")
     monkeypatch.setattr(synthesizer, "_source_urls", lambda ids: {})
     monkeypatch.setattr("src.retrieval.query_cache.cache_store", MagicMock(side_effect=AssertionError("preview must not cache")))
     def generate(**kwargs):
@@ -185,9 +185,9 @@ async def test_preview_uses_real_graph_without_changing_live_profile_or_cache(mo
     assert result["response_kind"] == "answer"
     assert result["citations"][0]["doc_id"] == "d1"
     assert result["evidence"][0]["snippet"] == "Use the documented branch template."
-    assert vs.hybrid_search_reranked.call_args.kwargs["top_k"] == 15
-    assert vs.hybrid_search_reranked.call_args.kwargs["doc_ids"] == ["d1"]
-    assert vs.expand_window.call_args.kwargs["window"] == 1
+    assert vs.hybrid_search.call_args_list[0].kwargs["top_k"] == 60
+    assert vs.hybrid_search.call_args.kwargs["doc_ids"] == ["d1"]
+    assert vs.neighbours.call_args_list[0].args[1] == 1
     assert active_snapshot() == before and not store.PROFILE_PATH.exists()
     request.user_groups = []
     empty = await run_preview("general", request)

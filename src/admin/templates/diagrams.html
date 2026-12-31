@@ -1,25 +1,19 @@
 {% extends "base.html" %}
-{% block title %}Diagrams - SAURON{% endblock %}
+{% import "macros.html" as ui %}
+{% block title %}Diagrams - Sauron{% endblock %}
 {% block content %}
-<h1>Source diagrams</h1>
-<p>Find stored network topologies, Venn diagrams and other illustrations. Images retain their source document permissions.</p>
-<p><a href="/admin/settings/advanced">Storage and image limits</a> · <a href="/admin/settings/profiles">Answer attachment preferences</a></p>
-<form id="diagram-search" class="settings-section">
-  <div class="form-group"><label for="diagram-query">Search diagrams</label><input id="diagram-query" required maxlength="5000" placeholder="Branch SD-WAN failover topology"></div>
-  <div class="form-group"><label for="diagram-groups">Test as groups</label><input id="diagram-groups" value="ALL" aria-describedby="diagram-groups-help"><p id="diagram-groups-help">Comma-separated groups. ALL tests unrestricted admin access; empty means no access.</p></div>
-  <button type="submit">Search</button>
-</form>
-<p id="diagram-status" role="status" aria-live="polite"></p>
-<div id="diagram-results"></div>
-<section class="settings-section">
-  <h2>Stored images</h2>
-  <p>Documents ingested before image retention need their original source again. Backfill verifies the original file hash and preserves existing text, tables and permissions. It can take several minutes.</p>
-  <div id="diagram-inventory"></div>
-  <form id="diagram-backfill">
-    <div class="form-group"><label for="diagram-document">Document needing images</label><select id="diagram-document" required></select></div>
-    <div class="form-group"><label for="diagram-source">Matching original source file</label><input id="diagram-source" type="file" accept=".emf,.vsdx,.pdf,.docx,.pptx,.xlsx,.xlsm" required></div>
-    <button id="diagram-backfill-button" type="submit">Extract and store images</button>
-  </form>
+{% call ui.head("Diagrams", "Pictures and drawings from your documents. People only get those of documents they can use.") %}<a class="btn" href="/admin/settings/answers#inline-diagrams">Diagrams in answers</a>{% endcall %}
+<section class="part"><form id="diagram-search" class="fields">
+  <div class="f"><label for="diagram-query">What it shows</label><input type="text" id="diagram-query" required maxlength="5000" placeholder="Failover between two sites"></div>
+  <div class="f"><label for="diagram-groups">As someone in these groups</label><input type="text" id="diagram-groups" value="ALL" aria-describedby="diagram-groups-help"><small id="diagram-groups-help">Separated by commas. ALL is an administrator; empty sees nothing.</small></div>
+  <div class="all"><button type="submit" class="btn main">Search</button></div></form>
+  <p id="diagram-status" role="status" aria-live="polite"></p><div id="diagram-results" class="pictures"></div></section>
+<section class="part"><h2>Stored pictures</h2><p>Documents that were read before Sauron kept pictures need their original file once more. Their text, tables and groups stay as they are. It can take several minutes.</p>
+  <div class="scroll"><table><thead><tr><th>Document</th><th class="num">Pictures</th><th class="num">Described by the model</th><th class="num">Read from the drawing</th><th class="num">Size</th></tr></thead><tbody id="diagram-inventory"></tbody></table></div>
+  <form id="diagram-backfill" class="stack"><h3>Add the pictures of an older document</h3><div class="fields">
+    <div class="f"><label for="diagram-document">Document</label><select id="diagram-document" required></select></div>
+    <div class="f"><label for="diagram-source">Its original file</label><input id="diagram-source" type="file" accept=".emf,.vsdx,.pdf,.docx,.pptx,.xlsx,.xlsm" required></div></div>
+    <button id="diagram-backfill-button" type="submit" class="btn">Add pictures</button></form>
   <p id="diagram-backfill-status" role="status" aria-live="polite"></p>
 </section>
 <script src="/admin/static/diagrams.js" defer></script>

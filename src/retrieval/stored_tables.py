@@ -17,6 +17,12 @@ from src.retrieval.models import RetrievedChunk
 logger = logging.getLogger(__name__)
 
 UNREADABLE = "The tables stored from the documents could not be read in full, so details from them may be missing."
+
+
+def only_matching_rows(shown: int, table: str, of: int) -> str:
+    return f"Only the {shown} rows that match the question best were used from {table}. It has {of:,} rows."
+
+
 _SHARE = 0.2  # of the text for one answer: what all tables together may take up
 
 
@@ -118,13 +124,6 @@ def _room() -> int:
     return int(settings.llm_max_context * _SHARE)
 
 
-async def document_tables(doc_id, state, vector_store, schema_registry) -> list[RetrievedChunk]:
-    """The tables of one document that are short enough to read whole."""
-    schemas = _readable(schema_registry, state)
-    tables = await asyncio.to_thread(_tables_of, doc_id, schemas, vector_store) if schemas else []
-    return [c for t in tables if not (c := t.as_source({}, _room())).metadata.source_locator]
-
-
 async def _matching_rows(questions, state, vector_store) -> list[RetrievedChunk]:
     """The rows that fit the question or one of its parts, best first."""
     from src.ingestion.embedder import embed_texts
@@ -160,7 +159,7 @@ async def add_stored_tables(result, questions, state, vector_store, schema_regis
     scores = {chunk_key(r): r.score for r in rows}
     tables = [t for t in tables if any(chunk_key(p) in scores for p in t.passages)]
     tables.sort(key=lambda t: -max(scores.get(chunk_key(p), 0.0) for p in t.passages))
-    already = {(c.metadata.doc_id, c.original) for c in chunks if c.original}  # read for a broad question
+    already = {(c.metadata.doc_id, c.original) for c in chunks if c.original}
     queried = ((result.get("structured_trace") or {}).get("sql") or "").lower() if result.get("sql_results") else ""
     room, added, shown_whole = _room(), [], set()
     for table in tables:
@@ -174,8 +173,7 @@ async def add_stored_tables(result, questions, state, vector_store, schema_regis
         if source.metadata.source_locator and table.schema.table not in queried:
             name = table_source(table.schema.table[len(duckdb_table_name(table.doc_id, "")):])[0]
             shown = source.original.count("\n")
-            warnings.append(f"Only the {shown} rows that match the question best were used from "
-                            f"{source.metadata.filename}, {name}. It has {len(table.lines):,} rows.")
+            warnings.append(only_matching_rows(shown, f"{source.metadata.filename}, {name}", len(table.lines)))
 
     # The sentences about a table's rows give way to the table, unless it could not be read.
     replaced = shown_whole | {chunk_key(c) for c in added}

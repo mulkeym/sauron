@@ -1,96 +1,64 @@
 {% extends "settings_base.html" %}
-{% block title %}Answer Profiles - Settings{% endblock %}
+{% import "macros.html" as ui %}
+{% block title %}Answer profiles - Sauron{% endblock %}
 {% block settings_content %}
-<link rel="stylesheet" href="/admin/static/answer_profiles.css">
 <div id="profile-page">
-  <h1>Answer Profiles</h1>
-  <p>Shape how Sauron searches and answers. Test a working draft, then publish it for new questions.</p>
-  <p id="active-profile" class="profile-banner"></p>
-  <div class="profile-toolbar">
-    <div class="form-group"><label for="profile-picker">Working profile</label><select id="profile-picker"></select></div>
-    <button id="new-profile" type="button" class="btn-secondary">Create a copy</button>
-    <button id="reload-profiles" type="button" class="btn-secondary">Reload saved profiles</button>
-  </div>
-  <p id="profile-status" role="status" aria-live="polite"></p>
-  <div id="profile-error" role="alert" tabindex="-1" hidden></div>
-  <div class="profile-layout">
-    <div>
-      <form id="profile-editor">
-        <section class="settings-section">
-          <h2>Working draft</h2>
-          <p id="draft-status" class="profile-help"></p>
-          <div class="form-group"><label for="profile-name">Name</label><input id="profile-name" name="name" maxlength="100" required></div>
-          <div class="form-group"><label for="profile-description">Description</label><input id="profile-description" name="description" maxlength="500"></div>
-          <div class="form-group"><label for="profile-instructions">Answer instructions</label><textarea id="profile-instructions" name="instructions" rows="8" maxlength="20000" aria-describedby="instruction-help"></textarea>
-            <p id="instruction-help" class="profile-help">Set terminology, tone, and procedure format. Shared team instructions also apply. Source access checks and citation rules always remain in effect.</p></div>
-          <details id="prompt-disclosure"><summary>View the full prompts</summary>
-            <button id="refresh-prompt" type="button" class="btn-secondary">Refresh from draft</button>
-            <h3>Answer prompt</h3><pre id="resolved-prompt">Open to compose this draft's prompt.</pre>
-            <h3>Routing prompt</h3><pre id="routing-prompt"></pre>
-            <p class="profile-help">Automatic routing also receives the tables available to the requesting user's groups.</p>
-          </details>
-        </section>
-        <section class="settings-section">
-          <h2>Retrieval</h2>
-          <div class="form-group"><label for="profile-strategy">Routing strategy</label><select id="profile-strategy" name="strategy">
-            <option value="auto">Automatic classification</option><option value="lookup">Targeted lookup</option><option value="procedure">Procedure guidance</option><option value="troubleshooting">Troubleshooting</option><option value="sweep">Search across documents</option><option value="analytical">Structured database query</option><option value="cross_reference">Cross-reference sources</option><option value="temporal">Date-oriented lookup</option><option value="metadata">Document catalog</option>
-          </select></div>
-          <div class="form-group"><label for="profile-routing">Automatic routing instructions</label><textarea id="profile-routing" name="routing_instructions" rows="4" maxlength="6000" aria-describedby="routing-help"></textarea>
-            <p id="routing-help" class="profile-help">Explain when to use existing strategies. A fixed routing strategy bypasses classification and learned strategy overrides. Procedure and troubleshooting also require their staged rollout flags in All Settings.</p></div>
-          <div class="form-group"><label for="profile-depth">Retrieval depth</label><select id="profile-depth" name="retrieval_depth" aria-describedby="depth-help"><option value="focused">Focused</option><option value="balanced">Balanced</option><option value="thorough">Thorough</option></select>
-            <p id="depth-help" class="profile-help">Focused: 15 lookup candidates / 50 discovery results. Balanced: 30 / 250. Thorough: 60 / 500. Broader searches can take longer; depth does not guarantee complete coverage.</p></div>
-          <div class="form-row">
-            <div class="form-group"><label for="profile-graph">Knowledge graph enrichment</label><select id="profile-graph" name="graph_enrichment"><option value="true">Enabled</option><option value="false">Disabled</option></select></div>
-            <div class="form-group"><label for="profile-structured">Structured table lookup</label><select id="profile-structured" name="structured_lookup"><option value="true">Enabled</option><option value="false">Disabled</option></select></div>
-          </div>
-          <div class="form-row">
-            <div class="form-group"><label for="profile-memory">Learned strategy overrides</label><select id="profile-memory" name="strategy_memory" aria-describedby="memory-help"><option value="false">Disabled</option><option value="true">Allow when automatic</option></select><p id="memory-help" class="profile-help">Also requires the system's Strategy Memory setting to be enabled.</p></div>
-            <div class="form-group"><label for="profile-subtasks">Maximum extra subqueries</label><input id="profile-subtasks" name="max_subtasks" type="number" min="0" max="8" required></div>
-          </div>
-        </section>
-        <section class="settings-section">
-          <h2>Diagrams in answers</h2>
-          <div class="form-group"><label for="profile-images">Attach source diagrams</label><select id="profile-images" name="images"><option value="inherit">Use system setting</option><option value="auto">Automatically include cited diagrams</option><option value="requested">Only for diagram questions</option><option value="off">Disabled</option></select></div>
-          <div class="form-group"><label for="profile-max-images">Maximum diagrams per answer</label><input id="profile-max-images" name="max_images" type="number" min="0" max="5" value="2" required><p class="profile-help">The system maximum still applies. Images must come from permitted cited evidence.</p></div>
-          <h2>When details or evidence are missing</h2>
-          <div class="form-group"><label for="profile-clarification">Clarification behavior</label><select id="profile-clarification" name="clarification"><option value="when_needed">Ask when missing details affect the procedure</option><option value="answer_with_caveats">Give supported information with caveats</option></select></div>
-          <fieldset class="profile-fields"><legend>Details Sauron may ask for</legend>
-            <label><input type="checkbox" name="clarification_fields" value="platform"> Platform</label>
-            <label><input type="checkbox" name="clarification_fields" value="software_version"> Software version</label>
-            <label><input type="checkbox" name="clarification_fields" value="environment"> Environment</label>
-            <label><input type="checkbox" name="clarification_fields" value="site"> Site</label>
-          </fieldset>
-          <div class="form-group"><label for="profile-evidence">Insufficient evidence</label><select id="profile-evidence" name="insufficient_evidence"><option value="partial">Allow cited partial answers and identify gaps</option><option value="abstain">Abstain when the complete answer is unsupported</option></select></div>
-          <div class="profile-actions"><button id="save-draft" type="submit">Save draft</button><button id="publish-profile" type="button" class="btn-secondary" aria-describedby="publish-help">Publish saved draft</button></div>
-          <p id="publish-help" class="profile-help">Save edits before publishing. Publishing activates this profile for new MCP and API answers; questions already running keep their original revision.</p>
-        </section>
-      </form>
-      <section class="settings-section">
-        <h2>Published revisions</h2>
-        <p class="profile-help">Activate an earlier revision to roll back. The working draft is preserved.</p>
-        <div class="form-group"><label for="revision-picker">Revision</label><select id="revision-picker"></select></div>
-        <details><summary>Inspect revision settings</summary><pre id="revision-settings"></pre></details>
-        <button id="activate-revision" type="button" class="btn-secondary">Activate selected revision</button>
-        <details><summary>Publication history</summary><ul id="activation-history"></ul></details>
-      </section>
-    </div>
-    <aside class="profile-preview settings-section" aria-labelledby="preview-heading">
-      <h2 id="preview-heading">Try a question</h2>
-      <p class="profile-help">Runs the current draft against your indexed documents. Does not publish changes, reuse cached answers, or train strategy memory.</p>
-      <form id="profile-preview-form">
-        <div class="form-group"><label for="preview-question">Question</label><textarea id="preview-question" rows="4" maxlength="5000" required placeholder="How do we deploy a new branch edge?"></textarea></div>
-        <div class="form-group"><label for="preview-groups">Test as groups</label><input id="preview-groups" aria-describedby="groups-help" placeholder="engineering, network-ops"><p id="groups-help" class="profile-help">Comma-separated document ACL group names. Empty means no document access. ALL explicitly tests unrestricted access.</p></div>
-        <div class="form-group"><label for="preview-dataset">Dataset ID</label><input id="preview-dataset" type="number" min="0" value="0" aria-describedby="dataset-help"><p id="dataset-help" class="profile-help">Use 0 for all datasets accessible to these groups.</p></div>
-        <button id="run-preview" type="submit">Run draft preview</button>
-      </form>
-      <p id="preview-status" role="status" aria-live="polite">No preview yet.</p>
-      <section id="preview-result" hidden aria-label="Draft preview result">
-        <p id="preview-meta"></p><div id="preview-answer"></div><div id="preview-images"></div>
-        <ul id="preview-warnings"></ul>
-        <h3>Evidence supplied to the model</h3><div id="preview-evidence"></div>
-      </section>
-    </aside>
-  </div>
+{% call ui.head("Answer profiles", "How Sauron searches and answers. Change a draft, try it, then publish it for new questions.") %}{% endcall %}
+<div class="tools">
+  <label for="profile-picker">Profile</label><select id="profile-picker" class="short"></select>
+  <button id="new-profile" type="button" class="btn">Create a copy</button><button id="reload-profiles" type="button" class="btn">Load again</button>
+  <span id="active-profile" class="muted"></span>
+</div>
+<p id="profile-status" class="muted" role="status" aria-live="polite"></p>
+<div id="profile-error" class="note bad gap-after" role="alert" tabindex="-1" hidden></div>
+<div class="with-preview">
+<div>
+  <form id="profile-editor">
+    <section class="part"><h2>Draft</h2><p id="draft-status"></p>
+      <div class="f"><label for="profile-name">Name</label><input type="text" id="profile-name" name="name" maxlength="100" required></div>
+      <div class="f"><label for="profile-description">Description</label><input type="text" id="profile-description" name="description" maxlength="500"></div>
+      <div class="f"><label for="profile-instructions">Answer instructions</label><textarea id="profile-instructions" name="instructions" rows="8" maxlength="20000" aria-describedby="instruction-help"></textarea><small id="instruction-help">Your terms, the tone, and how procedures should look. The <a href="/admin/settings/answers">team instructions</a> count too. Access checks and citations always stay on.</small></div>
+      <details id="prompt-disclosure"><summary>Show everything the model is told</summary><div class="stack"><button id="refresh-prompt" type="button" class="btn small">Update from the draft</button>
+        <h3>For answers</h3><pre id="resolved-prompt">Open this to see it.</pre><h3>For sorting questions</h3><pre id="routing-prompt"></pre><p class="fine">With automatic sorting, the model also gets the names of the tables that the person's groups can use.</p></div></details>
+    </section>
+    <section class="part"><h2>Search</h2>
+      <div class="f"><label for="profile-strategy">Routing strategy</label><select id="profile-strategy" name="strategy"><option value="auto">Automatically, by question</option><option value="lookup">Look up a fact</option><option value="procedure">Guide through a procedure</option><option value="troubleshooting">Find the cause of a problem</option><option value="sweep">Search all documents</option><option value="analytical">Calculate from tables</option><option value="cross_reference">Compare sources</option><option value="temporal">Look up by date</option><option value="metadata">List documents</option></select></div>
+      <div class="f"><label for="profile-routing">Instructions for sorting questions</label><textarea id="profile-routing" name="routing_instructions" rows="4" maxlength="6000" aria-describedby="routing-help"></textarea><small id="routing-help">When to use which strategy. They only count if it is chosen automatically. Procedures and problems also have to be on under <a href="/admin/settings/advanced">All settings</a>.</small></div>
+      <div class="f"><label for="profile-depth">How much is searched</label><select id="profile-depth" name="retrieval_depth" aria-describedby="depth-help"><option value="focused">Little (it starts with 60 passages)</option><option value="balanced">Normal (it starts with 120 passages)</option><option value="thorough">Much (it starts with 240 passages)</option></select><small id="depth-help">A search goes on as long as it finds something. Starting with more takes longer and misses less.</small></div>
+      <div class="fields"><div class="f"><label for="profile-graph">Knowledge graph</label><select id="profile-graph" name="graph_enrichment"><option value="true">Use it</option><option value="false">Don't use it</option></select></div>
+        <div class="f"><label for="profile-structured">Tables</label><select id="profile-structured" name="structured_lookup"><option value="true">Look things up in them</option><option value="false">Don't</option></select></div>
+        <div class="f"><label for="profile-memory">What worked before</label><select id="profile-memory" name="strategy_memory" aria-describedby="memory-help"><option value="false">Don't use it</option><option value="true">Use it to choose the strategy</option></select><small id="memory-help">Has to be on under <a href="/admin/settings/retrieval">Search and reading</a> too.</small></div>
+        <div class="f"><label for="profile-subtasks">Extra searches at most</label><input id="profile-subtasks" name="max_subtasks" type="number" min="0" max="8" required></div></div>
+    </section>
+    <section class="part"><h2>Diagrams</h2>
+      <div class="fields"><div class="f"><label for="profile-images">Show diagrams in answers</label><select id="profile-images" name="images"><option value="inherit">As set for all of Sauron</option><option value="auto">Always, if a cited page has one</option><option value="requested">Only if someone asks for one</option><option value="off">Never</option></select></div>
+        <div class="f"><label for="profile-max-images">At most</label><input id="profile-max-images" name="max_images" type="number" min="0" max="5" value="2" required><small>The limit for all of Sauron counts too.</small></div></div>
+    </section>
+    <section class="part"><h2>When something is missing</h2>
+      <div class="f"><label for="profile-clarification">The question leaves out a detail</label><select id="profile-clarification" name="clarification"><option value="when_needed">Ask back if the procedure depends on it</option><option value="answer_with_caveats">Answer, and say what it depends on</option></select></div>
+      <fieldset class="f"><legend>Sauron may ask for</legend><div class="chips">{% for value, name in [("platform", "Platform"), ("software_version", "Software version"), ("environment", "Environment"), ("site", "Site")] %}<label class="chip"><input type="checkbox" name="clarification_fields" value="{{ value }}"><span>{{ name }}</span></label>{% endfor %}</div></fieldset>
+      <div class="f"><label for="profile-evidence">The documents don't answer everything</label><select id="profile-evidence" name="insufficient_evidence"><option value="partial">Answer what they do, and say what is missing</option><option value="abstain">Don't answer</option></select></div>
+      <div class="acts gap"><button id="save-draft" type="submit" class="btn">Save draft</button><button id="publish-profile" type="button" class="btn main" aria-describedby="publish-help">Publish saved draft</button></div>
+      <p id="publish-help" class="fine">Publishing makes this profile the one for all new questions. Questions that are being answered keep the old one.</p>
+    </section>
+  </form>
+  <section class="part"><h2>Published versions</h2><p>To go back, activate an earlier one. The draft stays as it is.</p>
+    <div class="acts gap"><label class="hide" for="revision-picker">Version</label><select id="revision-picker" class="short"></select><button id="activate-revision" type="button" class="btn">Activate selected revision</button></div>
+    <details><summary>Settings of this version</summary><pre id="revision-settings"></pre></details><details><summary>What was published when</summary><ul id="activation-history" class="plain-list"></ul></details>
+  </section>
+</div>
+<aside class="preview" aria-labelledby="preview-heading"><h2 id="preview-heading">Try a question</h2>
+  <p class="fine">Asks with the draft and your documents. It publishes nothing, and Sauron learns nothing from it.</p>
+  <form id="profile-preview-form" class="stack">
+    <div class="f"><label for="preview-question">Question</label><textarea id="preview-question" rows="4" maxlength="5000" required placeholder="How do we set up a new site?"></textarea></div>
+    <div class="f"><label for="preview-groups">As someone in these groups</label><input type="text" id="preview-groups" aria-describedby="groups-help" placeholder="engineering, network-ops"><small id="groups-help">Separated by commas. Empty sees nothing, ALL sees everything.</small></div>
+    <div class="f"><label for="preview-dataset">Dataset number</label><input id="preview-dataset" type="number" min="0" value="0" aria-describedby="dataset-help"><small id="dataset-help">0 for all datasets that these groups can use.</small></div>
+    <button id="run-preview" type="submit" class="btn main">Run draft preview</button></form>
+  <p id="preview-status" class="muted" role="status" aria-live="polite">No preview yet.</p>
+  <section id="preview-result" class="stack" hidden aria-label="Draft preview result"><p id="preview-meta" class="fine"></p><div id="preview-answer" class="answer-text"></div><div id="preview-images" class="pictures"></div><ul id="preview-warnings" class="plain-list"></ul>
+    <h3>Passages the model got</h3><div id="preview-evidence" class="stack"></div></section>
+</aside>
+</div>
 </div>
 <script type="application/json" id="profile-data">{{ profile_book | tojson }}</script>
 <script src="/admin/static/answer_profiles.js" defer></script>
