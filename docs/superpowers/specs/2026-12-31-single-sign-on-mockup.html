@@ -250,12 +250,11 @@ body { display: flex; flex-direction: column; } #stage { flex: 1; min-height: 0;
 .way { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 26px; margin-bottom: 30px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .way button { display: flex; align-items: center; gap: 9px; color: var(--muted); } .way button:disabled { opacity: 1; cursor: default; } .way b { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line-strong); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; } .way b svg { width: 15px; height: 15px; }
 .way .here button { color: var(--ink); font-weight: 600; } .way .here b { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .way .done b { background: var(--picked); border-color: var(--picked); color: var(--accent); } .way .done button:hover { color: var(--ink); }
-.kinds-of { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 10px; max-width: 820px; } .kind { display: flex; gap: 10px; padding: 13px 14px; border: 1px solid var(--line-strong); border-radius: 10px; cursor: pointer; } .kind:hover { background: var(--hover); } .kind:has(:checked) { background: var(--picked); border-color: var(--accent); } .kind b { display: block; font-weight: 600; } .kind small { display: block; color: var(--muted); font-size: 13px; }
+.box .todo { margin-top: 14px; } .box .tabs { flex-wrap: wrap; } .sent td { vertical-align: middle; } .sent td span { display: block; overflow-wrap: anywhere; } .sent td:nth-child(2) { color: var(--ink); } .sent .tick { min-height: 20px; }
 .give { display: grid; gap: 5px; } .give dt { font-weight: 600; } .give dd { margin: 0 0 9px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .todo { padding-left: 20px; display: grid; gap: 6px; max-width: 72ch; } .todo + * { margin-top: 14px; } details .note + .acts { margin-top: 14px; }
 .found strong { display: flex; align-items: center; gap: 8px; } .found svg.i { color: var(--accent); } .settings .savebar { flex-wrap: wrap; } .found code { background: none; padding: 0; }
-.came { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 20px 40px; } .came span, .came small { display: block; color: var(--muted); font-size: 13px; } .came strong { font-size: 18px; font-weight: 650; display: block; margin-top: 2px; } .ids { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; }
-.maps td { vertical-align: middle; } .maps td:first-child { width: 40%; } .maps select, .maps input { height: 32px; } .maps td.t input { width: 100%; max-width: 260px; font-weight: 400; } .sub { display: block; color: var(--muted); font-weight: 400; font-size: 13px; margin-top: 3px; } .sub code { font-size: 12px; background: none; padding: 0; }
+.maps td { vertical-align: middle; } .maps td:first-child { width: 40%; } .maps select, .maps input { height: 32px; } .maps td.t input { width: 100%; max-width: 260px; font-weight: 400; } .sub { display: block; color: var(--muted); font-weight: 400; font-size: 13px; margin-top: 3px; } .maps td.t code { overflow-wrap: anywhere; } .sub code { font-size: 12px; background: none; padding: 0; }
 .tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 7px; background: var(--picked); color: var(--ink); } .tag button { font-size: 17px; line-height: 1; width: 22px; height: 22px; margin-right: -6px; display: grid; place-items: center; border-radius: 5px; color: var(--muted); } .tag button:hover { color: var(--ink); background: var(--accent-soft); }
 .plainlist { padding-left: 18px; display: grid; gap: 5px; } .unit { align-self: center; color: var(--muted); } .aside { margin-top: 26px; }
 .message.alone { height: 100%; overflow: auto; } .message .eye { display: block; margin-left: -6px; } .message .ways { display: grid; gap: 10px; } .message .ways .btn { margin: 0; } .message .under { margin: 22px 0 0; } .message .under a { color: var(--muted); font-size: 13px; }
@@ -321,13 +320,21 @@ const full = `<span class="full-name"><b>S</b>tructured <b>A</b>gentic <b>U</b>n
 const badge = (on, text) => `<span class="badge${on === true ? '' : ' ' + on}"><i></i>${text}</span>`;
 
 const SERVICES = {
-  keycloak: {name: 'Keycloak', address: 'https://login.example.org/realms/company', groups: [
+  keycloak: {name: 'Keycloak', address: 'https://login.example.org/realms/company', field: 'groups', groups: [
       {id: '/network', to: [], like: 'network'}, {id: '/field-service', to: [], like: ''}, {id: '/sauron-admins', to: [], like: ''}, {id: '/wiki-editors', to: [], like: ''}]},
-  microsoft: {name: 'Microsoft', address: '7c1d0e52-0000-4000-8000-3f5a90b1c2d3', groups: [
+  ping: {name: 'PingFederate', address: 'https://sso.example.org', field: 'memberOf', groups: [
+      {id: 'CN=Network,OU=Groups,DC=example,DC=org', name: 'Network', to: [], like: 'network'}, {id: 'CN=Field Service,OU=Groups,DC=example,DC=org', name: 'Field Service', to: [], like: ''}, {id: 'CN=Sauron Admins,OU=Apps,DC=example,DC=org', name: 'Sauron Admins', to: [], like: ''}]},
+  microsoft: {name: 'Microsoft', address: 'https://login.microsoftonline.com/7c1d0e52-0000-4000-8000-3f5a90b1c2d3/v2.0', field: 'groups', ids: true, groups: [
       {id: '3f2a91c4-0000-4000-8000-1b7e55d0a001', name: '', to: [], like: ''}, {id: '9b04e7d8-0000-4000-8000-1b7e55d0a002', name: '', to: [], like: ''}, {id: 'c57d2210-0000-4000-8000-1b7e55d0a003', name: '', to: [], like: ''}]},
 };
-const S = {view: 'connect', service: 'keycloak', checked: false, missing: false, tried: false, admin: [], panel: ['network', 'field', 'security', 'planning']};
-const service = () => SERVICES[S.service];
+const HELP = {
+  keycloak: ['Keycloak', ['In your realm, create a client for Sauron with <b>Client authentication</b> on, and enter the two addresses.', 'Open its <b>Client scopes</b> and the scope that ends in “-dedicated”.', 'Choose <b>Add mapper</b>, <b>By configuration</b>, <b>Group Membership</b>, and enter <code>groups</code> as the token claim name.'], 'The address ends in <code>/realms/</code> and the name of the realm.'],
+  ping: ['PingFederate', ['Create an OAuth client for Sauron with the grant type <b>Authorization Code</b> and PKCE, and enter the two addresses.', 'In its OpenID Connect policy, add the attribute with the groups, for example <code>memberOf</code>.', 'Have it sent in the ID token or in the user information.'], 'The address is the base URL of PingFederate.'],
+  microsoft: ['Microsoft', ['In the Entra admin center, create an app registration for Sauron and enter the two addresses.', 'Under <b>Token configuration</b>, choose <b>Add groups claim</b>, then <b>Groups assigned to the application</b>. Microsoft sends no groups for people with more than 200.', 'Under <b>Enterprise applications</b>, assign the groups that should use Sauron.'], 'The address holds your directory ID. Microsoft\'s government and national clouds have addresses of their own.'],
+  general: ['Any other', ['Create a client (or “application”) for Sauron, with a secret, for the authorization code flow with PKCE.', 'Enter the two addresses as redirect addresses.', 'Have the groups, roles or another list of memberships sent with the sign-in.'], 'The address is called “issuer” in most documentation.'],
+};
+const S = {view: 'connect', service: 'keycloak', own: false, checked: false, missing: false, tried: false, admin: [], panel: ['network', 'field', 'security', 'planning']};
+const service = () => SERVICES[S.service] || {...SERVICES.keycloak, name: 'your service', address: 'https://login.example.org'};
 const shown = g => g.name || g.id;
 
 const MENU = [['', [['Overview', 'over'], ['Questions', 'ask'], ['Playground', 'play']]],
@@ -354,34 +361,33 @@ function wizard(step, body, foot) {
 
 const VIEWS = {
   connect() {
-    const ms = S.service === 'microsoft', other = S.service === 'other';
-    const kinds = [['keycloak', 'Keycloak', 'Your own sign-in service'], ['microsoft', 'Microsoft', 'Entra ID, as used by Microsoft 365'], ['other', 'Another one', 'Anything that speaks OpenID Connect']];
+    const s = service(), help = HELP[S.service];
     return wizard('connect', `
-    <section class="part"><h2>Which service signs people in?</h2><p>You can add a second one later, for example Microsoft beside Keycloak.</p>
-      <div class="kinds-of" role="radiogroup" aria-label="Sign-in service">${kinds.map(([k, n, d]) => `<label class="kind"><input type="radio" name="kind" value="${k}"${S.service === k ? ' checked' : ''}><span><b>${n}</b><small>${d}</small></span></label>`).join('')}</div></section>
-    <section class="part"><h2>Enter this in ${ms ? 'Microsoft' : other ? 'the service' : 'Keycloak'}</h2>
-      <p>${ms ? 'In the Entra admin center, under App registrations, create a registration for Sauron.' : other ? 'Create a client for Sauron there, with a secret.' : 'In your realm, create a client for Sauron with “Client authentication” on.'}</p>
+    <section class="part"><h2>Your sign-in service</h2><p>Any service that speaks OpenID Connect, such as Keycloak, PingFederate, Microsoft Entra ID or Okta. You can add a second one later.</p>
+      <div class="set"><label for="address">Address of the service</label><p class="help">${help[2]}</p><input id="address" type="text" value="${esc(s.address)}" spellcheck="false"></div>
+      <div class="set"><b>Certificate</b><p class="help">Only needed if your organization issues its own certificates.</p><div class="stack"><button type="button" class="btn small" data-do="own">${S.own ? 'Choose another file' : 'Add your organization\'s certificate'}</button>${S.own ? `<p class="st ok">${icon('ok')} Example Organization Root CA, valid until 2034</p>` : ''}</div></div></section>
+    <section class="part"><h2>Register Sauron there</h2><p>The administrator of the service needs these two addresses.</p>
       <dl class="give"><dt>Return address for the control panel</dt><dd><code>https://sauron.example.org/admin/signed-in</code><button type="button" class="btn small" data-do="copy">Copy</button></dd>
         <dt>Return address for My documents</dt><dd><code>https://chat.example.org/sauron/my-documents/signed-in</code><button type="button" class="btn small" data-do="copy">Copy</button></dd></dl>
-      <details><summary>How to have the groups sent</summary><ol class="todo">${ms ? `<li>Open <b>Token configuration</b> and choose <b>Add groups claim</b>.</li><li>Choose <b>Groups assigned to the application</b>. With more than 200 groups per person, Microsoft would otherwise send none.</li><li>Under <b>Enterprise applications</b>, assign the groups that should use Sauron.</li>`
-        : `<li>Open the client, then <b>Client scopes</b>, and its own scope, which ends in “-dedicated”.</li><li>Choose <b>Add mapper</b>, <b>By configuration</b>, <b>Group Membership</b>.</li><li>Enter <code>groups</code> as the name and as the token claim name.</li>`}</ol></details></section>
-    <section class="part"><h2>Enter this here</h2>
-      <div class="set"><label for="address">${ms ? 'Directory (tenant) ID' : 'Address of the service'}</label><p class="help">${ms ? 'On the overview page of the registration.' : other ? 'The issuer address from its documentation.' : 'The address of your Keycloak with the realm.'}</p>
-        <input id="address" type="text" value="${other ? '' : esc(service().address)}" placeholder="https://login.example.org" spellcheck="false"></div>
-      <div class="set"><label for="client">${ms ? 'Application (client) ID' : 'Client ID'}</label><p class="help">The name of Sauron in the service.</p><input id="client" type="text" value="${ms ? 'e8a4b6f0-0000-4000-8000-5d21c7f0a9e4' : 'sauron'}" spellcheck="false"></div>
+      <div class="box"><div class="tabs" role="group" aria-label="Instructions for">${Object.entries(HELP).map(([k, h]) => `<button type="button" data-help="${k}" aria-pressed="${k === S.service}">${h[0]}</button>`).join('')}</div>
+        <ol class="todo">${help[1].map(x => `<li>${x}</li>`).join('')}</ol></div></section>
+    <section class="part"><h2>What you got from there</h2>
+      <div class="set"><label for="client">Client ID</label><p class="help">The name of Sauron in the service.</p><input id="client" type="text" value="${s.ids ? 'e8a4b6f0-0000-4000-8000-5d21c7f0a9e4' : 'sauron'}" spellcheck="false"></div>
       <div class="set"><label for="secret">Client secret</label><p class="help">Kept like the other keys, and never shown again.</p><input id="secret" type="password" value="made-up-secret" autocomplete="off"></div>
-      <div class="set"><label for="button">Name on the button</label><p class="help">People see “Sign in with …”.</p><input id="button" type="text" value="${ms ? 'Microsoft' : other ? '' : 'Keycloak'}"></div>
-      ${S.checked ? `<div class="note plain found"><strong>${icon('ok')} The connection works</strong>${ms ? 'Microsoft answered for this directory.' : `The service answered as <code>${esc(service().address)}</code>.`} Its keys for checking sign-ins were read. The client ID and secret are used for the first time in the next step.</div>` : ''}</section>`,
+      <div class="set"><label for="button">Name on the button</label><p class="help">People see “Sign in with …”. Use the name they know.</p><input id="button" type="text" value="${s.name}"></div>
+      ${S.checked ? `<div class="note plain found"><strong>${icon('ok')} The connection works</strong>The service answered as <code>${esc(s.address)}</code>. Its keys for checking sign-ins were read. The client ID and secret are used for the first time in the next step.</div>` : ''}</section>`,
     `<button type="button" class="btn${S.checked ? '' : ' main'}" data-do="check">Check the connection</button><button type="button" class="btn${S.checked ? ' main' : ''}" data-go="try"${S.checked ? '' : ' disabled'}>Continue</button>`);
   },
   try() {
-    const g = service().groups, ms = S.service === 'microsoft';
+    const s = service(), g = s.groups;
+    const fields = [['name', ['Dana Reyes']], ['email', ['dana@example.org']], [s.field, g.map(x => x.id)], ['sub', ['5b1f0c7e-0000-4000-8000-77d0a2c4e911']]];
     const result = !S.tried ? `<p class="muted">Use your own account. A small window opens for it, and you stay signed in here as admin.</p><button type="button" class="btn main" data-do="signin">Sign in with ${service().name}</button>`
-      : S.missing ? `<div class="note"><strong>You were signed in, but no groups arrived</strong>Without groups, nobody would see any documents. ${ms ? 'Add the groups claim under Token configuration.' : 'Add the mapper “Group Membership” to the client in Keycloak.'} The steps are on the page before, under “How to have the groups sent”.</div>
+      : S.missing ? `<div class="note"><strong>You were signed in, but no groups arrived</strong>Without groups, nobody would see any documents. The administrator of ${s.name} has to add them. The steps are on the page before, under “Register Sauron there”.</div>
         <div class="acts"><button type="button" class="btn main" data-do="signin">Sign in again</button></div>`
-      : `<div class="came"><div><span>Signed in as</span><strong>Dana Reyes</strong><small>dana@example.org</small></div>
-          <div><span>${g.length} groups arrived</span><ul class="ids">${g.map(x => `<li><code>${esc(x.id)}</code></li>`).join('')}</ul>${ms ? '<small>Microsoft sends IDs instead of names. You can name them in the next step.</small>' : ''}</div></div>
-        <p class="fine">This test didn't change anything. Sauron keeps the names of the groups, not whose they are.</p>`;
+      : `<p>Signed in as <b>Dana Reyes</b>. ${s.name} sent these fields:</p>
+        <div class="scroll"><table class="sent"><thead><tr><th>Field</th><th>What arrived</th><th>Holds the groups</th></tr></thead><tbody>${fields.map(([f, v]) => `<tr class="plain"><td class="t"><code>${f}</code></td><td>${v.map(x => `<span>${esc(x)}</span>`).join('')}</td>
+          <td><label class="tick"><input type="radio" name="field" aria-label="${f} holds the groups"${f === s.field ? ' checked' : ''}>${f === s.field ? 'Yes, suggested' : ''}</label></td></tr>`).join('')}</tbody></table></div>
+        <p class="fine">${s.ids ? 'Microsoft sends IDs instead of names. You can name them in the next step. ' : ''}This test didn't change anything. Sauron keeps the names of the groups, not whose they are.</p>`;
     return wizard('try', `<section class="part"><h2>Sign in once yourself</h2><p>This shows what the service really tells Sauron about a person.</p>${result}</section>
       <p class="fine aside">In the mockup: <button type="button" class="link" data-do="missing">${S.missing ? 'show the good case' : 'show what happens when no groups arrive'}</button></p>`,
       `<button type="button" class="btn" data-go="connect">Back</button><button type="button" class="btn main" data-go="map"${S.tried && !S.missing ? '' : ' disabled'}>Continue</button>`);
@@ -390,7 +396,7 @@ const VIEWS = {
     const open = service().groups.filter(g => !g.to.length).length;
     return wizard('map', `<section class="part"><h2>What may each group see?</h2><p>People get the Sauron groups that you choose here. A company group without one gives access to nothing, even if it has the same name.</p>
       ${mapping()}
-      <details><summary>Add a group that didn't arrive</summary><div class="with short"><input type="text" id="typed" aria-label="${S.service === 'microsoft' ? 'Group ID' : 'Name of the group'}" placeholder="${S.service === 'microsoft' ? 'Object ID of the group' : '/planning'}"><button type="button" class="btn" data-do="addgroup">Add group</button></div>
+      <details><summary>Add a group that didn't arrive</summary><div class="with short"><input type="text" id="typed" aria-label="Value of the group" placeholder="${{microsoft: 'Object ID of the group', ping: 'CN=Planning,OU=Groups,DC=example,DC=org'}[S.service] || '/planning'}"><button type="button" class="btn" data-do="addgroup">Add group</button></div>
         <p class="fine">A sign-in only brings the groups of that person. Groups of others appear here once somebody in them signs in.</p></details></section>`,
       `<button type="button" class="btn" data-go="try">Back</button><button type="button" class="btn main" data-go="switch">Continue</button><span class="muted">${open ? `${open} of ${service().groups.length} groups give no access yet. That's fine if they shouldn't.` : 'Every group is mapped.'}</span>`);
   },
@@ -409,7 +415,7 @@ const VIEWS = {
     return frame('Single sign-on', `<div class="head"><div><h1>Single sign-on ${badge(true, 'On')}</h1><p>People sign in to the control panel and to My documents with their company account.</p></div><div class="end"><button type="button" class="btn" data-go="connect">Add a service</button></div></div>
       <section class="part"><h2>Sign-in services</h2><div class="scroll"><table><thead><tr><th>Service</th><th>Address</th><th class="num">Groups mapped</th><th>Last sign-in</th><th>State</th><th><span class="hide">Actions</span></th></tr></thead><tbody>
         <tr><td class="t">Keycloak</td><td>login.example.org</td><td class="num">3 of 5</td><td>4 minutes ago</td><td>${badge(true, 'On')}</td><td class="num"><div class="acts end"><button type="button" class="btn small" data-go="connect">Change</button><button type="button" class="btn small">Switch off</button></div></td></tr>
-        <tr class="idle"><td class="t">Microsoft</td><td>login.microsoftonline.com</td><td class="num">0 of 3</td><td>Only tried</td><td>${badge('off', 'Being set up')}</td><td class="num"><div class="acts end"><button type="button" class="btn small" data-go="try" data-service="microsoft">Continue</button></div></td></tr></tbody></table></div></section>
+        <tr class="idle"><td class="t">PingFederate</td><td>sso.example.org</td><td class="num">0 of 3</td><td>Only tried</td><td>${badge('off', 'Being set up')}</td><td class="num"><div class="acts end"><button type="button" class="btn small" data-go="try" data-service="ping">Continue</button></div></td></tr></tbody></table></div></section>
       <section class="part"><h2>Open WebUI ${badge('warn', 'Groups not checked')}</h2><p>Open WebUI tells Sauron which groups a person is in, and Sauron can't check that. If it passes on each person's own sign-in, Sauron checks it and uses the groups mapped here.</p>
         <details><summary>Switch it over</summary><ol class="todo"><li>In Open WebUI, open <b>Admin Settings, Connections</b> and the connection to Sauron.</li><li>Set <b>Auth</b> to <b>OAuth</b>. The key for Sauron stays where it is, in the headers.</li><li>Let people ask for a few days. Sauron counts here who comes with a sign-in.</li><li>Then switch it on. From that moment, questions without a sign-in are refused.</li></ol>
           <div class="note"><strong>12 of 14 people came with their own sign-in, 2 without</strong>The 2 probably use a password of their own in Open WebUI. After the switch they can't ask Sauron any more: <b>lee</b>, <b>sam</b>.</div>
@@ -431,7 +437,7 @@ const VIEWS = {
       <section class="part"><h2>Example groups</h2><p>Sauron came with 11 example groups and 6 example people. 9 of the groups are used by nothing.</p><button type="button" class="btn">Show and remove them</button></section>`, 'Dana Reyes');
   },
   signin() {
-    return `<div class="message alone"><main>${eye(96)}<h1>SAURON</h1><p>${full}</p><div class="ways"><button type="button" class="btn main" data-go="on">Sign in with Keycloak</button><button type="button" class="btn" data-go="on">Sign in with Microsoft</button></div>
+    return `<div class="message alone"><main>${eye(96)}<h1>SAURON</h1><p>${full}</p><div class="ways"><button type="button" class="btn main" data-go="on">Sign in with Keycloak</button><button type="button" class="btn" data-go="on">Sign in with PingFederate</button></div>
       <p class="under"><a href="#">Use the emergency account</a></p></main></div>`;
   },
   nothing() {
@@ -442,9 +448,9 @@ const VIEWS = {
 };
 
 function mapping() {
-  const ms = S.service === 'microsoft';
+  const ms = service().ids;
   return `<div class="scroll"><table class="maps"><thead><tr><th>Group in ${service().name}</th><th>Gives these groups in Sauron</th></tr></thead><tbody>${service().groups.map((g, i) => `<tr class="plain"><td class="t">
-      ${ms ? `<input type="text" data-name="${i}" value="${esc(g.name)}" placeholder="Name for this group" aria-label="Name for ${g.id}"><small class="sub"><code>${g.id}</code></small>` : `<code>${esc(g.id)}</code>`}</td>
+      ${ms ? `<input type="text" data-name="${i}" value="${esc(g.name)}" placeholder="Name for this group" aria-label="Name for ${g.id}"><small class="sub"><code>${g.id}</code></small>` : g.name ? `${esc(g.name)}<small class="sub"><code>${esc(g.id)}</code></small>` : `<code>${esc(g.id)}</code>`}</td>
     <td><div class="acts">${g.to.map(t => `<span class="tag">${t}<button type="button" data-drop="${i}:${t}" aria-label="Take ${t} away from ${esc(shown(g))}">×</button></span>`).join('')}
       ${!g.to.length && g.like ? `<button type="button" class="btn small" data-take="${i}:${g.like}">Use “${g.like}”, the same name</button>` : ''}
       <select data-add="${i}" aria-label="Add a Sauron group for ${esc(shown(g))}"><option value="">${g.to.length ? 'Add another' : 'Choose a group'}</option>${S.panel.filter(p => !g.to.includes(p)).map(p => `<option>${p}</option>`).join('')}</select>
@@ -455,7 +461,7 @@ const stage = document.getElementById('stage'), view = document.getElementById('
 let hush;
 const say = t => { said.textContent = t; said.hidden = false; clearTimeout(hush); hush = setTimeout(() => said.hidden = true, 1800); };
 function draw(top) { stage.innerHTML = VIEWS[S.view](); view.value = S.view; if (top) stage.querySelector('.page')?.scrollTo(0, 0); }
-function go(v) { S.view = v; if (S.service === 'other' && v !== 'connect') S.service = 'keycloak'; if (v !== 'connect') S.checked = true; if (['map', 'switch'].includes(v)) { S.tried = true; S.missing = false; } history.replaceState(null, '', '#' + v); draw(true); }
+function go(v) { S.view = v; if (v === 'connect') S.checked = false; if (v !== 'connect') S.checked = true; if (['map', 'switch'].includes(v)) { S.tried = true; S.missing = false; } history.replaceState(null, '', '#' + v); draw(true); }
 document.addEventListener('click', e => {
   const b = e.target.closest('button, a'); if (!b) return; if (b.matches('a')) e.preventDefault();
   const d = b.dataset;
@@ -463,6 +469,8 @@ document.addEventListener('click', e => {
   if (d.go) return go(d.go);
   if (d.take || d.drop) { const [i, t] = (d.take || d.drop).split(':'), g = service().groups[i]; g.to = d.take ? [...g.to, t] : g.to.filter(x => x !== t); return draw(); }
   if (d.do === 'theme') document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  if (d.help) { S.service = d.help; S.checked = S.tried = S.missing = false; S.admin = []; const top = stage.querySelector('.page').scrollTop; draw(); stage.querySelector('.page').scrollTop = top; return; }
+  if (d.do === 'own') { S.own = true; draw(); }
   if (d.do === 'copy') say('Copied');
   if (d.do === 'save') say('Saved');
   if (d.do === 'check') { S.checked = true; draw(); }
@@ -474,7 +482,6 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t === view) return go(t.value);
-  if (t.name === 'kind') { S.service = t.value; S.checked = S.tried = S.missing = false; S.admin = []; if (!SERVICES[t.value]) SERVICES.other = {name: 'the service', address: '', groups: SERVICES.keycloak.groups}; draw(); }
   if (t.name === 'admin') { S.admin = t.checked ? [...S.admin, t.value] : S.admin.filter(i => i !== t.value); draw(); }
   if (t.dataset.add && t.value) { service().groups[t.dataset.add].to.push(t.value); draw(); }
 });

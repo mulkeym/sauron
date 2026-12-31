@@ -16,15 +16,16 @@ built-in password is public, and new installations start with eleven example gro
 - People sign in to the control panel and to "My documents" with their company account.
 - An administrator sets this up with a wizard, without editing files, and can't lock everybody out.
 - Groups of the company are mapped to groups of Sauron, in one place.
-- Several sign-in services at the same time. Keycloak and Microsoft Entra ID (Microsoft 365) are the
-  first two; others that speak OpenID Connect should work too.
+- Any sign-in service that speaks OpenID Connect, such as Keycloak, PingFederate, Microsoft Entra ID or Okta, and
+  several at the same time. Sauron follows the standard; what differs between services is a setting or a small
+  extra part, never a second way of signing in.
 - Open WebUI hands on each person's own sign-in, so the same mapping applies there.
 
 ## Not goals
 
 - User accounts and passwords in Sauron, apart from one emergency account.
 - Rights for single people. Rights belong to groups, as everywhere in Sauron.
-- SAML. Copying all users and groups from the sign-in service (SCIM).
+- SAML, the older standard. It would need a library of its own. Copying all users and groups from the sign-in service (SCIM).
 - The chat page and the SharePoint widget. They get their own designs; see "What comes after".
 
 ## Approaches
@@ -37,19 +38,53 @@ built-in password is public, and new installations start with eleven example gro
    sign-in services doesn't fit it well.
 3. Leave sign-in to Open WebUI. Nothing to build, but no Sauron without Open WebUI.
 
+Within the first approach, one common core is proposed instead of a connector for each service. With connectors, every
+new service would be new code to secure, and an organization with an unusual setup would have to wait for one.
+
+## One core, and a few special parts
+
+The core is the same for every service: read its public description, send people there, check what comes back, find
+the groups in it, apply the mapping. Everything else is used only where a service needs it:
+
+| What differs | How it is handled | For example |
+|---|---|---|
+| Where the groups are, and what the field is called | The wizard shows every field that arrived, and the administrator picks one. Sauron looks in the sign-in itself and in the service's user information | `groups`, `memberOf`, `roles` |
+| What a group looks like | The mapping always keeps the whole value. Only the display is shortened | A name, a path, a directory name (`CN=Network Team,OU=…`), an ID |
+| Too many groups to send | Noticed and explained, no access | Microsoft, above 200 |
+| A certificate of the organization's own | Uploaded in the wizard, for this service only. Certificate errors can't be ignored here | Sign-in services inside a company network |
+| Access tokens that can't be read | Sauron asks the service about them (token introspection) | PingFederate, depending on its settings |
+| Instructions for the administrator | Text for Keycloak, PingFederate and Microsoft, and a general one | |
+
+If a service forbids shared secrets, Sauron can later sign with a key of its own (`private_key_jwt`). That isn't
+part of this step.
+
+### When one service hides behind another
+
+Microsoft 365 often hands the sign-in itself to a service of the organization, such as PingFederate or AD FS. People are
+sent there, use a password or a smart card, and are sent back. Sauron has no part in that: the card stays between the
+browser and that service. What matters is **where Sauron is registered**, because that service issues the sign-in:
+
+| Registered with | Good for | Groups |
+|---|---|---|
+| Microsoft | The SharePoint web part can sign people in silently later | Those in Microsoft, as IDs |
+| The service behind it | Independent of Microsoft. Works for every other website and for Open WebUI too | Whatever its administrator adds |
+
+Both are only an address in the wizard, and both can be on together. A person is known by the service and their ID there.
+People from two services are never merged because of the same name or mail address.
+
 ## From a sign-in to rights
 
 > A person gets the Sauron groups that their company groups are mapped to. Nothing else.
 
-| Group in Keycloak or Microsoft | Groups in Sauron |
+| Group in the sign-in service | Groups in Sauron |
 |---|---|
 | `network` | `network` |
 | `field-service` | `network`, `field` |
 | `wiki-editors` | (none: no access through this group) |
 
 - **A company group without a mapping gives access to nothing.** That also holds if it has the same
-  name as a group in Sauron. Sauron suggests equal names (ignoring case and Keycloak's leading `/`),
-  and an administrator accepts them.
+  name as a group in Sauron. Sauron suggests equal names (ignoring case, a leading `/` and the rest of a directory
+  name), and an administrator accepts them.
 - One company group can give several Sauron groups, and several can give the same one.
 - `ALL` can't be chosen and is never taken from a sign-in.
 - A mapping belongs to one sign-in service. `network` in Keycloak and `network` elsewhere are two groups.
@@ -62,9 +97,11 @@ built-in password is public, and new installations start with eleven example gro
 - A sign-in brings the groups of **that person** only. There is no list of all groups. Sauron remembers
   each group it has seen, without remembering whose it was, and shows new ones as waiting. Groups can
   also be typed in beforehand.
-- **Keycloak** sends names or paths, and only if its administrator adds groups to the sign-in. If none
-  arrive, the wizard says so and shows where to turn it on. A group renamed there loses its mapping: people
-  lose access until somebody maps the new name. That is the safe direction.
+- Most services send groups only after their administrator has added them. If none arrive, the wizard says so and shows
+  where to turn it on.
+- **Keycloak** sends names or paths, **PingFederate** whatever was set up there, often names of a directory. A group
+  that is renamed there loses its mapping: people lose access until somebody maps the new name. That is the safe
+  direction.
 - **Microsoft** sends IDs such as `3f2a…`, not names. The mapping keeps the ID, and the administrator gives it
   a readable name. Above 200 groups Microsoft leaves the groups out completely. Sauron notices, tells the
   person and the administrator why, and gives no access through groups. The wizard recommends to send only
@@ -74,10 +111,12 @@ built-in password is public, and new installations start with eleven example gro
 
 Under **Settings → Single sign-on**. Nothing changes for anybody until the last step.
 
-1. **Connect.** Keycloak, Microsoft or another service; its address, the client ID and the secret.
-   Sauron shows the addresses to enter there, ready to copy, and short instructions for that service.
-   "Check the connection" fetches its public data and names what is wrong in plain words.
-2. **Try it.** The administrator signs in as themselves. Sauron shows the name and the groups that arrived.
+1. **Connect.** The address of the service, the client ID and the secret, and its certificate if it has one of its own.
+   Sauron shows the addresses to enter there, ready to copy, and instructions for Keycloak, PingFederate, Microsoft or
+   any other service. "Check the connection" reads the service's public description and names what is wrong in
+   plain words.
+2. **Try it.** The administrator signs in as themselves. Sauron shows every field that arrived, suggests the one with the
+   groups, and the administrator confirms or changes that.
 3. **Map groups.** The groups that arrived, with suggestions. More can be typed in.
 4. **Switch on.** Choose who may open the control panel. It can only be switched on if the person who
    tried it has this right, and if the emergency account has a password of its own.
@@ -111,6 +150,7 @@ installations. What is saved in the control panel wins, as for all settings.
   first start and writes it to its log once.
 - Installations that still use the built-in password show a warning on the overview until it is changed.
 - After five wrong passwords, the next try has to wait, longer each time. The limit is adjustable.
+- Where passwords aren't allowed at all, it can be switched off. Then only a command on the server brings it back.
 
 ## Open WebUI
 
@@ -119,6 +159,7 @@ Open WebUI 0.14.3 can send a person's own access token with each question (authe
 
 - Sauron still needs both: the API key says which program asks, the token says who. The key already has a header of
   its own (`X-API-Key`) in the documented setup, so the token doesn't take its place.
+- Sauron checks a readable token itself. If the service issues others, it asks the service about each new one.
 - With Microsoft, Open WebUI has to ask for a token made for Sauron. The one it gets by default is meant for
   Microsoft's own services, and nobody else can check it. The wizard gives the line to add there.
 - An administrator chooses which programs' tokens are accepted. A token made for another program is refused.
@@ -142,32 +183,37 @@ ACL groups move from **Security** to a page of their own, **Settings → Groups*
 ## Security
 
 - Authorization code flow with PKCE, `state` and `nonce`. The implicit and password flows aren't used.
-- Every token is checked: signature with the service's current keys, issuer, audience, expiry. Only
+- Every token is checked: signature with the service's current keys (or the service's own answer about it), issuer,
+  audience, expiry. Only
   asymmetric algorithms are accepted, whatever the token itself names.
 - Sauron keeps no tokens of the service. Sessions are stored as keyed hashes, like those of "My documents".
 - The secret is kept like the other keys for outside services and never shown again.
 - Sign-ins, refused sign-ins, changes of mappings and switching on or off go to the audit log.
 - Addresses that people are sent to after a sign-in come from the settings, never from the request.
-- Microsoft requires https for the address of the control panel. Keycloak also accepts http. The wizard warns
+- "Ignore certificate errors", which exists for model servers, never applies to sign-in services.
+- Microsoft requires https for the address of the control panel, others may accept http. The wizard warns
   then, because a sign-in could be intercepted on the way.
 
-## Testing without Microsoft 365
+## Testing on our own servers
 
 | | How | Status after step 1 |
 |---|---|---|
-| Keycloak | The real one of the test environment, with a client of its own | Proven |
-| Microsoft sign-ins | A small stand-in in the tests that sends what Microsoft documents: IDs instead of names, more than 200 groups, changed keys, wrong audience | Built to the documentation, **not proven with Microsoft** |
+| The core, mapping, wizard | The real Keycloak of the test environment, with a client of its own | Proven |
+| One service behind another | A second realm in Keycloak that the first one hands the sign-in to | Proven for the redirects |
+| Tokens that Sauron has to ask about | Keycloak can answer such questions too | Proven with Keycloak |
+| What Microsoft and PingFederate send | A small stand-in in the tests: IDs, directory names, a single value instead of a list, other field names, more than 200 groups, changed keys, wrong audience | Built to the documentation, **not proven with either** |
+| Smart cards | Nothing to test in Sauron, the sign-in service handles them | |
 | SharePoint's page around the widget (later) | A local page at another address with Sauron in a frame | Not part of step 1 |
 
-The first installation in a real Microsoft 365 needs an hour with an administrator there. The wizard's "Try it"
-shows whether the groups arrive before anything is switched on.
+The first installation with another service needs a short test with its administrator. "Try it" in the wizard shows what
+arrives before anything is switched on.
 
 ## What comes after
 
 1. **Chat page:** Sauron's own page with answers, sources, diagrams and progress, for signed-in people, with
    a limit of questions per person that can be changed in the control panel.
 2. **Widget:** the chat page in a frame, for sites that the administrator allows by address. The first sign-in
-   opens a small window, because Keycloak and Microsoft don't show theirs inside other pages.
+   opens a small window, because sign-in services usually don't show theirs inside other pages.
 3. **SharePoint web part:** the same page without a second sign-in. It can only be tested in Microsoft 365.
 
 What is needed for them is decided here: several services at once, tokens that Sauron checks itself, mappings
@@ -175,7 +221,7 @@ by service, and sessions that aren't tied to the control panel.
 
 ## Order of work
 
-1. Checking tokens and the mapping, with the stand-in for Microsoft.
+1. The core: checking sign-ins, finding the groups, the mapping, with the stand-in for the other services.
 2. Sessions, emergency account and the sign-in pages.
 3. The wizard and the page **Groups**.
 4. Open WebUI with the person's own token.
