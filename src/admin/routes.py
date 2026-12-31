@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Request, Form, UploadFile, File, HTTPException, Depends
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from src.admin.assets import Marked
 from src.api.routes_ingest import get_metadata_store, get_vector_store, get_schema_registry
 from src.audit.statistics import KINDS, duration
 from src.config import settings
@@ -36,6 +37,7 @@ async def _require_admin_api(request: Request):
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(_require_admin_api)])
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+templates.env.add_extension(Marked)
 templates.env.globals["admin_name"] = lambda: settings.admin_username
 templates.env.globals["duration"] = duration
 templates.env.globals["page_label"] = page_label

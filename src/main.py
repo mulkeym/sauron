@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from src.admin.assets import Assets
 from src.api.routes_auth import router as auth_router
 from src.api.routes_ingest import (
     router as ingest_router,
@@ -184,7 +184,7 @@ def create_app() -> FastAPI:
     from src.documents_page.routes import router as documents_page_router
     app.include_router(documents_page_router)
     if ADMIN_STATIC.exists():
-        app.mount("/admin/static", StaticFiles(directory=str(ADMIN_STATIC)), name="admin-static")
+        app.mount("/admin/static", Assets(directory=str(ADMIN_STATIC)), name="admin-static")
     if mcp_http_app is not None:
         # Register only the exact MCP path. A root mount would intercept normal
         # FastAPI fallback handling such as the /admin -> /admin/ redirect.

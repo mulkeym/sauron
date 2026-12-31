@@ -53,7 +53,7 @@ def seen(html):
 
 def smuggled_pictures(html):
     """Every picture tag that isn't the eye of the page itself."""
-    return re.findall(r'<img(?! src="/admin/static/eye\.svg" alt="(?:Sauron)?" width="\d+" height="\d+">)[^>]*', html, re.I)
+    return re.findall(r'<img(?! src="/admin/static/eye\.svg\?v=[0-9a-f]{12}" alt="(?:Sauron)?" width="\d+" height="\d+">)[^>]*', html, re.I)
 
 
 def chart(html):

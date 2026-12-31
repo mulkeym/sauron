@@ -15,7 +15,7 @@ ICONS = [("icon", "eye.png"), ("icon", "eye.svg"), ("apple-touch-icon", "eye.png
 
 
 def icons(html):
-    return re.findall(r'<link rel="([a-z-]*icon)"[^>]*href="[^"]*?([\w.-]+)"', html)
+    return re.findall(r'<link rel="([a-z-]*icon)"[^>]*href="[^"]*?([\w.-]+)(?:\?v=\w+)?"', html)
 
 
 def shown(html):
@@ -26,8 +26,8 @@ def shown(html):
 def test_every_page_of_the_control_panel_shows_the_eye_and_the_full_name(panel, path):
     page = panel.get(path).text
     assert icons(page) == ICONS
-    assert re.search(r'<div class="rail">\s*<a class="brand" href="/admin/">\s*<img src="/admin/static/eye.svg"', page)
-    assert re.search(r'<div class="small-nav">\s*<img src="/admin/static/eye.svg"', page)  # narrow windows have no menu
+    assert re.search(r'<div class="rail">\s*<a class="brand" href="/admin/">\s*<img src="/admin/static/eye.svg\?', page)
+    assert re.search(r'<div class="small-nav">\s*<img src="/admin/static/eye.svg\?', page)  # narrow windows have no menu
     assert f"SAURON {FULL_NAME}" in shown(page)
 
 
@@ -39,7 +39,7 @@ def test_the_first_letters_of_the_full_name_are_marked(panel):
 def test_signing_in_shows_the_same(panel):
     panel.cookies.clear()
     page = panel.get("/admin/login").text
-    assert icons(page) == ICONS and '<img src="/admin/static/eye.svg"' in page
+    assert icons(page) == ICONS and '<img src="/admin/static/eye.svg?' in page
     assert f"SAURON {FULL_NAME}" in shown(page)
 
 
@@ -70,5 +70,6 @@ def test_the_picture_for_browsers_without_drawings_is_square_and_see_through():
 def test_the_eye_is_the_only_picture_that_other_tests_let_through(panel):
     page = panel.get("/admin/").text
     assert page.count("<img") == 2 and not smuggled_pictures(page)
-    for bad in (HOSTILE, '<IMG src=x>', '<img src="/admin/static/eye.svg" onerror="alert(1)">', '<img src="/admin/static/eye.svg" alt="" width="1" height="1" onload="alert(1)">'):
+    eye = re.search('<img [^>]*', page)[0]
+    for bad in (HOSTILE, "<IMG src=x>", '<img src="/admin/static/eye.svg" onerror="alert(1)">', eye + ' onload="alert(1)">'):
         assert smuggled_pictures(page + bad), bad
