@@ -167,11 +167,13 @@ def edition_clarification(state):
 
 
 def synthesis_question(state):
-    """The question as the model gets it, with the details that also choose the edition of a
-    document: the version, environment and product the user named earlier."""
+    """The question as the model gets it, with what the chat adds to it, and the details that also choose
+    the edition of a document: the version, environment and product the user named earlier."""
     question = _framed_question(state)
     if not state.get('stands_alone'):
         return question  # All earlier questions are in it.
+    if state.get('chat_note'):
+        question += '\n' + state['chat_note']
     from src.retrieval.editions import request_context
     details = request_context('', state.get('conversation'))
     named = [f"{label} {details[key]}" for key, label in (

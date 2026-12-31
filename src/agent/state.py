@@ -51,6 +51,7 @@ class QueryType(StrEnum):
 class AgentState(TypedDict, total=False):
     question: str
     typed_question: str | None  # the person's own words, when question is a rewritten follow-up
+    chat_note: str  # what the chat adds for the step that writes the answer: format, situation
     stands_alone: bool  # question is complete, so nothing of the conversation is attached to it
     diagram_discovery: bool  # direct search/list/show of stored figures
     every_figure: bool  # the question asks for all of them, so none are searched for

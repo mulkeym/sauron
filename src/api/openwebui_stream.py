@@ -14,6 +14,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 
+from src.agent.followup import Asked
 from src.api import openwebui
 from src.api.openwebui_draft import NOTICE, Draft, safe
 from src.api.routes_ingest import get_metadata_store, get_schema_registry, get_vector_store
@@ -66,6 +67,15 @@ def _count(number: int, thing: str) -> str:
     return f"{number} {thing}" + ("" if number == 1 else "s")
 
 
+def _understood(typed: str, asked: Asked) -> str:
+    """What a message in a running chat was taken to mean, if that is more than what it says."""
+    if not asked.stands_alone:
+        return "Searching for this message together with your earlier questions.\n\n"
+    return "".join(f"{label}: {text}\n\n" for label, text in (
+        ("Understood as", asked.question if asked.question != typed else ""), ("Form of the answer", asked.form),
+        ("Columns of the earlier table", ", ".join(asked.columns)), ("What you said about your situation", asked.situation)) if text)
+
+
 class _Progress:
     """What Open WebUI shows for each thing Sauron reports."""
     def __init__(self, reply: _Reply):
@@ -85,6 +95,8 @@ class _Progress:
 
     def lines(self, name: str, detail: dict | None) -> list[str]:
         detail = detail or {}
+        if name == "understood":
+            return self._note(safe(_understood(**detail)))
         if name == "classify.done":
             return [_status("Searching your documents")]
         if name == "reading":

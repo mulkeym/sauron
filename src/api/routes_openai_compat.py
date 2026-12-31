@@ -130,7 +130,7 @@ async def chat_completions(
             return _event_stream(openwebui_stream.stream_text(payload.model, about_page))
         return _completion(payload.model, about_page, question=question)
     history = without_page([{"role": m.role, "content": without_links(openwebui.message_text(m.content))}
-                            for m in payload.messages[:last_user_index] if m.role in ("user", "assistant")])[-8:]
+                            for m in payload.messages[:last_user_index] if m.role in ("user", "assistant")])
 
     if payload.stream:
         return _event_stream(openwebui_stream.stream_answer(

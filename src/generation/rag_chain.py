@@ -84,25 +84,30 @@ async def agent_query_streamed(
 ) -> RAGResponse:
     """Answer a question, reporting each step.
 
-    A ``conversation`` is used once, to complete a follow-up. From then on ``question`` is
-    the complete one and ``typed_question`` what the person wrote. Only their own words
-    choose document editions and excuse quotes.
+    A ``conversation`` is used once, to work out what the message asks for. From then on
+    ``question`` is the complete one and ``typed_question`` what the person wrote. Only their
+    own words choose document editions and excuse quotes. ``activity`` is told how the message
+    was understood.
     """
-    from src.agent.followup import resolve
+    from src.agent.followup import Asked, resolve
     from src.generation.llm_client import llm_session
     from src.agent.profiles import active_snapshot
     answer_profile = active_snapshot()
     with llm_session(headers=session_headers, agent_id=agent_id, session_id=session_id):
-        stands_alone = typed_question is not None
+        asked = Asked(question, typed_question is not None)
         if conversation and typed_question is None:
             typed_question = question
-            question, stands_alone = await resolve(question, conversation)
+            asked = await resolve(question, conversation)
+            question = asked.question
+            if activity is not None:
+                activity("understood", {"typed": typed_question, "asked": asked})
             conversation = [{**m, "content": m["content"][:4000]} for m in conversation]
         result = await _agent_query_streamed_bound(
             question=question, user_groups=user_groups, vector_store=vector_store,
             schema_registry=schema_registry, metadata_store=metadata_store,
             step_callback=step_callback, skip_cache=skip_cache, answer_profile=answer_profile, conversation=conversation,
-            typed_question=typed_question, stands_alone=stands_alone, activity=activity,
+            typed_question=typed_question, stands_alone=asked.stands_alone,
+            chat_note=asked.note(typed_question or question), activity=activity,
         )
 
         from src.figures.service import answer_images
@@ -121,7 +126,7 @@ async def agent_query_streamed(
 async def _agent_query_streamed_bound(
     question: str, user_groups: list[str], vector_store, schema_registry,
     metadata_store=None, step_callback=None, skip_cache: bool = False, answer_profile=None, conversation=None,
-    typed_question: str | None = None, stands_alone: bool = False, activity=None,
+    typed_question: str | None = None, stands_alone: bool = False, chat_note: str = "", activity=None,
 ) -> RAGResponse:
     from src.agent.profiles import active_snapshot
     answer_profile = answer_profile or active_snapshot()
@@ -148,7 +153,7 @@ async def _agent_query_streamed_bound(
         schema_registry=schema_registry, metadata_store=metadata_store,
         step_callback=step_callback,
         answer_profile=answer_profile, conversation=conversation, typed_question=typed_question,
-        stands_alone=stands_alone,
+        stands_alone=stands_alone, chat_note=chat_note,
         **({"activity": activity} if activity is not None else {}),
     )
 

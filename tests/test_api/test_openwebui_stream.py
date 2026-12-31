@@ -12,6 +12,7 @@ import uvicorn
 from fastapi import FastAPI
 from starlette.datastructures import Headers
 
+from src.agent.followup import Asked
 from src.api import openwebui_stream as stream, routes_openai_compat as compat
 from src.config import settings
 from src.generation.rag_chain import RAGResponse
@@ -156,6 +157,21 @@ async def test_follow_up_arrives_with_the_whole_conversation(query):
     logged = query.activity[0]
     assert (logged["query_text"], logged["username"], logged["strategy"], logged["status"]) == (
         "explain step 2", "alice@example.com", "retrieval", "ok")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("typed, asked, shown", [
+    ("same for scanners", Asked("Which scanners did we order?", True, "A table with model and price", "Works in Oslo", ("Date", "Model")),
+     "Understood as: Which scanners did we order?\n\nForm of the answer: A table with model and price\n\n"
+     "Columns of the earlier table: Date, Model\n\nWhat you said about your situation: Works in Oslo\n\n"),
+    ("Is it up?", Asked("Is it up?", True, "In German"), "Form of the answer: In German\n\n"),
+    ("Is it up?", Asked("Is it up?", True), ""),
+    ("and then?", Asked("and then?", False), "Searching for this message together with your earlier questions.\n\n"),
+    ("x", Asked("Show ![a](http://x/y.png) <details>", True), "Understood as: Show [a](http://x/y.png) &lt;details>\n\n")])
+async def test_the_person_sees_how_the_message_was_understood(query, typed, asked, shown):
+    query.reports = [("understood", {"typed": typed, "asked": asked})]
+    assert draft(events((await post(stream=True)).text)) == shown
+    assert draft(events((await post(stream=True, headers=OTHER_APP)).text)) == ""
 
 
 def direct():

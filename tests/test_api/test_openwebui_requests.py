@@ -141,3 +141,10 @@ def test_follow_up_is_handed_on_with_its_conversation_and_logged_as_typed(sauron
     assert asked["question"] == "explain step 2" and asked["conversation"] == follow_up()[:2]
     assert "typed_question" not in asked and sauron.sent == []
     assert sauron.activity.await_args.kwargs["query_text"] == "explain step 2"
+
+
+def test_a_long_chat_is_handed_on_whole(sauron):
+    """"Always in German" can stand in the first of many messages. The model reads as much as fits."""
+    chat = [{"role": role, "content": f"{role} {n}"} for n in range(20) for role in ("user", "assistant")]
+    assert ask(sauron, [*chat, {"role": "user", "content": "explain step 2"}]).status_code == 200
+    assert sauron.query.await_args.kwargs["conversation"] == chat
