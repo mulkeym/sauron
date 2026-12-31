@@ -192,4 +192,4 @@ dialog .row { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8p
 .message h1 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; margin-bottom: 10px; }
 .message p { color: var(--muted); font-size: 15px; } .message p b { color: var(--ink); font-weight: 600; }
 .message .btn { margin-top: 22px; height: 42px; padding: 0 22px; }
-.message .ways { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; } .message .ways .btn { margin: 0; } .message .under { margin-top: 24px; font-size: 13px; } .message .note { margin-top: 18px; overflow-wrap: anywhere; }
+.message .ways { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; } .message .ways .btn { margin: 0; text-decoration: none; } .message .under { margin-top: 24px; font-size: 13px; } .message .note { margin-top: 18px; overflow-wrap: anywhere; }

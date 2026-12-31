@@ -38,7 +38,7 @@
       {{ said("username") }}{{ said("password") }}<button type="submit" class="btn">Change it</button></form></details>
 </section>
 <form method="post" action="{{ api }}/settings">
-<section class="part"><h2>Sessions</h2>
+<section class="part"><h2>Sessions and access</h2>
   {{ count("session_minutes", "Check a person again after", "Changed groups and closed accounts reach Sauron at the latest then. People who are still signed in at the service don't notice.", "minutes") }}
   <div class="set"><label for="emergency_account">Emergency account</label><p class="help">It can be switched off where passwords aren't allowed. Sign in with your company account to do that.</p><div>{{ ui.on_off("emergency_account", emergency) }}{{ said("emergency_account") }}</div></div>
   {{ count("wrong_passwords", "Wrong passwords before a wait", "After that, each further try has to wait longer.", "in a row") }}

@@ -63,6 +63,12 @@ async def test_without_a_service_it_is_as_before(panel):
     assert (await panel.client.get("/admin/documents")).status_code == 200
 
 
+async def test_the_form_with_the_password_says_where_it_comes_from(panel):
+    """With "no-referrer", browsers send "Origin: null" with a form, and Sauron refuses that."""
+    for page in ("/admin/login?choose=1", "/admin/emergency"):
+        assert (await panel.client.get(page)).headers["referrer-policy"] == "same-origin", page
+
+
 async def test_the_whole_way(panel):
     page = await follow(panel.client, "/admin/documents?q=a%20b")
     assert page.status_code == 200 and "Sign in with Keycloak" in page.text and 'type="password"' not in page.text
@@ -72,7 +78,7 @@ async def test_the_whole_way(panel):
     assert (came.status_code, came.headers["location"]) == (302, "/admin/documents?q=a%20b")
     page = await panel.client.get("/admin/documents?q=a%20b")
     assert page.status_code == 200 and "dana@example.org" in page.text.split('class="who"')[1][:200]
-    assert came.headers["cache-control"] == "no-store" and came.headers["referrer-policy"] == "no-referrer"
+    assert came.headers["cache-control"] == "no-store" and came.headers["referrer-policy"] == "same-origin"
 
 
 async def test_cookies(panel, monkeypatch):

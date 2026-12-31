@@ -42,7 +42,8 @@ async def _services(store) -> list[sso.Service]:
 
 
 def _finished(response, **headers):
-    response.headers.update({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"} | headers)
+    # Not "no-referrer": browsers then send no usable Origin with the form for the password. Other sites get nothing with this one either.
+    response.headers.update({"Cache-Control": "no-store", "Referrer-Policy": "same-origin"} | headers)
     return response
 
 

@@ -19,7 +19,7 @@
     <td><label class="tick"><input type="radio" name="field" value="{{ f.name }}" aria-label="{{ f.name }} holds the groups" required{% if f.name == chosen %} checked{% endif %}>{% if f.suggested %}Yes, suggested{% endif %}</label></td></tr>
   {% endfor %}</tbody></table></div>
   {% for note in attempt.notes %}<p class="note">{{ note }}</p>{% endfor %}
-  <p class="fine">{% if ids %}{{ service.name }} sends IDs instead of names. You can name them in the next step. {% endif %}This test didn't change anything. Sauron keeps the names of the groups, not whose they are.</p>
+  <p class="fine">{% if ids %}Groups that arrive as IDs can get a name in the next step. {% endif %}This test didn't change anything. Sauron keeps the names of the groups, not whose they are.</p>
   <a class="btn" href="{{ test }}">Sign in again</a>
 {% endif %}
 </section>

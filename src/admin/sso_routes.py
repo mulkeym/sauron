@@ -316,7 +316,7 @@ async def connect(request: Request, service_id: int | None = None):
         service = await sso.add_service(store, typed["name"], draft=connection)
         await _admin()._record(request, f"Began to set up signing in with {service.name}")
     else:
-        if connection != service.current:
+        if service.connection and connection != service.current:
             await _admin()._record(request, f"Entered another connection to {service.name}. It isn't in use yet")
         service = await _keep(store, service, connection, name=typed["name"])
     try:
