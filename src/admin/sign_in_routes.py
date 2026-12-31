@@ -134,18 +134,23 @@ async def to_the_service(request: Request, service_id: int, next: str = "", move
     return await depart(request, store, service, next, moved=bool(moved), again=bool(again))
 
 
+def _wizard(service: sso.Service) -> str:
+    return f"/admin/settings/sign-on/{service.id}"
+
+
 async def depart(request: Request, store, service: sso.Service, next: str, *, purpose: str = "sign-in", moved: bool = False, again: bool = False):
     """Send the browser to the service. It comes back to the saved address, so it has to begin there too."""
     saved = settings.control_panel_address.rstrip("/")
     there, here = urlsplit(saved), urlsplit(str(request.url))
-    if saved and not moved and purpose == "sign-in" and (there.scheme, there.netloc) != (here.scheme, here.netloc):
-        return _to(f"{saved}/admin/sign-in/{service.id}?{urlencode({'next': next, 'moved': 1})}")
+    trying = purpose == "try"
+    if saved and not moved and (there.scheme, there.netloc) != (here.scheme, here.netloc):
+        return _to(f"{saved}{_wizard(service)}/test?moved=1" if trying else f"{saved}/admin/sign-in/{service.id}?{urlencode({'next': next, 'moved': 1})}")
     browser = request.cookies.get(BROWSER, "")
     browser = browser if len(browser) == 43 else secrets.token_urlsafe(32)  # Several tabs share one.
     try:
         address = await sign_in.start(store, service, PANEL, next, browser, purpose, again)
     except Problem as problem:
-        return _problem(request, 503, problem, service)
+        return _to(f"{_wizard(service)}/try?problem=1") if trying else _problem(request, 503, problem, service)
     response = _to(address)
     _keep(response, BROWSER, browser, 60 * sign_in.MINUTES, there.scheme == "https")
     return response
@@ -155,6 +160,8 @@ async def depart(request: Request, store, service: sso.Service, next: str, *, pu
 async def back_from_the_service(request: Request):
     store = _admin().get_metadata_store()
     came = await sign_in.arrive(store, PANEL, request.query_params, request.cookies.get(BROWSER, ""))
+    if came.trying:
+        return _to(f"{_wizard(came.service)}/try" + ("?problem=1" if came.kind == "problem" else ""))
     if came.kind == "problem":
         return _problem(request, 400, came.problem, came.service, came.next)
     if came.kind == "nothing":

@@ -3,12 +3,7 @@
 {% block title %}Security - Sauron{% endblock %}
 {% block settings_content %}
 {% call ui.head("Security") %}{% endcall %}
-<section class="part" id="admin-access"><h2>Signing in here</h2><p>The one account for this control panel.</p>
-  <form hx-post="/admin/api/settings" hx-target="#save-status"><div class="fields">
-    <div class="f"><label for="admin_username">User name</label><input type="text" id="admin_username" name="admin_username" value="{{ settings.admin_username }}" autocomplete="username"></div>
-    <div class="f"><label for="admin_password">New password</label><input type="password" id="admin_password" name="admin_password" placeholder="Leave it empty to keep it" autocomplete="new-password"></div></div>
-    <div class="acts gap below"><button type="submit" class="btn">Save</button><span id="save-status" role="status" aria-live="polite"></span></div></form>
-</section>
+<section class="part"><h2>Signing in here</h2><p>Company accounts, and the emergency account with its password, are under <a href="/admin/settings/sign-on">Single sign-on</a>.</p></section>
 <section class="part" id="api-applications"><h2>Programs and their API keys</h2><p>Open WebUI and other programs need a key to reach Sauron. Which documents a person may see depends on the person's groups, not on the key. Keys from older versions are under <code>legacy</code>.</p>
   <div id="api-apps-panel" class="stack">{% include "api_apps.html" %}</div>
   <details><summary>Add a program</summary>

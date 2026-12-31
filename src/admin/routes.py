@@ -1553,7 +1553,7 @@ async def settings_page(request: Request):
     redirect = _require_login(request)
     if redirect:
         return redirect
-    return RedirectResponse(url="/admin/settings/security", status_code=307)
+    return RedirectResponse(url="/admin/settings/sign-on", status_code=307)
 
 
 @router.get("/settings/{section}", response_class=HTMLResponse)
@@ -1561,7 +1561,7 @@ async def settings_section_page(request: Request, section: str):
     redirect = _require_login(request)
     if redirect:
         return redirect
-    if section not in ("security", "models", "retrieval", "system", "maintenance", "answers", "advanced", "profiles", "my-documents"):
+    if section not in ("security", "models", "retrieval", "system", "maintenance", "answers", "advanced", "profiles", "my-documents", "sign-on"):
         raise HTTPException(status_code=404)
     ctx = {"settings": settings, "active": section}
     if section == "models":
@@ -1573,6 +1573,9 @@ async def settings_section_page(request: Request, section: str):
     if section == "my-documents":
         from src.admin import my_documents_routes
         ctx |= await my_documents_routes.context(get_metadata_store(), saved="saved" in request.query_params)
+    if section == "sign-on":
+        from src.admin import sso_routes
+        ctx |= await sso_routes.context(get_metadata_store(), request)
     if section == "profiles":
         from src.admin.profile_routes import list_profiles
         ctx["profile_book"] = list_profiles()
@@ -2134,6 +2137,8 @@ router.include_router(dataset_router)
 from src.admin.my_documents_routes import router as my_documents_router
 router.include_router(my_documents_router)
 router.include_router(sign_in_routes.router)
+from src.admin.sso_routes import router as sso_router
+router.include_router(sso_router)
 from src.admin.overview_routes import router as overview_router
 router.include_router(overview_router)
 

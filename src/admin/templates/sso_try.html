@@ -1,0 +1,28 @@
+{% extends "sso_wizard.html" %}
+{% import "macros.html" as ui %}
+{% block step %}
+{% set test = page ~ "/" ~ service.id ~ "/test" %}
+{% set good = attempt and (chosen or fields) %}
+<form method="post" action="{{ api }}/{{ service.id }}/field">
+<section class="part"><h2>Sign in once yourself</h2><p>This shows what {{ service.name }} really tells Sauron about a person.</p>
+{% if trouble %}<div class="note bad" role="alert"><strong>The sign-in didn't work</strong>{{ trouble }} {{ trouble.fix }}</div>{% endif %}
+{% if problem %}<p class="status-err" role="alert">{{ problem }}</p>{% endif %}
+{% if not attempt %}
+  <p class="muted">Use your own account. You come back to this page, and stay signed in here as {{ request.state.person.name }}.</p>
+  <a class="btn main" href="{{ test }}">Sign in with {{ service.name }}</a>
+{% else %}
+  {% if found.state == "too_many" %}<div class="note"><strong>You were signed in, but {{ service.name }} left your groups out</strong>You are in too many groups. Microsoft does this above 200. Let it only send the groups that are assigned to Sauron. The steps are on the page before, under “Register Sauron there”.</div>
+  {% elif not found.groups %}<div class="note"><strong>You were signed in, but no groups arrived</strong>Without groups, nobody would see any documents. The administrator of {{ service.name }} has to add them. The steps are on the page before, under “Register Sauron there”. If one of the fields below holds them after all, choose it.</div>{% endif %}
+  <p>Signed in as <b>{{ attempt.name }}</b>. {{ service.name }} sent these fields:</p>
+  <div class="scroll"><table class="sent plain"><thead><tr><th>Field</th><th>What arrived</th><th>Holds the groups</th></tr></thead><tbody>
+  {% for f in fields %}<tr><td class="t"><code>{{ f.name }}</code></td><td>{% for value in f.values[:40] %}<span>{{ value|truncate(300) }}</span>{% endfor %}{% if f.values|length > 40 %}<span class="muted">and {{ f.values|length - 40 }} more</span>{% endif %}</td>
+    <td><label class="tick"><input type="radio" name="field" value="{{ f.name }}" aria-label="{{ f.name }} holds the groups" required{% if f.name == chosen %} checked{% endif %}>{% if f.suggested %}Yes, suggested{% endif %}</label></td></tr>
+  {% endfor %}</tbody></table></div>
+  {% for note in attempt.notes %}<p class="note">{{ note }}</p>{% endfor %}
+  <p class="fine">{% if ids %}{{ service.name }} sends IDs instead of names. You can name them in the next step. {% endif %}This test didn't change anything. Sauron keeps the names of the groups, not whose they are.</p>
+  <a class="btn" href="{{ test }}">Sign in again</a>
+{% endif %}
+</section>
+<div class="savebar"><a class="btn" href="{{ page }}/{{ service.id }}/connect">Back</a><button type="submit" class="btn{% if good %} main{% endif %}"{% if not good %} disabled{% endif %}>Continue</button></div>
+</form>
+{% endblock %}

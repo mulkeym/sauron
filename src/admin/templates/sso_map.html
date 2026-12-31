@@ -1,0 +1,13 @@
+{% extends "sso_wizard.html" %}
+{% import "macros.html" as ui %}
+{% block step %}
+<section class="part"><h2>What may each group see?</h2><p>People get the Sauron groups that you choose here. A company group without one gives access to nothing, even if it has the same name.</p>
+  {% if rows %}<div class="scroll"><table class="maps"><thead><tr><th>Group in {{ service.name }}</th><th>Gives these groups in Sauron</th></tr></thead><tbody>{% for row in rows %}{% include "sso_map_row.html" %}{% endfor %}</tbody></table></div>
+  {% else %}<p class="muted">No group has arrived yet.</p>{% endif %}
+  <details{% if problem or not rows %} open{% endif %}><summary>Add a group that didn't arrive</summary>
+    <form class="with short" method="post" action="{{ api }}/{{ service.id }}/groups"><input type="text" name="value" value="{{ typed }}" aria-label="The group as {{ service.name }} sends it" placeholder="{{ rows[0].group.value if rows else "/planning" }}" autocomplete="off" spellcheck="false"{% if problem %} aria-invalid="true"{% endif %}><button type="submit" class="btn">Add group</button></form>
+    {% if problem %}<p class="status-err" role="alert">{{ problem }}</p>{% endif %}
+    <p class="fine">Enter it exactly as {{ service.name }} sends it. A sign-in only brings the groups of that person. Groups of others appear here once somebody in them signs in.</p></details>
+</section>
+<div class="savebar"><a class="btn" href="{{ page }}/{{ service.id }}/try">Back</a><a class="btn main" href="{{ page }}/{{ service.id }}/switch">Continue</a><span id="mapped" class="muted" role="status">{{ how_far }}</span></div>
+{% endblock %}

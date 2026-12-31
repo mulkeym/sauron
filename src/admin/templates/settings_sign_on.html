@@ -1,0 +1,49 @@
+{% extends "settings_base.html" %}
+{% import "macros.html" as ui %}
+{% macro act(path, text, question="", yes="", look="") %}<form method="post" action="{{ api }}/{{ path }}"><button type="submit" class="btn small{{ look }}"{% if question %} data-sure="{{ question }}" data-yes="{{ yes }}"{% endif %}>{{ text }}</button></form>{% endmacro %}
+{% macro said(field) %}{% if problem and problem.field == field %}<p class="status-err" role="alert">{{ problem }}</p>{% endif %}{% endmacro %}
+{% macro count(name, label, help, unit) %}<div class="set"><label for="{{ name }}">{{ label }}</label><p class="help" id="{{ name }}-help">{{ help }}</p>
+  <div><div class="with"><input type="number" id="{{ name }}" name="{{ name }}" value="{{ numbers[name].value }}" min="{{ numbers[name].least }}" max="{{ numbers[name].most }}" required aria-describedby="{{ name }}-help"{% if problem and problem.field == name %} aria-invalid="true"{% endif %}><span class="unit">{{ unit }}</span></div>{{ said(name) }}</div></div>{% endmacro %}
+{% block title %}Single sign-on - Sauron{% endblock %}
+{% block settings_content %}
+<div class="head"><div><h1>Single sign-on {{ ui.badge(on) }}</h1><p>People sign in to the control panel and to My documents with their company account. What they may see follows from their groups there.</p></div>
+  {% if services %}<div class="end"><a class="btn" href="{{ page }}/new">Add a service</a></div>{% endif %}</div>
+{% if just_on %}<div class="note plain gap-after found" role="status"><strong>{{ ui.icon("ok") }}Signing in with {{ just_on.name }} is switched on</strong>Try it in a private window before you sign out here.</div>{% endif %}
+{% if saved %}<p class="note plain gap-after" role="status">{{ "The password was changed." if saved == "password" else "Saved." }}</p>{% endif %}
+<section class="part"><h2>Sign-in services</h2>
+{% if services %}{{ said("services") }}
+  <div class="scroll"><table><thead><tr><th>Service</th><th>Address</th><th class="num">Groups mapped</th><th>Last sign-in</th><th>State</th><th><span class="hide">Actions</span></th></tr></thead><tbody>
+  {% for row in services %}{% set s = row.service %}{% set at = page ~ "/" ~ s.id %}
+    <tr{% if s.state != "on" %} class="idle"{% endif %}><td class="t">{{ s.name }}</td><td>{{ row.host }}</td><td class="num">{{ row.mapped }} of {{ row.groups }}</td><td>{{ ui.when(s.last_sign_in_at) if s.last_sign_in_at else "None yet" }}</td>
+      <td>{% if s.state == "new" %}{{ ui.badge(false, no="Being set up") }}{% else %}{{ ui.badge(s.state == "on") }}{% endif %}{% if s.connection and s.draft %}<small class="sub">A change waits</small>{% endif %}</td>
+      <td class="num"><div class="acts end">
+        {% if s.state == "new" %}<a class="btn small" href="{{ at }}/{{ row.step }}">Continue</a>
+        {% elif s.draft %}<a class="btn small" href="{{ at }}/{{ row.step }}">Continue the change</a>{{ act(s.id ~ "/discard", "Discard it") }}
+        {% else %}{% if s.state == "off" %}<a class="btn small" href="{{ at }}/switch">Switch on</a>{% else %}<a class="btn small" href="{{ at }}/map">Groups</a>{% endif %}<a class="btn small" href="{{ at }}/connect">Change</a>{% endif %}
+        {% if s.state == "on" %}{{ act(s.id ~ "/off", "Switch off", "Switch off signing in with " ~ s.name ~ "? Everybody who came with it is signed out" ~ (", you too" if request.state.person.service_id == s.id else "") ~ ". The groups stay mapped.", "Switch off") }}
+        {% else %}{{ act(s.id ~ "/remove", "Remove", "Remove " ~ s.name ~ " with everything that was set up for it, also what its groups give? This can't be undone.", "Remove", " bad") }}{% endif %}</div></td></tr>
+  {% endfor %}</tbody></table></div>
+  {% for row in services if row.trouble %}<div class="note"><strong>The last problem with {{ row.service.name }}, {{ ui.when(row.trouble[0], "lower") }}</strong>{{ row.trouble[1] }} {{ row.trouble[1].fix }}</div>{% endfor %}
+{% else %}<p>Any service that speaks OpenID Connect will do, such as Keycloak, PingFederate, Microsoft Entra ID or Okta. Setting it up takes four steps, and nothing changes for anybody until the last one.</p>
+  <a class="btn main" href="{{ page }}/new">Set it up</a>{% endif %}
+</section>
+<section class="part" id="emergency"><h2>Emergency account {{ ui.badge(emergency) }}</h2><p>For the case that no service can be reached. {% if emergency %}It has <a href="/admin/emergency">a page of its own</a>, and each use is in the <a href="/admin/audit">audit log</a>.{% else %}A command on the server also brings it back: <code>python -m src.auth.emergency on</code>{% endif %}</p>
+  {% if emergency %}<p><b>{{ settings.admin_username }}</b>, {% if last_used %}last used {{ ui.when(last_used, "lower") }}{% else %}not used yet{% endif %}</p>{% endif %}
+  {% if known_password %}<div class="note"><strong>Everybody can read its password</strong>It is part of Sauron's public program code. Choose another one now.</div>{% endif %}
+  <details{% if known_password or problem and problem.field in ("username", "password") %} open{% endif %}><summary>Change the name or the password</summary>
+    <form method="post" action="{{ api }}/password" class="stack"><div class="fields">
+      <div class="f all"><label for="username">User name</label><input type="text" id="username" name="username" value="{{ account }}" autocomplete="username" required class="short"{% if problem and problem.field == "username" %} aria-invalid="true"{% endif %}></div>
+      <div class="f"><label for="password">New password</label><input type="password" id="password" name="password" minlength="{{ shortest }}" autocomplete="new-password" required{% if problem and problem.field == "password" %} aria-invalid="true"{% endif %}><small>At least {{ shortest }} letters.</small></div>
+      <div class="f"><label for="again">The same again</label><input type="password" id="again" name="again" autocomplete="new-password" required></div></div>
+      {{ said("username") }}{{ said("password") }}<button type="submit" class="btn">Change it</button></form></details>
+</section>
+<form method="post" action="{{ api }}/settings">
+<section class="part"><h2>Sessions</h2>
+  {{ count("session_minutes", "Check a person again after", "Changed groups and closed accounts reach Sauron at the latest then. People who are still signed in at the service don't notice.", "minutes") }}
+  <div class="set"><label for="emergency_account">Emergency account</label><p class="help">It can be switched off where passwords aren't allowed. Sign in with your company account to do that.</p><div>{{ ui.on_off("emergency_account", emergency) }}{{ said("emergency_account") }}</div></div>
+  {{ count("wrong_passwords", "Wrong passwords before a wait", "After that, each further try has to wait longer.", "in a row") }}
+  {{ count("access_log_days", "Keep sign-ins in the audit log for", "0 keeps them.", "days") }}
+</section>
+<div class="savebar"><button type="submit" class="btn main">Save changes</button></div>
+</form>
+{% endblock %}

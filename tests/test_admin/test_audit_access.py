@@ -89,6 +89,6 @@ async def test_a_password_that_everybody_knows_is_pointed_out(dana, monkeypatch)
     assert "one that everybody can read" not in words((await dana.client.get("/admin/")).text)
     monkeypatch.setattr(settings, "admin_password", "password123")
     page = await dana.client.get("/admin/")
-    assert "one that everybody can read" in words(page.text) and "/admin/settings/security" in page.text
+    assert "one that everybody can read" in words(page.text) and "/admin/settings/sign-on#emergency" in page.text
     monkeypatch.setattr(settings, "emergency_account", False)
     assert "one that everybody can read" not in words((await dana.client.get("/admin/")).text)

@@ -40,6 +40,7 @@ class Outcome:
     token: str = ""
     next: str = ""
     problem: Problem | None = None
+    trying: bool = False  # an administrator tries a service
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,7 @@ class Tried:
 
 
 tries: dict[int, Tried] = {}
-troubles: dict[int, tuple[datetime, str]] = {}  # the last problem of each service, for its administrator
+troubles: dict[int, tuple[datetime, Problem]] = {}  # the last problem of each service, for its administrator
 
 
 def tried(service_id: int) -> Tried | None:
@@ -62,11 +63,11 @@ def tried(service_id: int) -> Tried | None:
     return found if found and time.time() - found.at < 86400 else None
 
 
-def fits(attempt: Tried, connection: Connection) -> bool:
-    """Whether this is what was tried. The field with the groups is chosen afterwards."""
-    def same(c):
+def same(one: Connection, other: Connection) -> bool:
+    """Whether trying one of them shows that the other works. The field with the groups is chosen afterwards."""
+    def way(c):
         return c.address, c.client_id, c.secret, c.certificate, c.scopes
-    return same(attempt.connection) == same(connection)
+    return way(one) == way(other)
 
 
 def return_address(place: str) -> str:
@@ -101,28 +102,25 @@ def _hash(text: str) -> str:
 
 async def start(store, service: sso.Service, place: str, next: str, browser: str, purpose: str = "sign-in", again: bool = False) -> str:
     """Where to send the browser. ``browser`` is a secret that only this browser has."""
-    connection = service.draft if purpose == "try" else service.connection
+    connection = service.current if purpose == "try" else service.connection
     if connection is None or purpose != "try" and service.state != "on":
         raise Problem(f"Signing in with {service.name} is switched off.")
-    return_to = return_address(place)
-    begun = oidc.begin(await _described(service, connection), connection, return_to, again)
+    try:
+        return_to = return_address(place)
+        description = await oidc.describe(connection, newest=60)  # Nobody should be sent to a service that is down.
+    except Problem as problem:
+        _trouble(service, problem)
+        raise
+    begun = oidc.begin(description, connection, return_to, again)
     await sso.add_begun(store, state_hash=_hash(begun.state), browser_hash=_hash(browser), service_id=service.id, place=place, purpose=purpose,
                         next=safe_next(place, next), return_to=return_to, nonce=begun.nonce, verifier=begun.verifier,
                         expires_at=int(time.time()) + 60 * MINUTES)
     return begun.url
 
 
-async def _described(service, connection):
-    try:
-        return await oidc.describe(connection, newest=60)  # Nobody should be sent to a service that is down.
-    except Problem as problem:
-        _trouble(service, problem)
-        raise
-
-
 def _trouble(service, problem: Problem) -> None:
     logger.warning("Sign-in with service %s failed: %s", service.id, problem)
-    troubles[service.id] = datetime.now(timezone.utc), str(problem)
+    troubles[service.id] = datetime.now(timezone.utc), problem
 
 
 async def arrive(store, place: str, query, browser: str) -> Outcome:
@@ -134,18 +132,18 @@ async def arrive(store, place: str, query, browser: str) -> Outcome:
         return Outcome("problem", problem=Problem("This sign-in was begun in another browser or window.", "Sign in again here."))
     service = await sso.service(store, begun.service_id)
     trying = begun.purpose == "try"
-    connection = service and (service.draft if trying else service.connection)
+    connection = service and (service.current if trying else service.connection)
     if connection is None or not trying and service.state != "on":
         return Outcome("problem", service, problem=Problem("This way to sign in was switched off in the meantime."))
     try:
         came = await _finish(connection, begun, query)
     except Problem as problem:
         _trouble(service, problem)
-        return Outcome("problem", service, next=begun.next, problem=problem)
+        return Outcome("problem", service, next=begun.next, problem=problem, trying=trying)
+    troubles.pop(service.id, None)
     if trying:
         tries[service.id] = Tried(came.name, came.subject, came.fields, came.notes, connection, time.time())
-        return Outcome("tried", service, came.name)
-    troubles.pop(service.id, None)
+        return Outcome("tried", service, came.name, trying=True)
     return await _let_in(store, place, service, connection, came, begun.next)
 
 

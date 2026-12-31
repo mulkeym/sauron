@@ -2,7 +2,7 @@
 {% import "macros.html" as ui %}
 {% set active = active | default('') %}
 {% set settings_menu = [
-  ("Settings", [("security", "Security", "/admin/settings/security"), ("my-documents", "My documents", "/admin/settings/my-documents"), ("models", "Models", "/admin/settings/models"),
+  ("Settings", [("sign-on", "Single sign-on", "/admin/settings/sign-on"), ("security", "Security", "/admin/settings/security"), ("my-documents", "My documents", "/admin/settings/my-documents"), ("models", "Models", "/admin/settings/models"),
     ("answers", "Answers", "/admin/settings/answers"), ("profiles", "Answer profiles", "/admin/settings/profiles"), ("retrieval", "Search and reading", "/admin/settings/retrieval"),
     ("system", "System", "/admin/settings/system"), ("maintenance", "Maintenance", "/admin/settings/maintenance"), ("advanced", "All settings", "/admin/settings/advanced")]),
   ("Sorting documents", [("categories", "Categories", "/admin/categories"), ("proposals", "Proposed categories", "/admin/proposals"), ("hints", "Table hints", "/admin/hints")]),

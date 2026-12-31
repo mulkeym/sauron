@@ -127,6 +127,12 @@ async def company_groups(store, service_id: int | None = None) -> list[Group]:
         return [_group(row) for row in rows]
 
 
+async def company_group(store, group_id: int) -> Group | None:
+    async with store.session_factory() as db:
+        row = await db.get(CompanyGroup, group_id)
+        return _group(row) if row else None
+
+
 async def matching(store, service_id: int, values: list[str]) -> list[Group]:
     """Only the groups of one person. A service can have thousands."""
     found = []
@@ -238,6 +244,11 @@ async def record(store, who: str, what: str, kind: str) -> None:
 async def events(store, limit: int = 200) -> list[AccessEvent]:
     async with store.session_factory() as db:
         return list((await db.execute(select(AccessEvent).order_by(AccessEvent.id.desc()).limit(limit))).scalars())
+
+
+async def last_event(store, what: str) -> datetime | None:
+    async with store.session_factory() as db:
+        return (await db.execute(select(func.max(AccessEvent.at)).where(AccessEvent.what == what))).scalar()
 
 
 async def forget_events(store, days: int) -> int:

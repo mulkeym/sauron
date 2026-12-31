@@ -144,7 +144,7 @@ async def test_a_try_changes_nothing(ready):
     assert not [g for g in await sso.company_groups(ready.store) if g.waiting]
     # Something else than what was tried has to be tried again.
     await sso.change_service(ready.store, ready.id, draft=Connection(ADDRESS, "another", "made-up-secret"))
-    assert not sign_in.fits(tried, (await sso.service(ready.store, ready.id)).draft)
+    assert not sign_in.same(tried.connection, (await sso.service(ready.store, ready.id)).draft)
     assert sign_in.tried(99) is None
 
 

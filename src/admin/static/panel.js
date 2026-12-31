@@ -66,6 +66,19 @@ document.addEventListener('htmx:confirm', event => {
   sure(event.detail.question, event.target.dataset.yes).then(yes => { if (yes) event.detail.issueRequest(true); });
 });
 
+// The same for a button of a plain form.
+document.addEventListener('submit', event => {
+  const button = event.submitter;
+  if (!button?.dataset.sure || button.dataset.asked) return;
+  event.preventDefault();
+  sure(button.dataset.sure, button.dataset.yes).then(yes => {
+    if (!yes) return;
+    button.dataset.asked = 'yes';
+    event.target.requestSubmit(button);
+    delete button.dataset.asked;
+  });
+});
+
 // Fields that only count for one choice of a list.
 function showFields(list) {
   document.querySelectorAll(`[data-when^="${list.id}="]`).forEach(part => { part.hidden = part.dataset.when !== `${list.id}=${list.value}`; });

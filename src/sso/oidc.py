@@ -48,6 +48,10 @@ class UnknownKey(Problem):
     pass
 
 
+class Untrusted(Problem):
+    """Sauron doesn't trust the certificate of the service."""
+
+
 class OtherProgram(Problem):
     """The token is fine, but was made for a program that isn't accepted."""
 
@@ -146,8 +150,8 @@ async def _call(connection: Connection, method: str, url: str, **more) -> httpx.
 
 def _untrusted(host, said: str) -> Problem:
     reason = said.partition("certificate verify failed: ")[2].partition(" (_ssl")[0] or "not trusted"
-    return Problem(f"Sauron doesn't trust the certificate of {host}: {reason}.",
-                   "If your organization issues its own certificates, add the one of its authority. If it has expired, it has to be renewed there.")
+    return Untrusted(f"Sauron doesn't trust the certificate of {host}: {reason}.",
+                     "If your organization issues its own certificates, add the one of its authority. If it has expired, it has to be renewed there.")
 
 
 def _object(answer: httpx.Response) -> dict | None:

@@ -12,6 +12,7 @@ EVERYONE = "ALL"
 TECHNICAL = {"iss", "aud", "azp", "exp", "iat", "nbf", "nonce", "jti", "typ", "ver", "acr", "auth_time", "sid", "session_state", "at_hash", "c_hash",
              "s_hash", "uti", "rh", "aio", "_claim_names", "_claim_sources"}
 _LIKELY = (("groups", "group"), ("memberof", "ismemberof"), ("roles", "role"))
+_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|S-1(-\d+)+|\d+", re.I)
 _DIRECTORY = re.compile(r"\s*(?:cn|ou)=((?:\\.|[^,\\])+)", re.I)
 
 
@@ -100,6 +101,11 @@ def short(value: str) -> str:
     if entry := _DIRECTORY.match(value):
         return re.sub(r"\\(.)", r"\1", entry[1]).strip()
     return value.rpartition("\\")[2] or value
+
+
+def is_id(value: str) -> bool:
+    """Whether people can't tell from it which group it is."""
+    return bool(_ID.fullmatch(value))
 
 
 def suggestion(value: str, names: list[str]) -> str | None:

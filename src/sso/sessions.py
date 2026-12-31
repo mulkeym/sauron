@@ -31,6 +31,7 @@ class Person:
     groups: list[str]  # of Sauron
     panel: bool
     expires_at: int
+    company_groups: tuple[str, ...] = ()
 
 
 def _key() -> bytes:
@@ -75,7 +76,7 @@ async def person(store, place: str, token: str) -> Person | None:
         return None
     mine = list(row.company_groups or [])
     rights = gives(await sso.matching(store, row.service_id, mine), mine)
-    return Person(row.name, row.service_id, row.subject, rights.groups, rights.panel, row.expires_at)
+    return Person(row.name, row.service_id, row.subject, rights.groups, rights.panel, row.expires_at, tuple(mine))
 
 
 async def end(store, place: str, token: str) -> None:

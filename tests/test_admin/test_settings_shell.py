@@ -90,7 +90,7 @@ def test_settings_redirects_to_first_section():
     from unittest.mock import patch
     resp = _client().get("/admin/settings", follow_redirects=False)
     assert resp.status_code in (302, 307)
-    assert resp.headers["location"].endswith("/admin/settings/security")
+    assert resp.headers["location"].endswith("/admin/settings/sign-on")
 
 
 def test_each_config_section_renders_with_active_marker():

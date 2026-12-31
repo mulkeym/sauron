@@ -1,0 +1,15 @@
+{# The frame of the four steps. "ready" says whether the last two are open. #}
+{% extends "settings_base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Single sign-on - Sauron{% endblock %}
+{% block settings_content %}
+{% set used = service and service.connection %}
+<div class="head"><div><h1>{{ "Change signing in with " ~ service.name if used else "Set up single sign-on" }}</h1>
+  <p>{% if used and service.state == "on" %}What is in use keeps working until you switch the change on in the last step. Only changes of groups count at once.{% elif used %}It is switched off. Nothing changes for anybody until the last step.{% else %}People sign in to Sauron with their company account. Nothing changes for anybody until the last step.{% endif %}</p></div></div>
+<ol class="way">{% set names = steps|list %}{% set at = names.index(step) %}
+{% for key, name in steps.items() %}{% set open = service and (key in ("connect", "try") or ready) %}
+  <li class="{{ "here" if key == step else "done" if loop.index0 < at else "" }}"{% if key == step %} aria-current="step"{% endif %}>{% if open %}<a href="{{ page }}/{{ service.id }}/{{ key }}">{% else %}<span>{% endif %}<b>{% if loop.index0 < at %}{{ ui.icon("ok") }}{% else %}{{ loop.index }}{% endif %}</b>{{ name }}{% if open %}</a>{% else %}</span>{% endif %}</li>
+{% endfor %}</ol>
+{% block step %}{% endblock %}
+<script src="/admin/static/sso.js" defer></script>
+{% endblock %}
