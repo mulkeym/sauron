@@ -1,8 +1,11 @@
 """The pages that Sauron shows for widgets: the chat itself, and those with a message."""
 from __future__ import annotations
 
+import hashlib
 import html
 import json
+import re
+from functools import lru_cache
 from pathlib import Path
 from string import Template
 from urllib.parse import urlsplit
@@ -13,11 +16,21 @@ from src.config import settings
 from src.widgets import address
 from src.widgets.store import text_on
 
-STATIC = Path(__file__).parent / "static"
+STATIC, ADMIN = Path(__file__).parent / "static", Path(__file__).parents[1] / "admin/static"
+SCRIPT = "text/javascript"
+FILES = {"page.css": (STATIC, "text/css"), "page.js": (STATIC, SCRIPT), "answer.js": (STATIC, SCRIPT), "look.js": (STATIC, SCRIPT), "window.js": (STATIC, SCRIPT),
+         "marked.umd.js": (ADMIN / "vendor", SCRIPT), "purify.min.js": (ADMIN / "vendor", SCRIPT), "eye.svg": (ADMIN, "image/svg+xml"), "eye.png": (ADMIN, "image/png")}
+
+
+@lru_cache
+def version(name: str) -> str:
+    """Changes with the file. It is part of its address on our pages, so browsers keep a file until there is another one."""
+    return hashlib.sha256((FILES[name][0] / name).read_bytes()).hexdigest()[:12]
 
 
 def _page(name: str, status: int = 200, sites: list[str] | None = None, base: str | None = None, **values) -> HTMLResponse:
-    page = Template((STATIC / name).read_text()).substitute(base=html.escape(urlsplit(address.address()).path if base is None else base), **values)
+    page = re.sub(r'(/static/([\w.]+))"', lambda found: f'{found[1]}?v={version(found[2])}"', (STATIC / name).read_text())
+    page = Template(page).substitute(base=html.escape(urlsplit(address.address()).path if base is None else base), **values)
     return HTMLResponse(page, status, headers={} if sites is None else {"Content-Security-Policy": address.policy(sites)})
 
 

@@ -85,7 +85,8 @@ class EndpointAuthenticationMiddleware:
         from src.widgets import address as widgets
         if scope["type"] == "http" and (path == widgets.PATH or path.startswith(widgets.PATH + "/")):
             # Chats on other websites. Their routes check who asks.
-            await self.app(scope, receive, widgets.private(send))
+            from src.widgets.packed import packed
+            await packed(self.app, scope, receive, widgets.private(send))
             return
         is_admin = path == "/admin" or path.startswith("/admin/")
 

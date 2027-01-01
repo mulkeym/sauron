@@ -5,7 +5,6 @@ and who is behind it is worked out at every request.
 """
 from __future__ import annotations
 
-from pathlib import Path
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -18,10 +17,7 @@ from src.config import settings
 from src.widgets import address, answers, limits, pages, people, pictures, sign_in_routes, store as widgets, visitors
 from src.widgets.people import Refused
 
-ADMIN = Path(__file__).parents[1] / "admin/static"
-SCRIPT, ANY_SITE = "text/javascript", {"Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin"}
-FILES = {"page.css": (pages.STATIC, "text/css"), "page.js": (pages.STATIC, SCRIPT), "answer.js": (pages.STATIC, SCRIPT), "look.js": (pages.STATIC, SCRIPT), "window.js": (pages.STATIC, SCRIPT),
-         "marked.umd.js": (ADMIN / "vendor", SCRIPT), "purify.min.js": (ADMIN / "vendor", SCRIPT), "eye.svg": (ADMIN, "image/svg+xml"), "eye.png": (ADMIN, "image/png")}
+ANY_SITE = {"Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin"}
 LONGEST_BODY = 2_000_000
 TOO_LONG = Refused(413, "long", "This chat has become too long. Start a new one.")
 
@@ -67,16 +63,17 @@ async def _form(request: Request) -> dict:
 
 @router.get("/chat.js")
 async def script():
-    return FileResponse(pages.STATIC / "chat.js", media_type=SCRIPT, headers={**ANY_SITE, "Cache-Control": "public, max-age=300"})
+    return FileResponse(pages.STATIC / "chat.js", media_type=pages.SCRIPT, headers={**ANY_SITE, "Cache-Control": "public, max-age=300"})
 
 
 @router.get("/static/{name}")
-async def static(name: str):
-    if name not in FILES:
+async def static(name: str, v: str = ""):
+    if name not in pages.FILES:
         raise HTTPException(404)
-    folder, kind = FILES[name]
+    folder, kind = pages.FILES[name]
+    keep = "public, max-age=31536000, immutable" if v == pages.version(name) else "no-cache"
     # Websites show the eye on their button.
-    return FileResponse(folder / name, media_type=kind, headers={"Cache-Control": "no-cache", **(ANY_SITE if name == "eye.svg" else {})})
+    return FileResponse(folder / name, media_type=kind, headers={"Cache-Control": keep, **(ANY_SITE if name == "eye.svg" else {})})
 
 
 router.include_router(sign_in_routes.back)  # before the pages with the name of a widget

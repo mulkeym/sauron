@@ -7,7 +7,7 @@ import pytest
 
 from src.config import settings
 from src.sso import store as sso
-from src.widgets import address, routes
+from src.widgets import address, pages, routes
 from tests.test_widgets.conftest import PAGE, data_of
 
 pytestmark = pytest.mark.asyncio
@@ -32,11 +32,11 @@ async def test_the_page_of_a_chat(desk):
     widget = data_of(page.text)
     assert widget == {"slug": "field-help", "title": 'Help <for> "you"', "greeting": "Hello", "questions": ["One?", "Two?"], "signed": True, "color": "#0b6477", "on_color": "#ffffff",
                       "theme": "device", "days": settings.question_history_days, "longest": 4000}
-    assert 'src="/sauron/widgets/static/page.js"' in page.text
+    assert 'src="/sauron/widgets/static/page.js?v=' in page.text
 
 
 async def test_files_for_browsers(desk):
-    for name in routes.FILES:
+    for name in pages.FILES:
         came = await desk.client.get(f"static/{name}")
         assert came.status_code == 200 and came.headers["x-content-type-options"] == "nosniff", name
     script = await desk.client.get("chat.js")

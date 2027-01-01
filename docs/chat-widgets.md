@@ -71,6 +71,8 @@ Tables of outside databases belong to no dataset, so widgets don't use them.
 
 Diagrams follow the answer, each by itself and in a small version, so a slow connection holds up neither the answer nor the next question. The large version is loaded when somebody enlarges one. Both are checked against the same rights as the answer.
 
+Everything else a chat sends is compressed, and browsers keep its files until there is a new version of Sauron. A proxy in front needs no settings for that.
+
 **Sites that may show it** isn't access control. Browsers refuse to show the chat on other sites, but its address is public and anybody who reaches it can open it directly. Sign-in, datasets and networks decide about access.
 
 ## Signing in
