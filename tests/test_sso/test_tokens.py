@@ -391,3 +391,28 @@ async def test_downloads_through_open_webui_name_groups_too(chat, required, monk
     with pytest.raises(HTTPException) as error:
         await require_download_identity(request, "d", "r")
     assert error.value.status_code == 403 and "My documents" in error.value.detail
+
+
+# An open dataset
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("own", [False, True])
+async def test_everybody_reads_an_open_dataset_and_nobody_can_say_so_themselves(chat, monkeypatch, own):
+    monkeypatch.setattr(settings, "require_own_sign_in", own)
+
+    async def groups(**more):
+        return (await identify(chat.headers(chat.there.access_token() if own else None, **more))).groups
+    mine, said = ["network"] if own else ["field"], {"X-Sauron-User-Groups": "field,@everyone"}
+    sauron = {"X-API-Key": KEY, "Authorization": f"Bearer {create_token('ana', ['field', '@everyone'])}"}
+    assert await groups(**said) == mine and (await identify(sauron)).groups == ["field"]
+    await chat.store.add_dataset("Products", "products", default_acl_groups=["security", "@everyone"])
+    assert await groups(**said) == await groups() == [*mine, "@everyone"] and (await identify(sauron)).groups == ["field", "@everyone"]
+
+
+@pytest.mark.asyncio
+async def test_without_any_group_an_open_dataset_still_answers(chat, required):
+    chat.there.person["groups"] = ["/wiki"]
+    assert "none of your groups" in (await identify(chat.headers(chat.there.access_token()))).no_access
+    await chat.store.add_dataset("Products", "products", default_acl_groups=["@everyone"])
+    who = await identify(chat.headers(chat.there.access_token()))
+    assert (who.groups, who.no_access) == (["@everyone"], "")

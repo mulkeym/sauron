@@ -49,7 +49,7 @@ async def test_mapping_a_group(store):
     assert (await sso.map_group(store, group.id, panel=True)).gives == ["network", "field"]
     await sso.remember(store, service.id, ["/network"])
     assert (await sso.company_groups(store, service.id))[0].gives == ["network", "field"]
-    for wrong in (["ALL"], ["nobody-knows-this"]):
+    for wrong in (["ALL"], ["@everyone"], ["nobody-knows-this"]):
         with pytest.raises(sso.Unusable):
             await sso.map_group(store, group.id, gives=wrong)
     assert await sso.map_group(store, 99, gives=[]) is None

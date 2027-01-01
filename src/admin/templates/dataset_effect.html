@@ -1,4 +1,13 @@
+{% macro names() %}{% for w in using %}{% if not loop.first %}{{ " and " if loop.last else ", " }}{% endif %}<a href="/admin/widgets/{{ w.id }}">{{ w.name }}</a>{% if opened %}, which is {{ "on" if w.on else "off" }}{% endif %}{% endfor %}{% endmacro %}
 <div class="effect">
+    {% if opened %}
+    <div class="note"><strong>{% if files %}{{ files - own|length }} of {{ files }} file{{ "" if files == 1 else "s" }} can be read by anyone who reaches a widget{% else %}Anyone who reaches a widget can read its files{% endif %}</strong>{% if own %}{{ own|length }} file{{ " has groups of its" if own|length == 1 else "s have groups of their" }} own and stay{{ "s" if own|length == 1 }} closed. {% endif %}Files that are added later are open too, and people see that in My documents before they upload.</div>
+    <p>{% if using %}Used by the widget{{ "" if using|length == 1 else "s" }} {{ names() }}.{% else %}No widget without sign-in searches it yet. People who use Sauron elsewhere can read it too.{% endif %}</p>
+    {% elif was_open and using %}
+    <p class="warn">The widget{{ "" if using|length == 1 else "s" }} {{ names() }} can no longer search it.</p>
+    {% else %}
+    <p>No widget without sign-in can search this dataset.</p>
+    {% endif %}
     {% if turning == "off" %}
     <p><strong>Turning it off</strong> {% if things %}leaves its {{ things }} out of every answer and search{% else %}hides it{% endif %} until you turn it on again. Nothing is deleted.</p>
     {% elif turning == "on" %}

@@ -7,6 +7,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from src.datasets.everyone import OPEN
+
 EVERYONE = "ALL"
 # These are about the sign-in itself, not about the person.
 TECHNICAL = {"iss", "aud", "azp", "exp", "iat", "nbf", "nonce", "jti", "typ", "ver", "acr", "auth_time", "sid", "session_state", "at_hash", "c_hash",
@@ -124,4 +126,4 @@ def suggestion(value: str, names: list[str]) -> str | None:
 def gives(rows, groups: list[str]) -> Rights:
     """The groups of Sauron, and whether the control panel is open, for somebody in these company groups."""
     mine = [row for row in rows if row.value in set(groups)]
-    return Rights(list(dict.fromkeys(name for row in mine for name in row.gives if name != EVERYONE)), any(row.panel for row in mine))
+    return Rights(list(dict.fromkeys(name for row in mine for name in row.gives if name not in (EVERYONE, OPEN))), any(row.panel for row in mine))

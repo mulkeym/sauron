@@ -15,6 +15,7 @@ from pydantic import Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
 
 from src.config import settings
+from src.datasets.everyone import OPEN, meant
 from src.sso import oidc
 from src.sso.groups import EVERYONE
 from src.sso.oidc import Connection, Problem
@@ -70,6 +71,8 @@ class Variables(BaseSettings):
         for name in (name for gives in typed.values() for name in gives):
             if name == EVERYONE:
                 raise ValueError("ALL stands for everyone and can't be given to a group")
+            if meant([name]):
+                raise ValueError(f"{OPEN} can't be given to a group. To let everyone read a dataset, open it on its own page")
             if not name.strip() or not name.isprintable() or "," in name or len(name) > 200:
                 raise ValueError("a group of Sauron needs a name of up to 200 letters, without commas")
         return cls._company(typed)

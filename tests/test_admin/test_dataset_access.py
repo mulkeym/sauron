@@ -387,14 +387,14 @@ async def test_naming_a_document_directly_does_not_get_around_off(library, monke
     assert "error" not in await resources.get_document_resource("a-1", ["ops"], store)
     assert "error" not in tools_low.lookup_document("a-1", ["ops"], library.vectors, store)
     assert len(schemas()["tables"]) == 3
-    assert "a-1.pdf" in await graph_rag._get_allowed_filenames_for_query(["ops"], 0)
+    assert "a-1.pdf" in await graph_rag._get_allowed_filenames_for_query(["ops"], None)
     await library.save(active=False)
     for groups in (["ops"], ["ALL"]):
         with pytest.raises(FileNotFoundError):
             await figures.authorized_figure("a-1", "f1", groups, store)
         assert "error" in await resources.get_document_resource("a-1", groups, store)
         assert tools_low.lookup_document("a-1", groups, library.vectors, store)["error"]
-        assert "a-1.pdf" not in await graph_rag._get_allowed_filenames_for_query(groups, 0)
+        assert "a-1.pdf" not in await graph_rag._get_allowed_filenames_for_query(groups, None)
     assert len(schemas()["tables"]) == 1
 
 

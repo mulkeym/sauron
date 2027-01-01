@@ -18,6 +18,7 @@ from src.admin.assets import Marked
 from src.api.routes_ingest import get_metadata_store, get_vector_store, get_schema_registry
 from src.audit.statistics import KINDS, duration
 from src.config import settings
+from src.datasets.everyone import REFUSED, meant, named, without_open
 from src.documents_page import links as documents_links
 from src.ingestion.queue import ingest_queue
 from src.ingestion.uploads import save_upload
@@ -42,6 +43,7 @@ async def _require_admin_api(request: Request):
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(_require_admin_api)])
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+templates.env.filters.update(named=named, typed=without_open)  # groups, as people read and as they type them
 templates.env.add_extension(Marked)
 templates.env.globals["duration"] = duration
 templates.env.globals["page_label"] = page_label
@@ -88,6 +90,13 @@ def _is_on(value) -> bool:
 def _names(text: str) -> list[str]:
     """What someone wrote with commas in between."""
     return [name.strip() for name in text.split(",") if name.strip()]
+
+
+def _groups(names: list[str]) -> list[str]:
+    """Names of groups that somebody typed or chose."""
+    if meant(names):
+        raise HTTPException(422, REFUSED)
+    return names
 
 
 def _count(number: int, one: str) -> str:
@@ -186,7 +195,7 @@ def _connector_form(
 ) -> dict:
     """The fields of a connector as they are stored, and what is wrong with them."""
     return {"name": name.strip(), "base_url": base_url.strip(), "dataset_id": dataset_id, "category": category.strip(),
-            "acl_groups": _names(acl_groups), "crawl_depth": crawl_depth, "url_pattern": url_pattern.strip(), "max_pages": max_pages,
+            "acl_groups": _groups(_names(acl_groups)), "crawl_depth": crawl_depth, "url_pattern": url_pattern.strip(), "max_pages": max_pages,
             "additional_urls": [url.strip() for url in additional_urls.splitlines() if url.strip()],
             "download_file_types": [kind.lstrip(".") for kind in _names(download_file_types)],
             "problem": "" if name.strip() and base_url.strip() else "Enter a name and the first page."}
@@ -343,7 +352,7 @@ async def add_category(
     store = get_metadata_store()
     if await store.get_category(name):
         return HTMLResponse(_said(f"There is already a category called {name}.", False))
-    await store.add_category(name=name, description=description.strip(), acl_groups=_names(acl_groups), routing_keywords=_names(routing_keywords), grs_number=grs_number.strip())
+    await store.add_category(name=name, description=description.strip(), acl_groups=_groups(_names(acl_groups)), routing_keywords=_names(routing_keywords), grs_number=grs_number.strip())
     said = f"{name} was added." + _sorted_now(await _recategorize_uncategorized(store))
     return HTMLResponse(_said(said) + _part("categories_list.html", categories=await store.list_categories(), swapped=True))
 
@@ -370,7 +379,7 @@ async def update_category(
     from src.db.models import Category
     async with get_metadata_store().session_factory() as session:
         await session.execute(update(Category).where(Category.name == name).values(
-            description=description.strip(), grs_number=grs_number.strip(), acl_groups=_names(acl_groups), routing_keywords=_names(routing_keywords)))
+            description=description.strip(), grs_number=grs_number.strip(), acl_groups=_groups(_names(acl_groups)), routing_keywords=_names(routing_keywords)))
         await session.commit()
     return await _category_row(name)
 
@@ -548,7 +557,7 @@ async def document_row(request: Request, doc_id: str):
 async def update_document(request: Request, doc_id: str, category: str = Form(""), acl_groups: str = Form(""),
                           seen: str | None = Form(None)):
     from src.datasets.service import Outdated, set_document
-    groups = [g.strip() for g in acl_groups.split(",") if g.strip()]
+    groups = _groups(_names(acl_groups))
     try:
         await set_document(get_metadata_store(), get_vector_store(), get_schema_registry(), doc_id,
                            groups=groups, category=category or "uncategorized", seen=seen)
@@ -1116,7 +1125,7 @@ async def bulk_upload(
     auto_categorize: str = Form(""),
     build_graph: str = Form(""),
 ):
-    groups = _names(acl_groups)
+    groups = _groups(_names(acl_groups))
     do_auto_cat = auto_categorize == "true"
     do_build_graph = build_graph == "true"
 
@@ -1375,7 +1384,7 @@ def _chosen_groups(groups, extra_groups: str) -> list[str]:
     """The ticked groups, a list or one text depending on their number, and those that were typed."""
     if isinstance(groups, str):
         groups = [groups] if groups else []
-    return list(dict.fromkeys([*groups, *(g.strip() for g in extra_groups.split(",") if g.strip())]))
+    return _groups(list(dict.fromkeys([*groups, *_names(extra_groups)])))
 
 
 @router.post("/api/personas/add")

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import delete, select, update
 
+from src.datasets.everyone import OPEN
 from src.db.models import AclGroup, Category, CompanyGroup, Dataset, DocumentRecord, Persona, RegisteredSchema, UploadRecord, WebConnector
 from src.sso.groups import EVERYONE, short
 
@@ -102,7 +103,8 @@ async def _usage(db, without_examples: bool = False) -> dict[str, Use]:
     for row in await db.execute(select(Persona.name, Persona.display_name, Persona.groups).order_by(Persona.sort_order, Persona.name)):
         if not (without_examples and row.name in examples):
             note("people", row.display_name or row.name, row.groups)
-    used.pop(EVERYONE, None)
+    for everybody in (EVERYONE, OPEN):
+        used.pop(everybody, None)
     return dict(used)
 
 

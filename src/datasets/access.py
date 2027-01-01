@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from src.datasets.everyone import without_open
+
 
 def _shared(theirs, groups) -> bool:
     return "ALL" in groups or bool(set(theirs or []) & set(groups))
@@ -23,7 +25,7 @@ def reads(dataset, groups) -> bool:
 
 
 def manages(dataset, groups) -> bool:
-    return reads(dataset, groups) and _shared(dataset.managing_groups, groups)
+    return reads(dataset, groups) and _shared(without_open(dataset.managing_groups), groups)
 
 
 @dataclass

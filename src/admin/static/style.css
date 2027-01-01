@@ -251,6 +251,7 @@ dialog h2 { font-size: 18px; font-weight: 650; letter-spacing: -.01em; margin-bo
   .now { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .now > div { border-left: 0; border-top: 1px solid var(--line); } .now > div:nth-child(-n+2) { border-top: 0; } .now > div:nth-child(even) { border-left: 1px solid var(--line); }
   .head { flex-direction: column; gap: 12px; } .head .end { margin: 0; flex-wrap: wrap; } .hero { font-size: 48px; } .tabs { overflow-x: auto; max-width: 100%; }
 }
+.set > .tick small { font-weight: 400; }
 /* Widgets */
 .code { position: relative; max-width: 760px; } .code pre { padding-right: 92px; } .code .btn { position: absolute; top: 8px; right: 8px; } .for-code { margin-top: 12px; } .for-code > .muted { margin-top: 10px; max-width: 76ch; }
 .pick { display: grid; gap: 10px; } .pick .under .fine { margin-top: 6px; }

@@ -171,3 +171,34 @@ async def test_nothing_sticks_out(panel, width):
             await expect(page.frame_locator(".chat-frame").get_by_text("Ask me about branches.")).to_be_visible()
             await page.get_by_role("button", name="Close the preview").click()
             await expect(page.locator("#preview")).to_be_hidden()
+
+
+async def test_opening_a_dataset_shows_what_that_means(panel, monkeypatch):
+    """And "My documents" says it before somebody adds a file."""
+    from types import SimpleNamespace
+
+    from src.admin import routes
+    from src.db.schema_registry import SchemaRegistry
+    from src.documents_page import links, routes as documents_page
+    monkeypatch.setattr(routes, "get_vector_store", lambda: SimpleNamespace(synchronize_document_acl=lambda ids, groups: None))
+    monkeypatch.setattr(routes, "get_schema_registry", SchemaRegistry)
+    monkeypatch.setattr(documents_page, "get_metadata_store", lambda: panel.desk.store)
+    page = await panel.open(f"/../datasets/{panel.desk.guides.id}")
+    everyone, effect = page.get_by_label("Open to everyone"), page.locator("#effect")
+    await expect(effect.get_by_text("No widget without sign-in can search this dataset.")).to_be_visible()
+    await everyone.check()
+    await expect(effect.get_by_text("1 of 1 file can be read by anyone who reaches a widget")).to_be_visible()
+    await expect(effect.get_by_text("Everyone gains access to 1 document.")).to_be_visible()
+    groups = page.locator('.group-choice[data-field="groups"]')
+    await groups.get_by_label("Another group").fill("@everyone")
+    await groups.get_by_role("button", name="Add group").click()
+    await expect(groups.get_by_text("tick “Open to everyone”")).to_be_visible()
+    await page.locator('.group-choice[data-field="managing"]').get_by_label("field").check()
+    await page.get_by_role("button", name="Save changes").click()
+    await expect(page.get_by_text("Saved.", exact=True)).to_be_visible()
+    await expect(everyone).to_be_checked()
+
+    page = await panel.visit(await links.new_link(panel.desk.store, "dana", ["field"]))
+    await page.get_by_role("button", name="Continue").click()
+    await expect(page.get_by_text("Open to everyone. People get answers from these files without signing in, so add only files that anyone may read.")).to_be_visible()
+    assert panel.errors == []

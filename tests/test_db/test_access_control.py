@@ -94,3 +94,11 @@ async def test_uncovered_document_groups(store):
     )
     uncovered = await store.uncovered_document_groups()
     assert "clinical" in uncovered
+
+
+@pytest.mark.asyncio
+async def test_test_persons_read_an_open_dataset_too(store):
+    assert await store.resolve_play_user_groups("clinical, @everyone") == ["clinical"]
+    await store.add_dataset("Products", "products", default_acl_groups=["@everyone"])
+    assert await store.resolve_play_user_groups("clinical") == ["clinical", "@everyone"]
+    assert (await store.resolve_play_user_groups("mike"))[-1] == "@everyone"

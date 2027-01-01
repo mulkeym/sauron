@@ -235,7 +235,7 @@ async def test_me_names_the_datasets_and_says_what_is_allowed(desk, monkeypatch)
     await desk.file("odd", "Odd.pdf", reading=READ | {"missing": [1], "problems": [{"why": "w", "fix": "f"}]})
     me = (await desk.client.get("api/me")).json()
     assert me["name"] == "ana@example.com" and 3500 < me["seconds"] <= 3600 and me["max_mb"] == 40 and not me["reader_missing"]
-    assert me["datasets"] == [{"id": desk.guides.id, "name": "Network guides", "readers": ["network", "field"], "files": 2, "attention": 1}]
+    assert me["datasets"] == [{"id": desk.guides.id, "name": "Network guides", "readers": ["network", "field"], "open": False, "files": 2, "attention": 1}]
     assert {".pdf", ".vsdx", ".docx", ".pptx", ".xlsx", ".csv", ".cfg"} <= set(me["types"]) and ".vsd" not in me["types"]
     outside = (await (await desk.sign_in("network-owners")).get("api/me")).json()
     assert outside["datasets"] == [] and outside["reader_missing"] and "Network" not in str(outside)
@@ -575,3 +575,16 @@ async def test_an_upload_with_its_own_groups_is_not_for_other_managers(desk):
 async def test_the_address_without_its_last_slash_works_behind_the_proxy(desk):
     response = await desk.client.get(HOME)
     assert response.status_code == 307 and response.headers["location"] == HOME + "/"
+
+
+async def test_an_open_dataset_says_so_before_an_upload(desk):
+    """Its managers need no other group to read it, and its files are open from the start."""
+    await desk.store.change(desk.guides, default_acl_groups=["network", "@everyone"])
+    manager = await desk.sign_in("network-owners")
+    guides, = (await manager.get("api/me")).json()["datasets"]
+    assert (guides["readers"], guides["open"]) == (["network"], True)
+    assert (await desk.send(client=manager)).status_code == 201
+    assert next(iter(desk.queue.list_jobs())).acl_groups == ["network", "@everyone"]
+    assert (await (await desk.sign_in("lab")).get("api/me")).json()["datasets"] == [], "Reading isn't managing"
+    await desk.store.change(desk.guides, default_acl_groups=["network"])
+    assert (await manager.get("api/me")).json()["datasets"] == []

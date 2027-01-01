@@ -11,6 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from src.config import settings
+from src.datasets.everyone import with_open
 from src.documents_page import links
 from src.sso import sessions, sign_in, store as sso
 from src.sso.oidc import Problem
@@ -59,7 +60,7 @@ async def person(request: Request) -> links.Person | None:
         return there
     if (there := await sessions.person(store, DOCUMENTS, token)) and there.groups:
         service = await sso.service(store, there.service_id)
-        return links.Person(there.name, there.groups, there.expires_at, service.name if service else "")
+        return links.Person(there.name, await with_open(store, there.groups), there.expires_at, service.name if service else "")
     return None
 
 

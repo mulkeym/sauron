@@ -54,6 +54,7 @@ async def _resolve_ingest_groups(
     A caller with ALL groups may choose others, or no dataset. Also says which come from the
     dataset, so that the document follows it later."""
     from src.datasets.access import manages, reads
+    from src.datasets.everyone import REFUSED, meant, without_open
     from src.datasets.service import inherited_groups
     try:
         groups = json.loads(acl_groups) if acl_groups else []
@@ -64,6 +65,8 @@ async def _resolve_ingest_groups(
     groups = [str(g) for g in groups if g]
     dataset = await get_metadata_store().get_dataset(dataset_id) if dataset_id else None
     inherited = inherited_groups(dataset, groups)
+    if inherited is None and meant(groups):
+        raise HTTPException(422, REFUSED)
     if "ALL" not in user.groups:
         if not dataset_id:
             raise HTTPException(422, "Choose the dataset for this file (dataset_id). GET /api/v1/datasets lists yours.")
@@ -73,7 +76,7 @@ async def _resolve_ingest_groups(
             raise HTTPException(403, "You can read this dataset, but not change it. That takes one of its managing groups.")
         if inherited is None:
             raise HTTPException(403, "Only an administrator can give a file other groups than its dataset has.")
-    return groups or inherited or list(user.groups or []), inherited
+    return groups or inherited or without_open(user.groups), inherited
 
 
 @router.post("/ingest", response_model=IngestResponse)

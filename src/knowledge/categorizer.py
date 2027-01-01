@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass, field
+from src.datasets.everyone import OPEN
 from src.generation.llm_client import generate, parse_json_response
 
 logger = logging.getLogger(__name__)
@@ -77,7 +78,7 @@ def categorize_document(filename, doc_type, text_preview, metadata_store):
         cat_descriptions.append(f"- {cat.name}{grs}: {cat.description[:80]} ({keywords})")
     categories_text = "\n".join(cat_descriptions) if cat_descriptions else "No existing categories."
 
-    known = [name for name in acl_groups if name != "ALL"]
+    known = [name for name in acl_groups if name not in ("ALL", OPEN)]
     acl_list = ", ".join(known) or "none, so suggest none"
 
     response = generate(

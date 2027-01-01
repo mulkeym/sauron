@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from src.datasets.everyone import named, without_open
+
 ADMIN = Path(__file__).resolve().parents[2] / "src/admin"
 TEMPLATES = sorted((ADMIN / "templates").glob("*.html"))
 SCRIPTS = sorted((ADMIN / "static").glob("*.js"))
@@ -80,7 +82,9 @@ def test_values_only_reach_a_page_through_templates(path):
 
 @pytest.mark.parametrize("path", TEMPLATES, ids=_name)
 def test_pages_are_whole(path):
-    Environment(loader=FileSystemLoader(path.parent), autoescape=select_autoescape()).get_template(path.name)
+    pages = Environment(loader=FileSystemLoader(path.parent), autoescape=select_autoescape())
+    pages.filters.update(named=named, typed=without_open)
+    pages.get_template(path.name)
     text = JINJA.sub("", path.read_text())
     for tag in ("div", "table", "form", "section", "details", "button", "select", "dl", "ul", "main", "label", "p"):
         assert len(re.findall(rf"<{tag}[\s>]", text)) == len(re.findall(rf"</{tag}>", text)), tag

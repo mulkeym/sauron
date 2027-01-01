@@ -1,18 +1,35 @@
 # tests/conftest.py
+import asyncio
 import os
+import tempfile
+
 import pytest
+
+_folder = tempfile.TemporaryDirectory(prefix="sauron-tests-")
 
 # Override settings for tests before any imports
 os.environ["JWT_SECRET_KEY"] = "test-secret-key"
 os.environ["API_KEYS"] = "test-key-1,test-key-2"
 os.environ["QDRANT_HOST"] = "localhost"
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./data/test_metadata.db"
+os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_folder.name}/metadata.db"
 
 # data/settings.json can override Settings() after construction; pin test keys.
 from src.config import settings  # noqa: E402
 
 settings.api_keys = os.environ["API_KEYS"]
 settings.jwt_secret_key = os.environ["JWT_SECRET_KEY"]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def an_empty_database():
+    """For tests without a database of their own. The real Sauron prepares it when it starts."""
+    from src.db.metadata import MetadataStore
+
+    async def prepare():
+        store = MetadataStore()
+        await store.init()
+        await store.engine.dispose()
+    asyncio.run(prepare())
 
 
 @pytest.fixture(autouse=True)

@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 
 from src.config import settings
+from src.datasets.everyone import with_open
 from src.figures import links as figure_links
 
 PATH = "/my-documents"
@@ -69,7 +70,7 @@ async def redeem(store, token: str) -> str | None:
 
 async def person(store, session: str) -> Person | None:
     row = await _get(store, "session", session)
-    return Person(row.username, list(row.groups or []), row.expires_at) if row else None
+    return Person(row.username, await with_open(store, row.groups), row.expires_at) if row else None
 
 
 async def _get(store, kind, token):

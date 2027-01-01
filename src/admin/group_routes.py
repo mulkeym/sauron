@@ -11,6 +11,7 @@ from src.admin import sso_routes
 from src.admin.sso_routes import _admin, _store, _to
 from src.config import settings
 from src.datasets import groups as known
+from src.datasets.everyone import REFUSED, meant
 from src.sso import store as sso
 from src.sso.groups import EVERYONE
 
@@ -68,6 +69,7 @@ async def add(request: Request):
     typed = {"name": _words(form, "name"), "display_name": _words(form, "display_name"), "description": _words(form, "description", 1000)}
     name = typed["name"]
     why = ("The group needs a name." if not name else f"“{name}” stands for everyone. Take another name." if name.upper() == EVERYONE
+           else REFUSED if meant([name])
            else "A name can't have a comma. Add each group by itself." if "," in name else f"There already is a group “{name}”." if await store.get_acl_group(name) else "")
     if why:
         return await _again(request, 422, {"add": why}, typed, adding=True)

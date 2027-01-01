@@ -140,7 +140,7 @@ async def test_the_certificate_of_the_organization(start, tmp_path, caplog):
 
 
 @pytest.mark.parametrize("name, value, word", [
-    ("SSO_GROUPS", "{not json", "SSO_GROUPS"), ("SSO_GROUPS", '{"/x": ["ALL"]}', "ALL"), ("SSO_GROUPS", '["/x"]', "SSO_GROUPS"), ("SSO_ON", "perhaps", "SSO_ON"),
+    ("SSO_GROUPS", "{not json", "SSO_GROUPS"), ("SSO_GROUPS", '{"/x": ["ALL"]}', "ALL"), ("SSO_GROUPS", '{"/x": ["@everyone"]}', "@everyone"), ("SSO_GROUPS", '["/x"]', "SSO_GROUPS"), ("SSO_ON", "perhaps", "SSO_ON"),
     ("SSO_ADDRESS", "ftp://login.example.org", "SSO_ADDRESS"), ("SSO_CLIENT_ID", "", "SSO_CLIENT_ID"), ("SSO_SCOPES", "profile", "SSO_SCOPES"),
     ("SSO_CERTIFICATE_FILE", "/not/there.pem", "SSO_CERTIFICATE_FILE"), ("SSO_PANEL_GROUPS", '[""]', "SSO_PANEL_GROUPS"),
     ("SSO_GROUPS", '{"/x": ["bad name\\u0000"]}', "SSO_GROUPS"),

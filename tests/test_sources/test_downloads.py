@@ -338,3 +338,13 @@ async def test_emf_original_download_is_exact_attachment(setup, tmp_path):
     assert response.status_code == 200 and response.content == raw
     assert response.headers['content-type'] == 'application/octet-stream'
     assert response.headers['content-disposition'].startswith('attachment;')
+
+
+@pytest.mark.asyncio
+async def test_the_original_of_an_open_dataset_is_for_everyone(setup):
+    client, store = setup
+    nobody = headers(groups=["@everyone"])
+    assert (await client.get(PATH, headers=nobody)).status_code == 404
+    dataset = await store.add_dataset("Products", "products", default_acl_groups=["engineering", "@everyone"])
+    await store.update_document("doc-1", dataset_id=dataset.id, acl_groups=["engineering", "@everyone"])
+    assert (await client.get(PATH, headers=headers(groups=["sales"]))).status_code == 200

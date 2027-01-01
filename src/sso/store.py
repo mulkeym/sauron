@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from src.db.models import AccessEvent, CompanyGroup, QuestionPerson, SignedIn, SignInBegun, SignInService
 from src.sso import environment
+from src.datasets.everyone import REFUSED, meant
 from src.sso.groups import EVERYONE, short
 from src.sso.oidc import Connection
 
@@ -187,6 +188,8 @@ async def map_group(store, group_id: int, *, gives: list[str] | None = None, pan
             for name in gives:
                 if name == EVERYONE:
                     raise Unusable("ALL stands for everyone and can't be given to a group.")
+                if meant([name]):
+                    raise Unusable(REFUSED)
                 if name not in active and name not in (row.gives or []):
                     raise Unusable(f"There is no group “{name}” in Sauron that can be chosen.")
             row.gives = gives

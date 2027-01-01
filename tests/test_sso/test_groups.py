@@ -92,7 +92,7 @@ def test_no_suggestion_if_two_fit():
 
 
 def test_only_the_mapping_gives_rights():
-    rows = [row("/network", ["network"]), row("/field-service", ["network", "field"]), row("/admins", panel=True), row("/odd", ["ALL", "odd"]), row("/wiki")]
+    rows = [row("/network", ["network"]), row("/field-service", ["network", "field"]), row("/admins", panel=True), row("/odd", ["ALL", "odd", "@everyone"]), row("/wiki")]
     assert groups.gives(rows, ["/field-service"]) == groups.Rights(["network", "field"], False)
     assert groups.gives(rows, ["/field-service", "/network"]) == groups.Rights(["network", "field"], False)
     assert groups.gives(rows, ["/admins"]) == groups.Rights([], True)

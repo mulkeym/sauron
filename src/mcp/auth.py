@@ -155,6 +155,17 @@ def _as_header(subject: str) -> str:
 
 
 async def identify(headers: dict) -> MCPContext:
+    """Who asks. Everybody can read the datasets that are open to everyone, also without any group."""
+    from src.api.routes_ingest import get_metadata_store
+    from src.datasets.everyone import with_open
+    context = await _identify(headers)
+    context.groups = await with_open(get_metadata_store(), context.groups)
+    if context.groups:
+        context.no_access = ""
+    return context
+
+
+async def _identify(headers: dict) -> MCPContext:
     """Who asks, like extract_mcp_context, and also by the sign-in of a company account that a program hands on.
 
     Until an administrator requires these, they are only counted, and what Open WebUI says about people is what counts.

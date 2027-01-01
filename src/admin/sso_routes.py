@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from src.admin import sign_in_routes
 from src.auth.emergency import built_in_password
 from src.config import Settings, settings
+from src.datasets.everyone import meant
 from src.documents_page import links
 from src.sso import environment, oidc, sign_in, store as sso
 from src.sso.groups import EVERYONE, fields_of, groups_in, is_id, short, suggestion
@@ -445,7 +446,7 @@ async def choose_field(request: Request, service_id: int):
 def _new_name(group: sso.Group, names: list[str]) -> str:
     """A group that Sauron could get for this one, unless there already is one with that name."""
     name = (group.label or ("" if is_id(group.value) else short(group.value).rpartition("/")[2])).strip()
-    return "" if not name or name.upper() == EVERYONE or suggestion(name, names) or name in names else name
+    return "" if not name or name.upper() == EVERYONE or meant([name]) or suggestion(name, names) or name in names else name
 
 
 async def rows(store, groups: list[sso.Group]) -> list[dict]:

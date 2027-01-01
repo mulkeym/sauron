@@ -21,6 +21,7 @@ from src.auth.http import same_origin
 from src.config import settings
 from src.datasets import removal
 from src.datasets.access import managed, manages, sees
+from src.datasets.everyone import is_open, without_open
 from src.documents_page import links, pieces, sign_in_routes, view
 from src.documents_page.sign_in_routes import COOKIE, message as _message
 from src.figures.service import image_bytes, reference
@@ -166,7 +167,7 @@ async def me(person=Depends(_person)):
     rows = await _rows(found.datasets, person)
     return {"name": person.username, "service": person.service, "seconds": person.expires_at - int(time.time()), "reader_missing": found.reader_missing,
             "types": TYPES, "readable": READABLE, "max_mb": _limit_mb(),
-            "datasets": [{"id": d.id, "name": d.name, "readers": list(d.default_acl_groups or []), "files": len(rows[d.id]),
+            "datasets": [{"id": d.id, "name": d.name, "readers": without_open(d.default_acl_groups), "open": is_open(d), "files": len(rows[d.id]),
                           "attention": sum(r["state"] in ("attention", "failed", "interrupted") for r in rows[d.id])}
                          for d in found.datasets]}
 

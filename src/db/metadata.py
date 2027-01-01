@@ -5,6 +5,7 @@ from sqlalchemy import and_, delete, inspect, or_, select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from sqlalchemy import update
+from src.datasets.everyone import OPEN, with_open, without_open
 from src.db.models import (
     Base, DocumentRecord, Category, CategoryProposal, Entity, EntityMention,
     EntityMergeProposal, Relationship, AclGroup, Persona, Dataset, WebConnector,
@@ -331,7 +332,8 @@ class MetadataStore:
         await asyncio.to_thread(OriginalStore().delete_document, doc_id)
 
     async def add_category(self, name, description, acl_groups, routing_keywords, grs_number=""):
-        record = Category(name=name, description=description, acl_groups=acl_groups, routing_keywords=routing_keywords, grs_number=grs_number)
+        # A new category gets the groups of the file it was found with. That one may be open, but other files aren't.
+        record = Category(name=name, description=description, acl_groups=without_open(acl_groups), routing_keywords=routing_keywords, grs_number=grs_number)
         async with self.session_factory() as session:
             session.add(record)
             await session.commit()
@@ -558,9 +560,9 @@ class MetadataStore:
             return ["ALL"]
         persona = await self.get_persona(raw)
         if persona and persona.active:
-            return list(persona.groups or [])
+            return await with_open(self, persona.groups)
         # Legacy / custom: treat as comma-separated groups
-        return [g.strip() for g in raw.split(",") if g.strip()]
+        return await with_open(self, [g.strip() for g in raw.split(",") if g.strip()])
 
     async def uncovered_document_groups(self) -> list[str]:
         """Document ACL groups not held by any active persona."""
@@ -570,7 +572,7 @@ class MetadataStore:
         covered: set[str] = set()
         for p in await self.list_personas(active_only=True):
             covered.update(p.groups or [])
-        return sorted(name for name in usage if name not in covered and name != "ALL")
+        return sorted(name for name in usage if name not in covered and name not in ("ALL", OPEN))
 
     # --- API applications & keys (service credentials) ---
 

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from src.sources.auth import require_download_identity
+from src.datasets.everyone import with_open
 from src.sources.service import OriginalError, open_original, presentation
 from src.sources.storage import CHUNK_SIZE
 
@@ -73,7 +74,7 @@ async def original(
     stream, size = None, None
     try:
         doc, stream, size = await open_original(
-            doc_id, revision, identity.groups, get_metadata_store()
+            doc_id, revision, await with_open(get_metadata_store(), identity.groups), get_metadata_store()
         )
         _, mime, disposition = presentation(doc.filename, stream.read(8))
         etag = '"' + revision + '"'

@@ -35,7 +35,9 @@ let show = "all", words = "", by = ["day", -1], picked = new Set(), open = null,
 const asking = new Map();  // what Sauron was asked to do with a file and hasn't answered yet
 const all = () => [...local.filter(f => f.set === (set && set.id)), ...rows].map(f => asking.has(f.id) ? {...f, state: "waiting", text: asking.get(f.id), problems: [], asking: true} : f);
 const find = id => all().find(f => f.id === id);
-const readers = files => files.length && files.every(f => f.own_groups && f.own_groups.length) ? [...new Set(files.flatMap(f => f.own_groups))] : set.readers;
+const own = files => files.length && files.every(f => f.own_groups && f.own_groups.length);
+const readers = files => own(files) ? [...new Set(files.flatMap(f => f.own_groups))] : set.readers;
+const people = files => set.open && !own(files || []) ? "everyone, also without signing in" : `everyone in ${both(files ? readers(files) : set.readers)}`;
 
 /* Talking to Sauron */
 const AWAY = new Set([502, 503, 504]);  // from the server in front of Sauron, while it restarts
@@ -154,9 +156,10 @@ function drawSets() {
   put($("#set-choice"), me.datasets.map(d => `<option value="${d.id}"${d === set ? " selected" : ""}>${esc(d.name)} (${count(d)})</option>`).join(""));
   $("#me").textContent = me.name || "";
   $("#title").textContent = set ? set.name : "";
-  put($("#readers"), set ? `Everyone in ${both(set.readers)} gets answers from these files.` : "");
+  put($("#readers"), !set ? "" : set.open ? "Open to everyone. People get answers from these files without signing in, so add only files that anyone may read." : `Everyone in ${both(set.readers)} gets answers from these files.`);
+  $("#readers").classList.toggle("note", Boolean(set && set.open));
   $("#drop-title").textContent = set ? `Drop to add to ${set.name}` : "";
-  put($("#drop-readers"), set ? `Everyone in ${both(set.readers)} will get answers from them.` : "");
+  put($("#drop-readers"), !set ? "" : set.open ? "Everyone will get answers from them, also without signing in." : `Everyone in ${both(set.readers)} will get answers from them.`);
   $("#add").hidden = !set || !all().length;
 }
 function drawTools() {
@@ -264,7 +267,7 @@ async function remove(files) {
   if (docs.length) {
     const one = docs.length === 1;
     const {answer} = await question(one ? `Delete ${esc(docs[0].name)}?` : `Delete ${docs.length} files?`,
-      `<p>Answers stop using ${one ? "it" : "them"} at once, for everyone in ${both(readers(docs))}. This can't be undone.</p>${one ? "" : `<ul>${docs.map(f => `<li>${esc(f.name)}</li>`).join("")}</ul>`}`,
+      `<p>Answers stop using ${one ? "it" : "them"} at once, for ${people(docs)}. This can't be undone.</p>${one ? "" : `<ul>${docs.map(f => `<li>${esc(f.name)}</li>`).join("")}</ul>`}`,
       [["Cancel", "", ""], [one ? "Delete file" : `Delete ${docs.length} files`, "yes", "bad solid"]]);
     if (answer !== "yes") return;
   }

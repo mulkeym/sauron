@@ -28,6 +28,7 @@
     if (!name) return;
     if (name.includes(',')) { problem.textContent = "Add one group at a time. Commas can't be part of a name."; return; }
     if (name === 'ALL') { problem.textContent = '"ALL" can\'t be used as a group.'; return; }
+    if (name.toLowerCase() === '@everyone') { problem.textContent = 'To let everyone read this dataset, tick “Open to everyone”.'; return; }
     let choice = all.find(c => c.value === name);
     if (!choice) {
       const chip = document.createElement('label'), text = document.createElement('span');

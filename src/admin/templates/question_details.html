@@ -6,7 +6,7 @@
 {% elif asked.result in ("older", "asked_back", "stopped", "tool") %}<div class="note plain">{% if asked.result == "older" %}Its result wasn't recorded yet when it was asked.{% else %}{{ meanings[asked.result] }}.{% endif %}</div>{% endif %}
 {% if error %}<pre>{{ error }}</pre>{% endif %}</div>
 <dl class="facts"><dt>Asked by</dt><dd>{{ asked.who or "Unknown" }}, in {% if widget %}the chat widget {{ widget }}{% else %}{{ places.get(asked.place, asked.place) }}{% endif %}</dd><dt>When</dt><dd>{{ ui.when(asked.at) }}</dd>
-{% if groups %}<dt>Groups</dt><dd>{{ groups|join(", ") }}</dd>{% endif %}{% if asked.result != "tool" %}<dt>Kind</dt><dd>{{ asked.kind }}</dd>{% endif %}{% if pictures %}<dt>Pictures</dt><dd>{{ pictures }}</dd>{% endif %}</dl>
+{% if groups %}<dt>Groups</dt><dd>{{ groups|named|join(", ") }}</dd>{% endif %}{% if asked.result != "tool" %}<dt>Kind</dt><dd>{{ asked.kind }}</dd>{% endif %}{% if pictures %}<dt>Pictures</dt><dd>{{ pictures }}</dd>{% endif %}</dl>
 <section><h3>{{ duration(asked.seconds) }} in all</h3>
 {% if steps %}<ul class="line">{% for s in steps %}<li><span>{{ step_names[s.step] }}</span> <span>{{ duration(s.seconds) }}</span><div><i class="{{ s.step }}" style="--from: {{ s.from }}%; --share: {{ s.share }}%"></i></div></li>{% endfor %}</ul>{% endif %}</section>
 {% if sources %}<section><h3>Sources of the answer</h3><ul class="src">{% for source in sources %}<li>{{ source.name }} {% if source.pages %}<span>{{ "page" if source.pages|length == 1 and source.pages[0][0] == source.pages[0][1] else "pages" }} {% for first, last in source.pages %}{{ first }}{% if last != first %} to {{ last }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}</li>{% endfor %}</ul></section>{% endif %}

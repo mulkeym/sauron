@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.agent import profile_store
 from src.agent.profiles import AnswerProfile, snapshot
 from src.config import settings
+from src.datasets.everyone import with_open
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -97,6 +98,7 @@ async def run_preview(profile_id: str, request: PreviewRequest):
     from src.api.routes_ingest import get_metadata_store, get_vector_store, get_schema_registry
 
     profile = snapshot(profile_id, None, request.config)
+    groups = await with_open(get_metadata_store(), request.user_groups)
     progress = []
     graph = create_agent_graph(get_vector_store(), get_schema_registry(), get_metadata_store())
     started = time.monotonic()
@@ -104,13 +106,13 @@ async def run_preview(profile_id: str, request: PreviewRequest):
     # enter the cache/metrics/strategy-learning wrappers or change global settings.
     result = await graph.ainvoke({
         "question": request.question, "original_question": request.question,
-        "user_groups": request.user_groups, "dataset_ids": [request.dataset_id] if request.dataset_id else None,
+        "user_groups": groups, "dataset_ids": [request.dataset_id] if request.dataset_id else None,
         "answer_profile": profile, "preview": True,
         "retrieved_chunks": [], "sql_results": [], "retrieval_attempts": 0,
         "progress": lambda name, detail=None: progress.append(name),
     })
     from src.figures.service import answer_images
-    images = await answer_images(request.question, result.get("citations", []), request.user_groups, get_metadata_store(), profile)
+    images = await answer_images(request.question, result.get("citations", []), groups, get_metadata_store(), profile)
     return {"images": images, "answer": result.get("answer", ""), "warnings": result.get("warnings", []),
             "response_kind": result.get("response_kind", "answer"),
             "citations": [c.model_dump() for c in result.get("citations", [])],
