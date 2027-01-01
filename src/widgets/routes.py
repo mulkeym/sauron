@@ -74,7 +74,8 @@ async def static(name: str):
     if name not in FILES:
         raise HTTPException(404)
     folder, kind = FILES[name]
-    return FileResponse(folder / name, media_type=kind, headers={"Cache-Control": "no-cache"})
+    # Websites show the eye on their button.
+    return FileResponse(folder / name, media_type=kind, headers={"Cache-Control": "no-cache", **(ANY_SITE if name == "eye.svg" else {})})
 
 
 @router.get("/check")

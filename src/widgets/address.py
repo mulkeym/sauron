@@ -19,7 +19,7 @@ def address() -> str:
 
 def policy(sites: list[str]) -> str:
     """What the page of a chat may do, and which websites may show it."""
-    return ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; "
+    return ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; "
             f"frame-ancestors {' '.join(sites) or chr(39) + 'none' + chr(39)}")
 
 

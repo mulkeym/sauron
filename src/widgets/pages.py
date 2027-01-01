@@ -27,8 +27,10 @@ def facts(widget) -> dict:
             "color": widget.color, "on_color": text_on(widget.color), "theme": widget.theme, "days": settings.question_history_days, "longest": settings.widget_longest_question}
 
 
-def chat(widget) -> HTMLResponse:
-    return _page("page.html", sites=widget.sites, title=html.escape(widget.title), widget=html.escape(json.dumps(facts(widget))), theme=widget.theme)
+def chat(widget, preview: bool = False) -> HTMLResponse:
+    shown = facts(widget)
+    return _page("page.html", sites=widget.sites, title=html.escape(widget.title), widget=html.escape(json.dumps(shown)), preview=" data-preview" if preview else "",
+                 **{name: shown[name] for name in ("theme", "color", "on_color")})
 
 
 def message(title: str, text: str, status: int = 200, button: str = "", sites: list[str] | None = None, about: str = "") -> HTMLResponse:

@@ -1,1 +1,85 @@
+/* The chat and the small window. Look: docs/superpowers/specs/2026-12-31-chat-widget-mockup.html. No styles in the HTML: the content policy forbids them. */
+:root {
+  --ground: #ffffff; --raised: #ffffff; --hover: #f4f4f4; --picked: #e8f2f4; --line: #e6e6e6; --line-strong: #cfcfcf; --ink: #1c1c1c; --muted: #636363; --paper: #ffffff;
+  --warn: #8a5a00; --warn-soft: #fdf3dc; --bad: #b3261e; --bad-soft: #fcebe9; --link: #0b6477; --shade: rgba(20, 20, 20, .5);
+  --cw: #0b6477; --on-cw: #ffffff; --mark: color-mix(in oklab, var(--cw) 80%, black);
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --ground: #171717; --raised: #212121; --hover: #262626; --picked: #1b3238; --line: #2c2c2c; --line-strong: #4a4a4a; --ink: #ececec; --muted: #a3a3a3;
+  --warn: #eab95a; --warn-soft: #30260f; --bad: #f2948c; --bad-soft: #361c1a; --link: #86d0de; --shade: rgba(0, 0, 0, .7); --mark: color-mix(in oklab, var(--cw) 55%, white);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; }
+html { height: 100%; }
+body { font: 14px/1.5 ui-sans-serif, system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif; color: var(--ink); background: var(--ground); height: 100%; overflow-wrap: anywhere; }
+button, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; padding: 0; background: none; text-align: left; }
+button:disabled { cursor: default; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+[hidden] { display: none !important; }
+.defs { position: absolute; width: 0; height: 0; }
+.hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 8px 20px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--raised); color: var(--ink); font-weight: 600; text-align: center; text-decoration: none; }
+.btn:hover { background: var(--hover); }
+.btn.main { background: var(--cw); border-color: var(--cw); color: var(--on-cw); } .btn.main:hover { filter: brightness(1.08); }
+.square { width: 34px; height: 34px; display: inline-grid; place-items: center; border-radius: 8px; color: var(--muted); flex: none; }
+.square:hover { background: var(--hover); color: var(--ink); }
 
+.chat { display: flex; flex-direction: column; overflow: hidden; }
+.chat header { display: flex; align-items: center; gap: 10px; padding: 12px 10px 12px 16px; border-bottom: 1px solid var(--line); min-height: 59px; }
+.chat header h1 { font-size: 15px; line-height: 1.3; font-weight: 650; margin-right: auto; min-width: 0; }
+.chat header img { margin: -6px 0 0 -2px; flex: none; }
+#talk { flex: 1; min-height: 0; overflow: hidden auto; padding: 18px 16px; display: flex; flex-direction: column; gap: 16px; outline-offset: -3px; }
+#talk > * { max-width: 100%; flex: none; }
+.hello { font-size: 15px; white-space: pre-line; }
+.try { display: grid; gap: 8px; justify-items: start; margin-top: auto; }
+.try button { padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 10px; } .try button:hover { border-color: var(--mark); background: var(--hover); }
+#talk > .mine { align-self: flex-end; max-width: 86%; padding: 9px 13px; border-radius: 14px 14px 4px 14px; background: var(--hover); white-space: pre-wrap; scroll-margin-top: 18px; }
+.mine.failed { color: var(--muted); }
+
+.steps { list-style: none; padding: 0; display: grid; gap: 7px; color: var(--muted); }
+.steps li { display: flex; gap: 9px; } .steps svg.i { width: 16px; height: 16px; margin-top: 2.5px; color: var(--mark); } .steps .now { color: var(--ink); }
+.turn { width: 14px; height: 14px; margin: 3.5px 1px 0; flex: none; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--mark); animation: turn .9s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .turn { animation-duration: 4s; } }
+
+.answer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.text { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.text :is(ul, ol) { padding-left: 20px; display: grid; gap: 6px; } .text li > :is(p, ul, ol) + * , .text li > :is(ul, ol) { margin-top: 6px; }
+.text :is(h1, h2, h3, h4, h5, h6) { font-size: 15px; line-height: 1.35; font-weight: 650; margin-top: 4px; }
+.text blockquote { padding-left: 12px; border-left: 3px solid var(--line-strong); color: var(--muted); }
+.text code { font: 12.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--hover); padding: 1px 4px; border-radius: 4px; }
+.text pre { background: var(--hover); padding: 10px 12px; border-radius: 8px; overflow: auto; } .text pre code { background: none; padding: 0; overflow-wrap: normal; }
+.text hr { border: 0; border-top: 1px solid var(--line); width: 100%; }
+.wide { overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.wide table { border-collapse: collapse; min-width: 100%; font-size: 13px; overflow-wrap: normal; }
+.wide :is(th, td) { padding: 7px 10px; text-align: left; vertical-align: top; min-width: 72px; max-width: 260px; overflow-wrap: anywhere; } .wide th { font-weight: 600; background: var(--hover); } .wide tr + tr td, .wide tbody td { border-top: 1px solid var(--line); }
+.cite { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; margin-left: 2px; border-radius: 5px; background: var(--hover); color: var(--ink); font-size: 11.5px; line-height: 1; font-weight: 600; vertical-align: 1px; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.cite:hover { box-shadow: inset 0 0 0 1px var(--mark); }
+figure { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+figure button { display: block; width: 100%; background: var(--paper); cursor: zoom-in; outline-offset: -2px; } figure img { display: block; max-width: 100%; max-height: 300px; margin: 0 auto; }
+figcaption { padding: 7px 11px; font-size: 13px; color: var(--muted); } button + figcaption { border-top: 1px solid var(--line); }
+.note { display: flex; gap: 9px; padding: 9px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13px; white-space: pre-line; } .note svg.i { width: 16px; height: 16px; margin-top: 2px; } .note span { min-width: 0; }
+.sources { border-top: 1px solid var(--line); padding-top: 10px; display: grid; grid-template-columns: minmax(0, 1fr); } .sources h2 { font-size: 13px; font-weight: 500; color: var(--muted); margin-bottom: 3px; }
+.sources details { padding: 4px 0; } .sources summary { cursor: pointer; font-weight: 500; border-radius: 4px; } .sources summary small { color: var(--muted); font-size: 13px; font-weight: 400; margin-left: 6px; }
+.sources blockquote { margin: 4px 0 6px 17px; padding: 8px 11px; border-radius: 8px; background: var(--hover); font-size: 13px; white-space: pre-line; max-height: 260px; overflow: auto; } .sources details > a { display: inline-block; margin: 0 0 6px 17px; font-size: 13px; }
+
+.trouble { padding: 10px 13px; border-radius: 10px; background: var(--bad-soft); display: grid; gap: 8px; } .trouble .pass-on { font-size: 13px; padding: 8px 11px; border-radius: 8px; background: var(--ground); user-select: all; }
+.stop { margin-top: auto; display: grid; gap: 10px; } .stop p { color: var(--muted); font-size: 13px; }
+.chat footer { border-top: 1px solid var(--line); padding: 12px; display: grid; gap: 8px; }
+.ask { display: flex; align-items: flex-end; gap: 6px; border: 1px solid var(--line-strong); border-radius: 12px; padding: 4px 4px 4px 12px; background: var(--raised); } .ask:focus-within { border-color: var(--mark); box-shadow: 0 0 0 1px var(--mark); }
+.ask textarea { flex: 1; min-width: 0; height: 36px; max-height: 150px; padding: 7px 0; border: 0; outline: 0; background: none; resize: none; line-height: 22px; } .ask textarea::placeholder { color: var(--muted); opacity: 1; }
+.go { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; background: var(--cw); color: var(--on-cw); flex: none; } .go:disabled { opacity: .5; }
+.under-ask { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: space-between; font-size: 12.5px; color: var(--muted); padding: 0 2px; } .under-ask button { text-decoration: underline; text-underline-offset: 3px; } .under-ask button:hover { color: var(--ink); }
+@media (pointer: coarse) { .ask textarea { font-size: 16px; } } /* Smaller ones make telephones zoom in. */
+
+dialog { margin: 0; border: 0; padding: 0; width: 100%; height: 100%; max-width: none; max-height: none; background: var(--paper); } dialog > div { width: 100%; height: 100%; overflow: auto; } dialog img { display: block; min-width: 100%; }
+dialog .square { position: absolute; top: 10px; right: 10px; background: #1c1c1c; color: #fff; } dialog .square:hover { background: #000; color: #fff; }
+
+.message { display: grid; place-items: center; padding: 24px; min-height: 100%; height: auto; }
+.message main { max-width: 420px; } .message img { display: block; margin: 0 0 12px -4px; }
+.message h1 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; margin-bottom: 10px; } .message p { color: var(--muted); font-size: 15px; }
+.message .ways { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
