@@ -12,6 +12,7 @@ from src.admin import system_state
 from src.audit import statistics
 from src.audit.answers import ANSWERED, ASKED_BACK, FAILED, GAPS, NO_ANSWER, STOPPED
 from src.auth.emergency import built_in_password
+from src.branding import branded
 from src.config import settings
 from src.db.models import QueryActivity
 from src.widgets import store as widgets
@@ -42,7 +43,7 @@ def _admin():
 def _page(request: Request, name: str, **context):
     return _admin().templates.TemplateResponse(request, name, {
         "names": {k: v[0] for k, v in RESULTS.items()}, "full_names": {k: v[1] for k, v in RESULTS.items()},
-        "meanings": {k: v[2] for k, v in RESULTS.items()}, "step_names": STEPS, "places": statistics.PLACES,
+        "meanings": {k: branded(v[2]) for k, v in RESULTS.items()}, "step_names": STEPS, "places": statistics.PLACES,
         "periods": statistics.PERIODS, "duration": statistics.duration, "shorten": statistics.shorten, "link": _link, **context})
 
 
@@ -101,7 +102,7 @@ async def _questions(request: Request) -> dict:
     number = statistics.counts(fitting)
     return {"days": days, "place": place, **asked, "rows": found[skip:skip + AT_ONCE], "found": len(found),
             "next": skip + AT_ONCE if len(found) > skip + AT_ONCE else 0, "skip": skip,
-            "reason_title": statistics.REASONS.get(asked["reason"], (asked["reason"],))[0],
+            "reason_title": (statistics.about(asked["reason"]) or (asked["reason"],))[0],
             "tabs": [("", "All", sum(r.result != statistics.TOOL for r in fitting))] + [(k, RESULTS[k][0], number.get(k, 0)) for k in RESULTS if number.get(k) or k in statistics.COUNTED]}
 
 
@@ -133,4 +134,4 @@ async def question_details(request: Request, number: int):
         steps.append({"step": name, "seconds": seconds, "from": round(100 * begun / whole, 2), "share": round(100 * seconds / whole, 2)})
         begun += seconds
     return _page(request, "question_details.html", asked=asked, widget=widget, steps=steps, groups=row.user_groups or [], sources=row.sources or [],
-                 notes=row.notes or [], error=row.error, pictures=row.pictures or 0, why=statistics.REASONS.get(asked.reason))
+                 notes=row.notes or [], error=row.error, pictures=row.pictures or 0, why=statistics.about(asked.reason))

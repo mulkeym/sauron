@@ -10,6 +10,7 @@ from urllib.parse import parse_qs
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
+from src import branding
 from src.api.openwebui_stream import HEADERS as STREAMING
 from src.api.routes_ingest import get_metadata_store
 from src.auth.http import same_origin
@@ -68,6 +69,8 @@ async def script():
 
 @router.get("/static/{name}")
 async def static(name: str, v: str = ""):
+    if name == "brand.png":
+        return branding.answer(v, ANY_SITE)
     if name not in pages.FILES:
         raise HTTPException(404)
     folder, kind = pages.FILES[name]
@@ -98,7 +101,7 @@ async def look(slug: str, request: Request):
     except Refused as refused:
         return JSONResponse(refused.said, refused.status, headers=ANY_SITE)
     shown = pages.facts(widget)
-    return JSONResponse({name: shown[name] for name in ("title", "color", "on_color", "theme")} | {"picture": widget.picture, "corner": widget.corner}, headers=ANY_SITE)
+    return JSONResponse({name: shown[name] for name in ("title", "color", "on_color", "theme")} | {"picture": widget.picture, "corner": widget.corner} | ({"image": branding.brand.picture} if branding.brand.picture else {}), headers=ANY_SITE)
 
 
 @router.get("/{slug}/me")

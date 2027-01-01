@@ -11,6 +11,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from src.branding import brand
 from src.api import openwebui, openwebui_stream
 from src.api.routes_ingest import get_vector_store, get_schema_registry, get_metadata_store
 from src.documents_page.chat import answer as page_answer, without_page
@@ -73,6 +74,8 @@ async def list_models():
                 "object": "model",
                 "created": int(time.time()),
                 "owned_by": "local",
+                # Open WebUI shows this name. Without one, it shows the id.
+                **({} if brand.own else {"name": str(brand)}),
             }
         ],
     }
@@ -129,7 +132,7 @@ async def chat_completions(
     if last_user_index < 0:
         raise HTTPException(status_code=400, detail="No user message found")
     if not question.strip():
-        raise HTTPException(status_code=400, detail="Type a question to search the documents. Sauron can't read pictures attached to a chat.")
+        raise HTTPException(status_code=400, detail=f"Type a question to search the documents. {brand} can't read pictures attached to a chat.")
     about_page = await page_answer(question, identity, get_metadata_store())
     if about_page is not None:
         if payload.stream:

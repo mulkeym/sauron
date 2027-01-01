@@ -5,6 +5,7 @@ from sqlalchemy import and_, delete, inspect, or_, select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from sqlalchemy import update
+from src.branding import brand
 from src.datasets.everyone import OPEN, with_open, without_open
 from src.db.models import (
     Base, DocumentRecord, Category, CategoryProposal, Entity, EntityMention,
@@ -189,9 +190,9 @@ class MetadataStore:
         """At the start of Sauron nothing is being read, so what is still open was broken off."""
         async with self.session_factory() as session:
             for action, why, fix in (
-                    ("add", "Sauron was restarted before this file was read.", "Upload it again."),
-                    ("replace", "Sauron was restarted before the new version was read. The earlier one stays in use.", "Replace it again."),
-                    ("read again", "Sauron was restarted before this file was read again. The earlier version stays in use.", "Read it again.")):
+                    ("add", f"{brand} was restarted before this file was read.", "Upload it again."),
+                    ("replace", f"{brand} was restarted before the new version was read. The earlier one stays in use.", "Replace it again."),
+                    ("read again", f"{brand} was restarted before this file was read again. The earlier version stays in use.", "Read it again.")):
                 await session.execute(update(UploadRecord).where(UploadRecord.state == "open", UploadRecord.action == action)
                                       .values(state="interrupted", why=why, fix=fix))
             await session.commit()

@@ -14,6 +14,7 @@ from pathlib import Path
 from pydantic import Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
 
+from src.branding import brand
 from src.config import settings
 from src.datasets.everyone import OPEN, meant
 from src.sso import oidc
@@ -74,7 +75,7 @@ class Variables(BaseSettings):
             if meant([name]):
                 raise ValueError(f"{OPEN} can't be given to a group. To let everyone read a dataset, open it on its own page")
             if not name.strip() or not name.isprintable() or "," in name or len(name) > 200:
-                raise ValueError("a group of Sauron needs a name of up to 200 letters, without commas")
+                raise ValueError(f"a group of {brand} needs a name of up to 200 letters, without commas")
         return cls._company(typed)
 
     @field_validator("panel_groups", "programs")

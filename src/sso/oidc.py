@@ -22,6 +22,7 @@ import httpx
 import jwt
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding
+from src.branding import brand
 
 ALGORITHMS = {"RS256": "RSA", "RS384": "RSA", "RS512": "RSA", "PS256": "RSA", "PS384": "RSA", "PS512": "RSA",
               "ES256": "EC", "ES384": "EC", "ES512": "EC", "EdDSA": "OKP"}
@@ -60,8 +61,8 @@ class OtherProgram(Problem):
     service_id: int | None = None  # where it can be accepted
 
     def __init__(self, programs: list[str]):
-        super().__init__(f"This sign-in was made for {' and '.join(programs) or 'an unnamed program'}, which Sauron doesn't accept.",
-                         "An administrator can accept it in Sauron, under Settings → Single sign-on.")
+        super().__init__(f"This sign-in was made for {' and '.join(programs) or 'an unnamed program'}, which {brand} doesn't accept.",
+                         f"An administrator can accept it in {brand}, under Settings → Single sign-on.")
         self.programs = programs
 
 
@@ -146,18 +147,18 @@ async def _call(connection: Connection, method: str, url: str, **more) -> httpx.
             return httpx.Response(answer.status_code, content=body, headers={
                 name: answer.headers[name] for name in ("content-type", "location") if name in answer.headers})
     except (TimeoutError, httpx.TimeoutException):
-        raise Problem(f"{host} didn't answer within {SECONDS} seconds.", "Check that Sauron's server may connect to it.") from None
+        raise Problem(f"{host} didn't answer within {SECONDS} seconds.", f"Check that {brand}'s server may connect to it.") from None
     except ssl.SSLError as exc:
         raise _untrusted(host, str(exc)) from None
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         if "CERTIFICATE_VERIFY_FAILED" in str(exc):
             raise _untrusted(host, str(exc)) from None
-        raise Problem(f"{host} can't be reached.", "Check the address, and that Sauron's server may connect to it.") from None
+        raise Problem(f"{host} can't be reached.", f"Check the address, and that {brand}'s server may connect to it.") from None
 
 
 def _untrusted(host, said: str) -> Problem:
     reason = said.partition("certificate verify failed: ")[2].partition(" (_ssl")[0] or "not trusted"
-    return Untrusted(f"Sauron doesn't trust the certificate of {host}: {reason}.",
+    return Untrusted(f"{brand} doesn't trust the certificate of {host}: {reason}.",
                      "If your organization issues its own certificates, add the one of its authority. If it has expired, it has to be renewed there.")
 
 
@@ -201,7 +202,7 @@ def scopes_of(typed: str) -> str:
 def certificate_of(content: bytes) -> str:
     """The certificates in a file, without anything else that it may hold."""
     if b"PRIVATE KEY" in content:
-        raise Problem("This file holds a private key, which nobody else should have. Sauron didn't keep it.", "Choose the file with only the certificate.")
+        raise Problem(f"This file holds a private key, which nobody else should have. {brand} didn't keep it.", "Choose the file with only the certificate.")
     try:
         if len(content) > 1_000_000:
             raise ValueError
@@ -245,7 +246,7 @@ async def _describe(connection: Connection, address: str) -> Description:
     answer = await _call(connection, "GET", address + DOCUMENT)
     check = "Check the address with the administrator of the service. It is often called “issuer”."
     if answer.is_redirect:
-        raise Problem(f"The service sends Sauron on to {answer.headers.get('location', 'nowhere')[:200]}.", check)
+        raise Problem(f"The service sends {brand} on to {answer.headers.get('location', 'nowhere')[:200]}.", check)
     if answer.status_code != 200:
         raise Problem(f"There is no OpenID Connect service at this address. It answered with {answer.status_code}.", check)
     document = _object(answer)
@@ -370,7 +371,7 @@ def _as_client(connection: Connection, methods: tuple[str, ...], form: dict) -> 
     if "client_secret_post" in methods:
         form |= {"client_id": connection.client_id, "client_secret": connection.secret}
         return {}
-    raise Problem("The service accepts no client secret.", "Its administrator has to allow a client ID and secret for Sauron.")
+    raise Problem("The service accepts no client secret.", f"Its administrator has to allow a client ID and secret for {brand}.")
 
 
 async def finish(connection: Connection, code: str, return_to: str, nonce: str, verifier: str) -> Arrived:
@@ -382,12 +383,12 @@ async def finish(connection: Connection, code: str, return_to: str, nonce: str, 
     said = _object(answer) or {}
     if answer.status_code != 200:
         if said.get("error") in ("invalid_client", "unauthorized_client"):
-            raise Problem("The service doesn't accept Sauron's client ID or secret.", "Check both with the administrator of the service.")
+            raise Problem(f"The service doesn't accept {brand}'s client ID or secret.", "Check both with the administrator of the service.")
         reason = said.get("error_description") or said.get("error")
         raise Problem(f"The service refused the sign-in: {reason[:300]}" if isinstance(reason, str) else
                       f"The service answered with an error ({answer.status_code}).", "Sign in again.")
     if not isinstance(said.get("id_token"), str):
-        raise Problem("The service sent no sign-in that Sauron can check (ID token).", "Its administrator has to allow the scope openid for Sauron.")
+        raise Problem(f"The service sent no sign-in that {brand} can check (ID token).", f"Its administrator has to allow the scope openid for {brand}.")
     claims = await _signed(connection, description, said["id_token"])
     audience, party = _texts(claims.get("aud")), claims.get("azp")
     if connection.client_id not in audience or (party or len(audience) > 1) and party != connection.client_id:
@@ -416,7 +417,7 @@ async def userinfo(connection: Connection, token: str, subject: str) -> dict:
     found = _object(answer) if answer.status_code == 200 else None
     if found is None:
         raise Problem(f"The service answered with {answer.status_code}." if answer.status_code != 200 else
-                      "It came in a form that Sauron can't read.")
+                      f"It came in a form that {brand} can't read.")
     if found.get("sub") != subject:
         raise SomebodyElse("The user information belongs to somebody else.")
     return found
@@ -472,7 +473,7 @@ async def _ask_about(connection: Connection, description: Description, token: st
     answer = await _call(connection, "POST", description.introspect, data=form, headers=headers)
     said = _object(answer)
     if answer.status_code != 200 or said is None:
-        raise Problem(f"The service didn't say whether the sign-in is valid ({answer.status_code}).", "Its administrator has to allow Sauron to ask.")
+        raise Problem(f"The service didn't say whether the sign-in is valid ({answer.status_code}).", f"Its administrator has to allow {brand} to ask.")
     if not isinstance(said.get("exp"), (int, float)):
         said.pop("exp", None)
     if said.get("active") is not True or said.get("exp", time.time()) + LEEWAY < time.time():

@@ -12,6 +12,7 @@ import re
 import secrets
 
 from src.citations import citation_label, citation_markdown, numbered_citations, render_citations
+from src.branding import branded
 from src.config import settings
 from src.documents_page.links import without_links
 from src.figures.presentation import inline_images, present_answer, replaced
@@ -88,7 +89,7 @@ async def run_task(messages: list[dict], task: str = "") -> str:
     messages = [{**m, "content": _without_links(m.get("content"))} for m in messages]
     if task == "follow_up_generation" and messages:
         # At the end, after the text of the chat, which can come from documents.
-        messages[-1] = _with_note(messages[-1], ABOUT_SUGGESTIONS)
+        messages[-1] = _with_note(messages[-1], branded(ABOUT_SUGGESTIONS))
     reply = final_text(await asyncio.to_thread(
         llm_client._call_llm, messages, model=settings.vllm_model_name, temperature=0.1, max_tokens=TASK_MAX_TOKENS))
     if not reply:

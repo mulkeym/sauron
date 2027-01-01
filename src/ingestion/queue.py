@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
+from src.branding import brand
 from src.config import settings
 from src.workers import Workers
 
@@ -283,11 +284,11 @@ class IngestQueue:
             return {"why": f"{ALREADY}in the dataset {elsewhere.name}, as {existing.filename}.",
                     "fix": "Everyone who can read this dataset can use it there."}
         if existing.dataset_id != job.dataset_id:
-            return {"why": f"{ALREADY}in Sauron, as {existing.filename}, but in no dataset.",
+            return {"why": f"{ALREADY}in {brand}, as {existing.filename}, but in no dataset.",
                     "fix": "Ask an administrator to move it to this dataset."}
         return {"why": "This is the same file as the one that is here." if existing.doc_id == job.doc_id
                 else f"{ALREADY}here, as {existing.filename}.",
-                "fix": 'To have Sauron read that one once more, choose "Read again" for it.'}
+                "fix": f'To have {brand} read that one once more, choose "Read again" for it.'}
 
     @staticmethod
     def _explain(job, error) -> dict:
@@ -559,7 +560,7 @@ class IngestQueue:
             content_hash, job.reader_groups, job.acl_groups)
         if existing:
             self.fail_job(job.job_id, f"Duplicate: identical content already ingested as '{existing.filename}' (doc_id: {existing.doc_id[:8]}...). "
-                                      'To have Sauron read that file once more, choose "Read again" for it on the Documents page.')
+                                      f'To have {brand} read that file once more, choose "Read again" for it on the Documents page.')
             job.problem = await self._already_there(job, existing, metadata_store)
             try:
                 file_path.unlink(missing_ok=True)

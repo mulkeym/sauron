@@ -55,7 +55,7 @@
       } else if (form.elements.namedItem(name)) form.elements.namedItem(name).value = String(value);
     }
     $('revision-picker').replaceChildren(...[...book.profiles[selected].revisions].reverse().map(r =>
-      new Option(`Version ${r.revision}, ${shown(r.created_at)}, by ${r.author}`, r.revision)));
+      new Option(`Version ${r.revision}, ${shown(r.created_at)}, by ${r.created_at === 'Built in' ? document.documentElement.dataset.brand : r.author}`, r.revision)));
     if (book.active.profile_id === selected) $('revision-picker').value = String(book.active.revision);
     $('activation-history').replaceChildren(...[...book.activations].reverse().slice(0, 30).map(event => {
       const item = document.createElement('li');

@@ -7,6 +7,7 @@ from urllib.parse import unquote
 
 import jwt
 
+from src.branding import brand, branded
 from src.auth.api_key import validate_api_key
 from src.auth.jwt import decode_token
 from src.config import settings
@@ -55,7 +56,7 @@ def _decode_openwebui_identity(token: str) -> dict:
     secret = settings.mcp_openwebui_jwt_secret
     if not secret:
         raise MCPAuthenticationError(
-            "OpenWebUI identity forwarding is not configured on Sauron"
+            f"OpenWebUI identity forwarding is not configured on {brand}"
         )
     try:
         return jwt.decode(
@@ -197,14 +198,14 @@ async def _identify(headers: dict) -> MCPContext:
 
     if not token:
         tokens.count(store, name)
-        raise MCPAuthenticationError(NO_SIGN_IN)
+        raise MCPAuthenticationError(branded(NO_SIGN_IN))
     try:
         asking = await tokens.read(store, token)
     except Problem as problem:
         tokens.count(store, name, came=problem)
-        raise MCPAuthenticationError(f"Sauron can't use your sign-in. {problem} {problem.fix}".strip()) from None
+        raise MCPAuthenticationError(f"{brand} can't use your sign-in. {problem} {problem.fix}".strip()) from None
     tokens.count(store, name or asking.name, came=asking)
-    told = (f"You're signed in as {asking.name}, but none of your groups gives you access to documents in Sauron yet. "
+    told = (f"You're signed in as {asking.name}, but none of your groups gives you access to documents in {brand} yet. "
             # Indented, so that chat programs show the names of the groups letter by letter.
             f"Send this to your administrator:\n\n    {' '.join(asking.no_access.split())}") if asking.no_access else ""
     return MCPContext(username=asking.name, groups=asking.groups, api_key=api_key, agent_id=_as_header(asking.subject),
@@ -233,7 +234,7 @@ def current_mcp_context() -> MCPContext:
         request = get_http_request()
     except RuntimeError as exc:
         raise MCPAuthenticationError(
-            "Authenticated HTTP transport is required for Sauron MCP tools"
+            f"Authenticated HTTP transport is required for {brand} MCP tools"
         ) from exc
     context = getattr(request.state, "mcp_context", None)
     if not isinstance(context, MCPContext):

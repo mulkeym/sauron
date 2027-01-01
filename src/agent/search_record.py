@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+from src.branding import brand, branded
 from src.audit.statistics import duration
 from src.retrieval.reranker import FELL_BACK
 
@@ -53,23 +54,23 @@ def notices(search: dict) -> list[str]:
         result.append(f"The model couldn't tell whether {count(search['unchecked'], 'passage')} fit the question. "
                       f"{'It was' if search['unchecked'] == 1 else 'They were'} used anyway.")
     if search["unranked"]:
-        result.append("The reranker failed, so Sauron checked the passages in the order of the search. This answer may miss something. "
-                      "The administrator finds the reason in Sauron's log.")
+        result.append(f"The reranker failed, so {brand} checked the passages in the order of the search. This answer may miss something. "
+                      f"The administrator finds the reason in {brand}'s log.")
     elif search["fell_back"]:
-        result.append(FELL_BACK)
+        result.append(branded(FELL_BACK))
     return result
 
 
 def summarized(passages: int, names: list[str]) -> str:
     """The useful passages are too long together, so the answer rests on notes about them."""
     files = names[0] if len(names) == 1 else f"{len(names)} files"
-    return (f"The {passages:,} passages found in {files} are too long together for the model to take in at once. Sauron summarized what "
+    return (f"The {passages:,} passages found in {files} are too long together for the model to take in at once. {brand} summarized what "
             f"they say about your question{'' if len(names) == 1 else ', file by file: ' + names_of(names, NAMES_IN_NOTICE)}. "
             "For exact wording, open the cited source.")
 
 
 def shortened_again(names: list[str]) -> str:
     """The notes of all files together were too long, and a shorter version of them is used."""
-    whose = (f"The summary of {names[0]} was still too large, so Sauron shortened it once more." if len(names) == 1 else
-             f"The summaries of {len(names)} files were still too large, so Sauron shortened them once more.")
+    whose = (f"The summary of {names[0]} was still too large, so {brand} shortened it once more." if len(names) == 1 else
+             f"The summaries of {len(names)} files were still too large, so {brand} shortened them once more.")
     return whose + " Small details may be missing. A narrower question gives more detail."

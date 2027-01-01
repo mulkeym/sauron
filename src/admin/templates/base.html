@@ -11,7 +11,7 @@
 {% set under_settings = ["/admin/categories", "/admin/proposals", "/admin/hints"] %}
 {% macro is_here(href) %}{% if here == href or (href != "/admin/" and here.startswith(href ~ "/")) or (href == "/admin/settings" and here in under_settings) %}yes{% endif %}{% endmacro %}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-brand="Sauron">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -26,7 +26,7 @@
 <a class="skip" href="#page">Skip to the page</a>
 <div class="app">
 <div class="rail">
-  <a class="brand" href="/admin/"><img src="/admin/static/eye.svg" alt="" width="40" height="40"><strong>SAURON</strong> {{ ui.full_name() }}</a>
+  <a class="brand" href="/admin/">{{ ui.eye(40) }}<strong{% if brand.title|length > 14 %} class="long"{% endif %}>SAURON</strong> {{ ui.full_name() }}</a>
   <nav aria-label="Pages">
   {% for title, items in menu %}
     {% if title %}<h2>{{ title }}</h2>{% endif %}
@@ -39,7 +39,7 @@
   <div class="who"><div><strong>{{ request.state.person.name if request and request.state.person else "" }}</strong><a href="/admin/logout">Sign out</a></div>
     <button type="button" class="square" data-theme-switch aria-label="Light or dark" title="Light or dark">{{ ui.icon("light") }}</button></div>
 </div>
-<div class="small-nav"><img src="/admin/static/eye.svg" alt="Sauron" width="34" height="34"><label class="hide" for="small-menu">Page</label>
+<div class="small-nav">{{ ui.eye(34, "Sauron") }}<label class="hide" for="small-menu">Page</label>
   <select id="small-menu" data-go autocomplete="off">
   {% for title, items in menu %}{% for href, name, _ in items %}<option value="{{ href }}"{% if is_here(href) %} selected{% endif %}>{{ name }}</option>{% endfor %}{% if title == "Library" and my_documents_front() %}<option value="{{ my_documents_front() }}">My documents</option>{% endif %}{% endfor %}
   <option value="/admin/logout">Sign out</option></select>

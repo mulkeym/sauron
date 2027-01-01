@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from urllib.parse import unquote
 
+from src.branding import brand, branded
 from src.config import settings
 from src.sso import oidc, sessions, store as sso
 from src.sso.groups import gives, groups_in
@@ -99,8 +100,8 @@ def for_the_administrator(came: Outcome) -> str:
     name, groups = came.service.name, came.groups
     if groups:
         return f"Groups at {name}: " + ", ".join(groups[:50]) + (f" and {len(groups) - 50} more" if len(groups) > 50 else "")
-    return {"too_many": f"{name} left out my groups, because I am in too many groups. It should only send the groups that matter for Sauron.",
-            "missing": f"{name} sent no groups. It has to be told to send them to Sauron."}.get(came.state, f"{name} says that I am in no group.")
+    return {"too_many": f"{name} left out my groups, because I am in too many groups. It should only send the groups that matter for {brand}.",
+            "missing": f"{name} sent no groups. It has to be told to send them to {brand}."}.get(came.state, f"{name} says that I am in no group.")
 
 
 def _hash(text: str) -> str:
@@ -157,11 +158,11 @@ async def arrive(store, place: str, query, browser: str) -> Outcome:
 async def _finish(connection: Connection, begun, query) -> oidc.Arrived:
     if said := query.get("error"):
         more = query.get("error_description") or ("" if said in SAID else said)
-        raise Problem(SAID.get(said, "The service refused the sign-in.") + (f" It said: {more[:300]}" if more else ""), "Sign in again.")
+        raise Problem(branded(SAID.get(said, "The service refused the sign-in.")) + (f" It said: {more[:300]}" if more else ""), "Sign in again.")
     if query.get("iss") and query["iss"] != (await oidc.describe(connection)).issuer:
         raise Problem("The answer comes from another service.", "Sign in again.")
     if not query.get("code"):
-        raise Problem("The service sent nothing that Sauron can use.", "Sign in again.")
+        raise Problem(f"The service sent nothing that {brand} can use.", "Sign in again.")
     return await oidc.finish(connection, query["code"], begun.return_to, begun.nonce, begun.verifier)
 
 

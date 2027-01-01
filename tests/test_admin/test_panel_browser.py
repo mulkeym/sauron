@@ -2,6 +2,8 @@
 import re
 from types import SimpleNamespace
 
+import pytest
+
 from tests.test_admin.test_overview import panel  # noqa: F401  (a fixture)
 from tests.test_admin.test_pages_without_internet_browser import _open_graph, open_page  # noqa: F401  (a fixture)
 
@@ -143,11 +145,12 @@ def test_a_browser_without_3d_graphics_still_gets_the_names(open_page):
     assert "can't draw" in page.locator("#graph-status").inner_text() and errors == []
 
 
-def test_only_incomplete_documents_are_built_again(open_page):
+@pytest.mark.parametrize("slow", [(), ("vendor/3d-force-graph.min.js", "vendor/cosmos-graph.min.js")], ids=["", "before_the_drawing_libraries_are_there"])
+def test_only_incomplete_documents_are_built_again(open_page, slow):
     asked = []
     lacking = [({"filename": HOSTILE}, {"missing": 2, "parts": 6, "reason": HOSTILE}), ({"filename": "b.pdf"}, {"missing": 4, "parts": 4, "reason": ""})]
     page, _, errors = open_page(
-        "knowledge_graph.html", entities=[], relationships=[], personas=[], datasets=[], lacking=lacking,
+        "knowledge_graph.html", entities=[], relationships=[], personas=[], datasets=[], lacking=lacking, slow=slow,
         answers={"/admin/api/knowledge-graph/rebuild?only=incomplete": lambda: asked.append("incomplete") or {"json": {"queued": 2, "job_ids": ["1", "2"]}},
                  "/admin/api/knowledge-graph/rebuild": lambda: {"json": {"running": bool(asked), "jobs": [
                      {"filename": "b.pdf", "status": "queued", "error": "", "progress": "", "warnings": []}] if asked else []}}})

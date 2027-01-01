@@ -342,6 +342,18 @@ class Settings(BaseSettings):
             return cls.model_fields[info.field_name].default
         return value
 
+    # What people see, see src/branding.py
+    brand_name: str = Field(default="Sauron", max_length=40, title="Name", description="Stands on every page and in the messages, in place of Sauron.")
+    brand_line: str = Field(default="", max_length=80, title="Line under the name", description="Shown in the menu, when signing in and on the first page.")
+
+    @field_validator("brand_name", "brand_line")
+    @classmethod
+    def validate_brand(cls, value, info):
+        """It gets into pages, links, scripts and answers, so characters that mean something there are left out."""
+        if any(ord(ch) < 32 or ch in '<>"{}$\\`' for ch in value):
+            raise ValueError('It can\'t have line breaks or any of these characters: < > " { } $ ` and the backslash.')
+        return " ".join(value.split()) or cls.model_fields[info.field_name].default
+
     # Chat widgets on other websites
     widgets_address: str = Field(default="", title="Address for chat widgets", description="Where the browsers of people on your websites reach Sauron, without /widgets. Empty: the public address of Sauron.")
     trusted_proxies: str = Field(default="", title="Proxies in front of Sauron", description="IP addresses or networks of your own proxies, separated by commas. Only from them does Sauron believe which address a visitor has. It is needed for widgets that open only from certain networks.")

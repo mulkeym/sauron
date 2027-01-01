@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from src.audit.activity import answers_a_question
 from src.audit.answers import ANSWERED, ASKED_BACK, FAILED, GAPS, NO_ANSWER, STEPS, STOPPED
+from src.branding import branded
 from src.db.models import QueryActivity
 
 COUNTED = (ANSWERED, GAPS, NO_ANSWER, FAILED)
@@ -50,6 +51,11 @@ REASONS = {
     "model_error": ("The model server reported an error", "The question's details show the message."),
     "internal": ("An error in Sauron", "The question's details and the server's log say more."),
 }
+
+
+def about(reason: str | None) -> tuple[str, ...] | None:
+    """What a reason means and what helps, for people."""
+    return tuple(branded(text) for text in REASONS[reason]) if reason in REASONS else None
 
 
 @dataclass(frozen=True)
@@ -170,7 +176,7 @@ def _reasons(rows, most=6):
     known = [*REASONS]
     found = sorted(Counter((r.reason, r.result) for r in rows if r.reason).items(),
                    key=lambda item: (-item[1], known.index(item[0][0]) if item[0][0] in REASONS else len(known)))[:most]
-    named = lambda reason: dict(zip(("title", "advice"), REASONS.get(reason, (reason.replace("_", " ").capitalize(), "The question's details say more."))))
+    named = lambda reason: dict(zip(("title", "advice"), about(reason) or (reason.replace("_", " ").capitalize(), "The question's details say more.")))
     return [{"reason": reason, "result": result, "count": n, "share": 100 * n / found[0][1], **named(reason)}
             for (reason, result), n in found]
 

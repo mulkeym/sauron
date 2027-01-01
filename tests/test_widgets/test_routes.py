@@ -94,6 +94,19 @@ async def test_the_look(desk):
     assert came.headers["access-control-allow-origin"] == "*"
 
 
+async def test_the_look_with_a_picture_of_your_own(desk, monkeypatch, tmp_path):
+    from src import branding
+    monkeypatch.setattr(branding, "PLACE", tmp_path / "picture.png")
+    await desk.widget(picture="eye")
+    branding.keep(b"a picture")
+    try:
+        image = (await desk.client.get("field-help/look")).json()["image"]
+        assert image == f"brand.png?v={branding.version()}" and (await desk.client.get(f"static/{image}")).content == b"a picture"
+    finally:
+        branding.keep(None)
+    assert "image" not in (await desk.client.get("field-help/look")).json()
+
+
 # Who is asking
 
 async def test_signed_in(desk):

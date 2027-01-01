@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+from src.branding import brand
 from src.agent.state import AgentState
 from src.audit import answers
 from src.citations import page_label
@@ -257,7 +258,7 @@ def file_listing_answer(state):
     if not total:
         return {"answer": "There are no files you can use here yet.", "citations": [], "response_kind": "answer"}
     if not found:
-        return {"answer": "None of your files has pictures that Sauron stored.", "citations": [], "response_kind": "answer"}
+        return {"answer": f"None of your files has pictures that {brand} stored.", "citations": [], "response_kind": "answer"}
     everything = "Your only file is" if total == 1 else f"These are all {total} files you have access to"
     if listing["failed"]:
         text = f"I could not work out which files match. {everything}"
@@ -282,7 +283,7 @@ def file_listing_answer(state):
     head = "| File | Type | Dataset | Added |" + (" Pictures |" if listing["pictured"] else "")
     answer = f"{text}:\n\n{head}\n|{'---|' * (5 if listing['pictured'] else 4)}\n" + "\n".join(lines)
     if listing["pictured"]:
-        answer += "\n\nPictures counts every diagram, drawing page and other image that Sauron stored from the file."
+        answer += f"\n\nPictures counts every diagram, drawing page and other image that {brand} stored from the file."
     if listing["by_topic"]:
         answer += ("\n\nThis looked at file names, summaries and keywords, not at the full text, so a file can be missing. "
                    "Ask about the subject itself to search inside the files.")
@@ -958,7 +959,7 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
         pack.warnings.append(f"{omitted} of the {sum(map(counted, chunks))} passages found didn't fit, so this answer may be incomplete. "
                              "A narrower question leaves more room.")
     if overview_left_out:
-        pack.warnings.append("The overview from the knowledge graph was too long to include. Sauron makes it from your files; "
+        pack.warnings.append(f"The overview from the knowledge graph was too long to include. {brand} makes it from your files; "
                              "the passages found in the files themselves are not affected.")
     pack.context = "\n\n".join(parts)
     # Allocate short aliases only after budgeting. Canonical evidence IDs and

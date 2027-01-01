@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import get_args, get_origin, Literal
 
+from src.branding import brand, branded
 from src.config import (DIAGRAM_LINK_FIELDS, FOLLOW_ENVIRONMENT, ONLY_CHOSEN, Settings, chosen_in_panel, diagram_environment_values,
                         link_settings_without_panel, settings)
 
@@ -93,7 +94,7 @@ def prepare_update(form):
     if validated.rerank_mode == "api":
         for name, what in (("rerank_api_url", "address"), ("rerank_api_model", "model")):
             if not getattr(validated, name):
-                raise ValueError(f"Not saved. Enter the {what} of the reranker, or choose the one in Sauron.")
+                raise ValueError(f"Not saved. Enter the {what} of the reranker, or choose the one in {brand}.")
     if validated.chunk_overlap >= validated.chunk_size:
         raise ValueError("Chunk overlap must be smaller than chunk size.")
     if validated.kg_chunk_overlap_token_size >= validated.kg_chunk_token_size:
@@ -142,6 +143,7 @@ def settings_catalog():
         if name in MEASURED:
             continue
         group = ("Inline diagrams" if name in DIAGRAM_LINK_FIELDS
+                 else "Branding" if name.startswith("brand_")
                  else "Chat widgets" if name.startswith("widget") or name == "trusted_proxies"
                  else "Original document downloads" if name.startswith("source_")
                  else "Technical answers" if name.startswith(("revision_selection_", "technical_", "procedure_retrieval_", "troubleshooting_retrieval_"))
@@ -153,8 +155,9 @@ def settings_catalog():
         limits = {key: getattr(m, key) for m in info.metadata
                   for key in ("ge", "le") if hasattr(m, key)}
         groups.setdefault(group, []).append({
-            "name": name, "label": info.title or _label(name),
-            "description": info.description or "",
+            "name": name, "label": branded(info.title or _label(name)),
+            # What these two are there for needs Sauron's own name.
+            "description": (info.description or "") if name.startswith("brand_") else branded(info.description or ""),
             "value": "" if name in SECRET_FIELDS else values[name],
             "secret": name in SECRET_FIELDS,
             "configured": bool(values[name]) if name in SECRET_FIELDS else False,

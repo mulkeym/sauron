@@ -105,7 +105,9 @@ services:
       - SOURCE_ORIGINALS_DIR=${SOURCE_ORIGINALS_DIR:-}
       # Only if you use the control panel through a proxy that adds HTTPS: the proxy's IP address or network.
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
-      # What is saved in the control panel wins over these five.
+      # What is saved in the control panel wins over these seven.
+      - BRAND_NAME=${BRAND_NAME:-}
+      - BRAND_LINE=${BRAND_LINE:-}
       - WIDGETS_ADDRESS=${WIDGETS_ADDRESS:-}
       - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
       - FIGURE_PUBLIC_BASE_URL=${FIGURE_PUBLIC_BASE_URL:-}

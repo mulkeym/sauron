@@ -36,6 +36,7 @@
   <div class="acts gap"><button id="kg-rebuild-button" type="button" class="btn">Build again</button><span id="kg-rebuild-message" role="status" aria-live="polite"></span></div>
   <details id="kg-rebuild-details" hidden><summary>Each document</summary><ul id="kg-rebuild-jobs" class="plain-list"></ul></details>
   <p class="fine">It runs in the <a href="/admin/queue">reading queue</a>. After a restart of Sauron, start it again. Reload this page to see the new graph.</p></section>
+<script src="/admin/static/graph_rebuild.js" defer></script>
 <script type="application/json" id="graph-data">{{ {"entities": entities, "relationships": relationships}|tojson }}</script>
 <script src="/admin/static/vendor/3d-force-graph.min.js" defer></script>
 <script src="/admin/static/vendor/cosmos-graph.min.js" defer></script>

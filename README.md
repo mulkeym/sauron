@@ -14,6 +14,7 @@ SAURON is a self-hosted agentic RAG (Retrieval-Augmented Generation) system with
 - **Agentic Pipeline** -- LangGraph orchestration with query classification, sub-task decomposition, and strategy selection
 - **Single Sign-On** -- people use their company account (OpenID Connect: Keycloak, PingFederate, Microsoft Entra ID and others), and their company groups decide what they see
 - **Chat Widgets** -- put a chat on another website with one line of code; each widget searches only its own datasets, with or without sign-in: see [the guide](docs/chat-widgets.md)
+- **Your Own Branding** -- your name and your picture in place of Sauron's, on all pages and in all messages (**Settings → Branding**)
 - **Document-Level RBAC** -- ACL group filtering enforced at the search layer, per-dataset isolation
 - **Web Crawler** -- Multi-page crawling with Playwright fallback for bot-protected sites, auto-downloads PDFs/DOCX/PPTX
 - **Dataset Workspaces** -- Organize documents, connectors, and queries by project with filtering across the UI
@@ -448,6 +449,7 @@ See [the answer-profile guide](docs/answer-profiles.md) for the workflow and lim
 | Documents | Upload, edit category/ACL, bulk select/delete, sortable columns |
 | Datasets | Choose who can use each dataset, turn it on or off, and upload, move or delete its documents |
 | Widgets | Chats for other websites: which datasets they search, who can use them and from where, their limits and look, and the code to paste. See [the widget guide](docs/chat-widgets.md) |
+| Settings → Branding | Your own name (up to 40 characters), a line under it, and a picture in place of the eye (PNG, JPEG or WebP, up to 5 MB). They show at once in the control panel, when signing in, in My documents, in widgets, in messages and as the name of the model in Open WebUI. Technical names stay: addresses, headers, variables, the model's id `sauron`, backups and logs. `BRAND_NAME` and `BRAND_LINE` set the texts too; the control panel wins. The picture is kept in `data/branding` |
 | Connectors | Web crawler configuration with inline editing, additional URLs, crawl-now button |
 | Reading queue | Live ingestion progress with entity/relationship counts and active crawl status |
 | Categories | Create, edit, manage document categories with NARA GRS mapping |

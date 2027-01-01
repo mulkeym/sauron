@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import re
 
+from src.branding import brand, branded
 from src.datasets.access import managed
 from src.documents_page import links
 
@@ -41,12 +42,12 @@ async def answer(question: str, identity, store) -> str | None:
     if not asks_for_page(question):
         return None
     if not links.enabled():
-        return OFF
+        return branded(OFF)
     found = await managed(store, identity.groups)
     if not found.datasets:
         return CANNOT_READ if found.reader_missing else NOTHING
     url = await links.new_link(store, identity.username, identity.groups)
     names = "\n".join(f"- {_plain(d.name)}" for d in found.datasets)
-    return (f"**[Open My documents]({url})**\n\nThere you can add, replace and delete files, and see what Sauron has read. "
+    return (f"**[Open My documents]({url})**\n\nThere you can add, replace and delete files, and see what {brand} has read. "
             f"You manage:\n\n{names}\n\nThe link is only for you. It works once, within 10 minutes. For a new one, write "
             "`my documents` again.")

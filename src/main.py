@@ -5,6 +5,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from src import branding
 from src.admin.assets import Assets
 from src.api.routes_auth import router as auth_router
 from src.api.routes_ingest import (
@@ -109,6 +110,8 @@ def create_app() -> FastAPI:
     @app.get("/favicon.ico", include_in_schema=False)
     async def tab_icon():
         """For what is opened in a tab by itself, such as a picture. Pages name their icon."""
+        if branding.picture():
+            return branding.answer()
         return FileResponse(ADMIN_STATIC / "eye.png", media_type="image/png")
 
     @app.get("/api/health")
@@ -132,6 +135,7 @@ def create_app() -> FastAPI:
     from src.widgets.routes import checking, router as widgets_router
     app.include_router(checking)  # before the addresses with the name of a widget
     app.include_router(widgets_router)
+    app.get("/admin/static/brand.png", include_in_schema=False)(lambda v="": branding.answer(v))
     if ADMIN_STATIC.exists():
         app.mount("/admin/static", Assets(directory=str(ADMIN_STATIC)), name="admin-static")
     from src.mcp.serving import AgentInterface

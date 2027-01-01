@@ -1,3 +1,4 @@
+from src.branding import brand
 from src.citations import page_label, render_citations
 import asyncio
 import hashlib
@@ -14,7 +15,7 @@ from fastapi import APIRouter, Request, Form, UploadFile, File, HTTPException, D
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from src.admin import sign_in_routes
-from src.admin.assets import Marked
+from src.admin.assets import Branded, Marked
 from src.api.routes_ingest import get_metadata_store, get_vector_store, get_schema_registry
 from src.audit.statistics import KINDS, duration
 from src.config import settings
@@ -45,6 +46,8 @@ TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 templates.env.filters.update(named=named, typed=without_open)  # groups, as people read and as they type them
 templates.env.add_extension(Marked)
+templates.env.add_extension(Branded)
+templates.env.globals["brand"] = brand
 templates.env.globals["duration"] = duration
 templates.env.globals["page_label"] = page_label
 templates.env.globals["my_documents_front"] = documents_links.front
@@ -1513,7 +1516,7 @@ async def settings_section_page(request: Request, section: str):
     redirect = _require_login(request)
     if redirect:
         return redirect
-    if section not in ("security", "models", "retrieval", "system", "maintenance", "answers", "advanced", "profiles", "my-documents", "sign-on", "groups"):
+    if section not in ("security", "models", "retrieval", "system", "maintenance", "answers", "advanced", "profiles", "my-documents", "branding", "sign-on", "groups"):
         raise HTTPException(status_code=404)
     ctx = {"settings": settings, "active": section}
     if section == "models":
@@ -1525,6 +1528,9 @@ async def settings_section_page(request: Request, section: str):
     if section == "my-documents":
         from src.admin import my_documents_routes
         ctx |= await my_documents_routes.context(get_metadata_store(), saved="saved" in request.query_params)
+    if section == "branding":
+        from src.admin import branding_routes
+        ctx |= branding_routes.context(saved="saved" in request.query_params)
     if section == "sign-on":
         from src.admin import sso_routes
         ctx |= await sso_routes.context(get_metadata_store(), request)
@@ -1606,7 +1612,7 @@ async def save_settings(request: Request):
         return HTMLResponse(_said(problem, False), status_code=422)
     agents = getattr(request.app.state, "agents", None)
     if agents and values["mcp_path"] != settings.mcp_path and agents.taken(values["mcp_path"]):
-        return HTMLResponse(_said(f"Not saved. Sauron needs {values['mcp_path']} itself. Choose another path for the interface for agents.", False), status_code=422)
+        return HTMLResponse(_said(f"Not saved. {brand} needs {values['mcp_path']} itself. Choose another path for the interface for agents.", False), status_code=422)
     before = configured_values()
     if values["embedding_mode"] == "api" and any(values[name] != before[name] for name in EMBEDDING_FIELDS):
         try:
@@ -1625,7 +1631,7 @@ async def save_settings(request: Request):
         apply_ssl_verify_setting()
     note = " Changes are active."
     if await follow(request.app):
-        note = (f" Sauron is changing to the embedding model {values['embedding_model_name']}. If the stored passages come from another "
+        note = (f" {brand} is changing to the embedding model {values['embedding_model_name']}. If the stored passages come from another "
                 "one, it computes their numbers again. No document has to be uploaded again, but no questions can be answered until "
                 "it is done. The page Models shows how far it is.")
     return HTMLResponse(_said("Settings saved." + note))
@@ -1726,7 +1732,7 @@ async def test_llm_connection(vllm_base_url: str = Form(""), vllm_api_key: str =
         refused = await asyncio.to_thread(check_model, url, key, model)
     except Exception as e:
         return HTMLResponse(_said(f"{model} failed: {e}", False))
-    note = f" It doesn't accept {', '.join(refused)}, so Sauron leaves that out." if refused else ""
+    note = f" It doesn't accept {', '.join(refused)}, so {brand} leaves that out." if refused else ""
     return HTMLResponse(_said(f"{model} answered in {time.monotonic() - started:.1f}s.{note}"))
 
 
@@ -1852,7 +1858,7 @@ async def purge_orphan_chunks():
 
     status, orphan_ids = plan_orphan_purge(meta_ids, set(tbl["doc_id"].unique()), ingestion_active=False)
     if status == "refused_empty_metadata":
-        return HTMLResponse(_said("Nothing was deleted: Sauron knows no documents, so every passage would count as a leftover.", False))
+        return HTMLResponse(_said(f"Nothing was deleted: {brand} knows no documents, so every passage would count as a leftover.", False))
     if not orphan_ids:
         return HTMLResponse(_said("There are no leftovers."))
 
@@ -2086,12 +2092,12 @@ async def restore_backup(backup_file: UploadFile = File(...)):
             # Validate: must contain data/ directory
             members = tar.getnames()
             if not any(m.startswith("data/") or m == "data" for m in members):
-                return HTMLResponse(_said("This file is not a backup of Sauron. Nothing was changed.", False))
+                return HTMLResponse(_said(f"This file is not a backup of {brand}. Nothing was changed.", False))
 
             # Safety: reject paths that escape the current directory
             for m in members:
                 if m.startswith("/") or ".." in m:
-                    return HTMLResponse(_said(f"This backup would write outside of Sauron ({m}). Nothing was changed.", False))
+                    return HTMLResponse(_said(f"This backup would write outside of {brand} ({m}). Nothing was changed.", False))
 
             # Back up current data before overwriting
             data_dir = Path("data")
@@ -2105,7 +2111,7 @@ async def restore_backup(backup_file: UploadFile = File(...)):
             tar.extractall(".")
 
         size_mb = len(contents) / (1024 * 1024)
-        return HTMLResponse(_said(f"{backup_file.filename} ({size_mb:.1f} MB) was restored. Restart Sauron now. The data of before is in data.pre-restore."))
+        return HTMLResponse(_said(f"{backup_file.filename} ({size_mb:.1f} MB) was restored. Restart {brand} now. The data of before is in data.pre-restore."))
     except Exception as e:
         return HTMLResponse(_said(f"The backup was not restored: {e}", False))
 
@@ -2117,6 +2123,8 @@ from src.admin.dataset_routes import router as dataset_router
 router.include_router(dataset_router)
 from src.admin.my_documents_routes import router as my_documents_router
 router.include_router(my_documents_router)
+from src.admin.branding_routes import router as branding_router
+router.include_router(branding_router)
 router.include_router(sign_in_routes.router)
 from src.admin.sso_routes import router as sso_router
 router.include_router(sso_router)

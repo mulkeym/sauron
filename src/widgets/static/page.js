@@ -115,7 +115,7 @@
 
   const headers = () => kept.session ? {'X-Sauron-Chat': kept.session.session} : {};
   const call = (path, form, signal) => fetch(here + path, {method: form ? 'POST' : 'GET', headers: headers(), body: form && new URLSearchParams(form), credentials: 'omit', signal});
-  const UNREACHED = {kind: 'unreached', text: "Sauron can't be reached right now. Check your connection, and ask again."};
+  const UNREACHED = {kind: 'unreached', text: `${document.documentElement.dataset.brand} can't be reached right now. Check your connection, and ask again.`};
   async function problem(response) { try { const said = await response.json(); return said.text ? said : UNREACHED; } catch { return UNREACHED; } }
 
   /** A picture as data. An error with `final` tells why there will never be one. */

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 import jwt
 
+from src.branding import brand
 from src.config import settings
 from src.sso import oidc, sign_in, store as sso
 from src.sso.groups import Found, gives, groups_in
@@ -62,14 +63,14 @@ def is_own(token: str) -> bool:
 async def _service_of(services: list[sso.Service], token: str) -> sso.Service:
     """The service that a token belongs to. No other one gets to see it."""
     if not services:
-        raise Problem("No sign-in service is switched on.", "An administrator can do that in Sauron, under Settings → Single sign-on.")
+        raise Problem("No sign-in service is switched on.", f"An administrator can do that in {brand}, under Settings → Single sign-on.")
     issuer = oidc.issuer_of(token)
     if issuer and issuer.startswith("https://sts.windows.net/"):
-        raise Problem("Microsoft sent a token of its older kind.", "In Microsoft's settings of the app for Sauron, requestedAccessTokenVersion has to be 2.")
+        raise Problem("Microsoft sent a token of its older kind.", f"In Microsoft's settings of the app for {brand}, requestedAccessTokenVersion has to be 2.")
     if len(services) == 1:
         return services[0]
     if issuer is None:
-        raise Problem("The sign-in can't be read, so Sauron doesn't know which service to ask about it.",
+        raise Problem(f"The sign-in can't be read, so {brand} doesn't know which service to ask about it.",
                       "The administrator of the service can have it send readable access tokens (JWT).")
     unknown = None
     for service in services:

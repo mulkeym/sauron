@@ -11,7 +11,7 @@
 </head>
 <body class="message">
 <main class="wide">
-  <img src="/admin/static/eye.svg" alt="" width="72" height="72">
+  {{ ui.eye(72) }}
   <h1>{{ title }}</h1>
   <p>{{ text }}</p>
   {% if fix %}<p>{{ fix }}</p>{% endif %}

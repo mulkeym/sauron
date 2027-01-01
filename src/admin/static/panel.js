@@ -46,7 +46,7 @@ for (const kind of ['htmx:responseError', 'htmx:sendError']) document.addEventLi
   if (document.querySelector('[data-shows-errors]') || renews(elt)) return;
   let reason = '';
   try { reason = JSON.parse(xhr.responseText).detail; } catch { /* Not every error explains itself. */ }
-  sure(typeof reason === 'string' && reason ? reason : xhr.status ? 'That did not work. Try again, and look at the log of Sauron if it happens again.' : 'Sauron does not answer. Check the connection and try again.', '');
+  sure(typeof reason === 'string' && reason ? reason : xhr.status ? `That did not work. Try again, and look at the log of ${document.documentElement.dataset.brand} if it happens again.` : `${document.documentElement.dataset.brand} does not answer. Check the connection and try again.`, '');
 });
 
 // Asks before something can't be undone. Without a word for yes there is only something to read.

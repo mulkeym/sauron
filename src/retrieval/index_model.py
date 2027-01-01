@@ -25,6 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
+from src.branding import brand, branded
 from src.config import settings
 from src.retrieval.services import NotAvailable
 
@@ -84,7 +85,7 @@ def file():
     """Around reading a file outside of the queue, which waits by itself. It isn't begun while the model is changing."""
     require_ready()
     if progress()["state"] != READY:
-        raise NotAvailable("Sauron is changing to another embedding model. Please try again in a few minutes.")
+        raise NotAvailable(f"{brand} is changing to another embedding model. Please try again in a few minutes.")
     with used_by("files"):
         yield
 
@@ -94,7 +95,7 @@ def question():
     """Around a whole answer. New questions aren't let in when the model is about to change."""
     require_ready()
     if progress()["state"] == CLOSING:
-        raise NotAvailable("Sauron is changing to another embedding model. Please ask again in a minute.")
+        raise NotAvailable(f"{brand} is changing to another embedding model. Please ask again in a minute.")
     with used_by("questions"):
         yield
 
@@ -120,13 +121,13 @@ def message() -> str:
     if now["state"] in (READY, WAITING, CLOSING):
         return ""
     if now["total"]:
-        why = " The embedding service has stopped answering, and Sauron keeps trying." if now["error"] else ""
-        return (f"Sauron is preparing its documents for another embedding model. {now['done']:,} of {now['total']:,} "
+        why = f" The embedding service has stopped answering, and {brand} keeps trying." if now["error"] else ""
+        return (f"{brand} is preparing its documents for another embedding model. {now['done']:,} of {now['total']:,} "
                 f"passages are done.{why} Please ask again later.")
     if now["error"]:
         from src.ingestion.embedder import SERVICE_DOWN
-        return SERVICE_DOWN
-    return "Sauron is checking its documents. Please ask again in a minute."
+        return branded(SERVICE_DOWN)
+    return f"{brand} is checking its documents. Please ask again in a minute."
 
 
 def require_ready() -> None:

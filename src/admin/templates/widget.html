@@ -45,7 +45,7 @@
 </section>
 <section class="part"><h2>Look</h2>
   <div class="set"><label for="color">Color</label><p class="help">Text on it turns black or white, whichever is easier to read.</p><div><div class="swatch"><input type="text" id="color" name="color" value="{{ w.color }}" pattern="#[0-9a-fA-F]{6}" maxlength="7" spellcheck="false"{{ marks("color") }}></div>{{ wrong("color") }}</div></div>
-  <div class="set"><b>Button</b><div class="pick">{{ radio("picture", "bubble", "Speech bubble") }}{{ radio("picture", "eye", "Eye of Sauron") }}</div></div>
+  <div class="set"><b>Button</b><div class="pick">{{ radio("picture", "bubble", "Speech bubble") }}{{ radio("picture", "eye", "Your picture" if brand.picture else "Eye of Sauron" if brand.own else "The eye") }}</div></div>
   <div class="set"><b>Corner</b><div class="pick">{{ radio("corner", "right", "Bottom right") }}{{ radio("corner", "left", "Bottom left") }}</div></div>
   <div class="set"><label for="theme">Light or dark</label><select id="theme" name="theme">{% for value, text in (("device", "As the visitor's device is set"), ("light", "Always light"), ("dark", "Always dark")) %}<option value="{{ value }}"{% if w.theme == value %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></div>
 </section>
@@ -54,4 +54,4 @@
 {% if widget %}<form method="post" action="{{ at }}/delete"><button type="submit" class="btn quiet bad" data-sure="Delete “{{ widget.name }}”? Websites with its code then show no chat. It can't be undone." data-yes="Delete">Delete widget</button></form>{% endif %}</div>
 {% endblock %}
 {% block beside %}<aside class="details show" id="preview" aria-label="Preview" data-dark="{{ text_colors[0] }}" data-light="{{ text_colors[1] }}" hidden><header><h2>Preview</h2><button type="button" class="square" data-opens="preview" aria-label="Close the preview">{{ ui.icon("shut") }}</button></header>
-<iframe class="chat-frame" title="Preview of the chat" data-src="{{ page }}/preview"></iframe><div class="launch" aria-hidden="true">{{ ui.icon("ask") }}<img src="/admin/static/eye.svg" alt="" width="42" height="42" hidden></div></aside><script src="/admin/static/widgets.js" defer></script>{% endblock %}
+<iframe class="chat-frame" title="Preview of the chat" data-src="{{ page }}/preview"></iframe><div class="launch" aria-hidden="true">{{ ui.icon("ask") }}<span hidden>{{ ui.eye(42) }}</span></div></aside><script src="/admin/static/widgets.js" defer></script>{% endblock %}

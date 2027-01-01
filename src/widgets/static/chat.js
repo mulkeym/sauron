@@ -28,7 +28,7 @@
     button:focus-visible { outline: 3px solid var(--cw); outline-offset: 3px; }
     button.eye { background: var(--ground); box-shadow: 0 6px 20px rgba(0, 0, 0, .24), inset 0 0 0 2px var(--cw); }
     svg { width: 27px; height: 27px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-    img { width: 42px; height: 42px; margin-top: -6px; }
+    img { width: 42px; height: 42px; } img.eye { margin-top: -6px; }
     iframe { bottom: 98px; width: 400px; max-width: calc(100vw - 48px); height: min(640px, calc(100vh - 122px)); height: min(640px, calc(100dvh - 122px)); border-radius: 16px; background: var(--ground); color-scheme: normal; box-shadow: 0 12px 40px rgba(0, 0, 0, .2), 0 2px 6px rgba(0, 0, 0, .1); }
     [hidden] { display: none; }
     :host { --ground: #fff; } :host([data-theme="dark"]) { --ground: #171717; }
@@ -54,7 +54,8 @@
       const image = document.createElement('img');
       image.alt = '';
       image.addEventListener('load', () => { eye = image; draw(); });
-      image.src = `${base}static/eye.svg`;
+      image.src = `${base}static/${look.image || 'eye.svg'}`;
+      image.className = look.image ? '' : 'eye';
     }
     const shown = () => Boolean(frame && !frame.hidden);
     function draw() {

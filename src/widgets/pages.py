@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from fastapi.responses import HTMLResponse
 
+from src.branding import dressed
 from src.config import settings
 from src.widgets import address
 from src.widgets.store import text_on
@@ -29,7 +30,7 @@ def version(name: str) -> str:
 
 
 def _page(name: str, status: int = 200, sites: list[str] | None = None, base: str | None = None, **values) -> HTMLResponse:
-    page = re.sub(r'(/static/([\w.]+))"', lambda found: f'{found[1]}?v={version(found[2])}"', (STATIC / name).read_text())
+    page = re.sub(r'(/static/([\w.]+))"', lambda found: f'{found[1]}?v={version(found[2])}"', dressed((STATIC / name).read_text()))
     page = Template(page).substitute(base=html.escape(urlsplit(address.address()).path if base is None else base), **values)
     return HTMLResponse(page, status, headers={} if sites is None else {"Content-Security-Policy": address.policy(sites)})
 

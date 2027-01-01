@@ -100,8 +100,8 @@ async def preview():
 
 
 @router.get("/widgets/preview/static/{name}")
-async def preview_file(name: str):
-    return await public.static(name)
+async def preview_file(name: str, v: str = ""):
+    return await public.static(name, v)
 
 
 # One widget

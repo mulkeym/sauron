@@ -10,6 +10,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.branding import brand
 from src.agent import profile_store
 from src.agent.profiles import AnswerProfile, snapshot
 from src.config import settings
@@ -141,4 +142,4 @@ async def preview_profile(profile_id: str, request: PreviewRequest):
         raise HTTPException(503, str(exc)) from exc
     except Exception as exc:
         logger.exception("Answer profile preview failed")
-        raise HTTPException(502, "Preview failed. Check the configured model and data connections in Sauron's logs.") from exc
+        raise HTTPException(502, f"Preview failed. Check the configured model and data connections in {brand}'s logs.") from exc

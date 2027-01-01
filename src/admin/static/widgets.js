@@ -23,14 +23,14 @@
         const {key} = await (await fetch(check.dataset.key, {method: 'POST'})).json(), asked = `${here}/widgets/check?key=${key}`, options = {credentials: 'omit', cache: 'no-store'};
         const said = await fetch(asked, {...options, signal: AbortSignal.timeout(10000)}).then(r => r.json()).catch(() => null);
         if (said?.sauron) {
-          say('good', {text: `Sauron answers at ${here}${said.you ? `, and sees you at ${said.you}` : ''}`});
+          say('good', {text: `${document.documentElement.dataset.brand} answers at ${here}${said.you ? `, and sees you at ${said.you}` : ''}`});
           if (said.proxy) say('proxy', {proxy: said.proxy});
           if (said.believes_all) say('believes', {});
         } else if (location.protocol === 'https:' && here.startsWith('http://')) say('bad', {text: `Your browser doesn't let this page ask an address without encryption. Open ${here}/widgets/chat.js in a new tab instead. You should see a script.`});
         // Whether anything is there can be told apart even if it doesn't want to be asked.
-        else if (await fetch(asked, {...options, mode: 'no-cors', signal: AbortSignal.timeout(10000)}).then(() => true, () => false)) say('bad', {text: `Something answers at ${here}, but it doesn't pass on /widgets to this Sauron.`});
+        else if (await fetch(asked, {...options, mode: 'no-cors', signal: AbortSignal.timeout(10000)}).then(() => true, () => false)) say('bad', {text: `Something answers at ${here}, but it doesn't pass on /widgets to this ${document.documentElement.dataset.brand}.`});
         else say('bad', {text: `Your browser can't reach ${here}. Check the name, the certificate, and whether the proxy is running.`});
-      } catch { say('bad', {text: 'Sauron does not answer. Check the connection and try again.'}); }
+      } catch { say('bad', {text: `${document.documentElement.dataset.brand} does not answer. Check the connection and try again.`}); }
       check.disabled = false;
     });
   }
@@ -81,7 +81,7 @@
     launch.style.setProperty('--on-cw', look.on_color);
     launch.classList.toggle('with-eye', value('picture') === 'eye');
     launch.querySelector('svg').toggleAttribute('hidden', value('picture') === 'eye');
-    launch.querySelector('img').hidden = value('picture') !== 'eye';
+    launch.querySelector('span').hidden = value('picture') !== 'eye';
     beside.classList.toggle('left', value('corner') === 'left');
   }
   frame.addEventListener('load', preview);

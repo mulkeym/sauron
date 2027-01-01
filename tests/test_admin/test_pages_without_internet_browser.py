@@ -31,7 +31,8 @@ def open_page():
         browser = pw.chromium.launch(executable_path=executable, headless=True, args=[
             "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
 
-        def open_template(template, answers=None, before="", **context):
+        def open_template(template, answers=None, before="", slow=(), **context):
+            """Files in ``slow`` don't arrive."""
             page, blocked, errors = browser.new_page(viewport={"width": 1200, "height": 1000}), [], []
             body = templates.get_template(template).render(**context)
 
@@ -40,6 +41,8 @@ def open_page():
                 if url.netloc != "sauron.test":
                     blocked.append(route.request.url)
                     route.abort()
+                elif url.path.removeprefix("/admin/static/") in slow:
+                    return
                 elif url.path.startswith("/admin/static/"):
                     route.fulfill(path=str(ADMIN / "static" / url.path.removeprefix("/admin/static/")))
                 elif url.path == "/admin/page":
@@ -52,7 +55,7 @@ def open_page():
             page.route("**/*", route_request)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.add_init_script(before)
-            page.goto("http://sauron.test/admin/page")
+            page.goto("http://sauron.test/admin/page", wait_until="commit" if slow else "load")
             return page, blocked, errors
         yield open_template
         browser.close()

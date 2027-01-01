@@ -18,6 +18,7 @@ from src.agent.followup import Asked
 from src.api import openwebui
 from src.api.openwebui_draft import NOTICE, Draft, safe
 from src.api.routes_ingest import get_metadata_store, get_schema_registry, get_vector_store
+from src.branding import branded
 from src.config import settings
 from src.generation.llm_client import LLMOutputLimitError, llm_session, stop_model_calls_on_cancel
 from src.generation.rag_chain import agent_query_streamed
@@ -116,7 +117,7 @@ class _Progress:
     def _draft_note(self, text: str) -> list[str]:
         if not text or not settings.openwebui_show_draft:
             return []
-        notice, self.noticed = "" if self.noticed else NOTICE, True
+        notice, self.noticed = "" if self.noticed else branded(NOTICE), True
         return self._note(notice + text)
 
     def lines(self, name: str, detail: dict | None) -> list[str]:
@@ -220,7 +221,7 @@ async def stream_answer(*, question: str, conversation: list[dict], groups: list
             logger.exception("A streamed answer failed")
             if for_open_webui:
                 yield _status("Couldn't finish the answer", done=True)
-            message = openwebui.TOO_LONG if isinstance(exc, LLMOutputLimitError) else str(exc) if isinstance(exc, NotAvailable) else FAILED
+            message = openwebui.TOO_LONG if isinstance(exc, LLMOutputLimitError) else str(exc) if isinstance(exc, NotAvailable) else branded(FAILED)
             yield _line({"error": {"message": message}})
             yield "data: [DONE]\n\n"
             return

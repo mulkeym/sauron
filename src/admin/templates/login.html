@@ -11,9 +11,9 @@
 </head>
 <body class="message">
 <main>
-  <img src="/admin/static/eye.svg" alt="" width="96" height="96">
+  {{ ui.eye(96) }}
   <h1>SAURON</h1>
-  <p>{{ ui.full_name() }}</p>
+  {% if ui.full_name() %}<p>{{ ui.full_name() }}</p>{% endif %}
   {% if out %}<div class="note plain" role="status">You are signed out of Sauron. With your company account, you may still be signed in elsewhere, so close the browser on a shared computer.</div>{% endif %}
   {% if services %}
   <div class="ways">{% for service in services %}<a class="btn{% if loop.first %} main{% endif %}" href="/admin/sign-in/{{ service.id }}?next={{ next|urlencode }}">Sign in with {{ service.name }}</a>{% endfor %}</div>

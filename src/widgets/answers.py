@@ -14,6 +14,7 @@ from src.api import openwebui
 from src.api.openwebui_stream import FAILED, STOPPED, said
 from src.api.routes_ingest import get_metadata_store, get_schema_registry, get_vector_store
 from src.audit.activity import query_activity_span
+from src.branding import branded
 from src.citations import citation_file, citation_place, citation_url, linked_numbers
 from src.config import settings
 from src.figures.presentation import inline_images
@@ -104,7 +105,7 @@ async def stream(widget, person, question: str, conversation: list[dict]) -> Asy
             if not isinstance(problem, limits.Full):
                 logger.exception("A question of the chat widget %s failed", widget.slug)
             yield _event(type="error", text=openwebui.TOO_LONG if isinstance(problem, LLMOutputLimitError)
-                         else str(problem) if isinstance(problem, (NotAvailable, limits.Full)) else FAILED)
+                         else str(problem) if isinstance(problem, (NotAvailable, limits.Full)) else branded(FAILED))
             return
         for event in remaining:
             yield event

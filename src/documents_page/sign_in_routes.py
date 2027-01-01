@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+from src.branding import brand, branded, dressed
 from src.config import settings
 from src.datasets.everyone import with_open
 from src.documents_page import links
@@ -32,7 +33,7 @@ def _store():
 
 
 def message(title: str, text: str, status: int = 200, button: str = "") -> HTMLResponse:
-    page = Template(MESSAGE.read_text())
+    page = Template(dressed(MESSAGE.read_text()))
     return HTMLResponse(page.substitute(base=urlsplit(links.address()).path, title=title, text=text, button=button), status)
 
 
@@ -68,15 +69,15 @@ async def nobody(request: Request):
     """The page for people without a session."""
     services = await sso.services(_store(), "on")
     if not services:
-        return message("Open this page from Open WebUI", FROM_OPEN_WEBUI, 401)
+        return message("Open this page from Open WebUI", branded(FROM_OPEN_WEBUI), 401)
     last = request.cookies.get(SERVICE, "")
     if not request.query_params.get("choose") and any(str(s.id) == last for s in services):
         return RedirectResponse(f"{links.address()}/sign-in/{last}", 303)
     out = request.query_params.get("out")
     text = ("You are signed out here. You may still be signed in elsewhere with your company account, so close the browser on a shared computer."
-            if out else "Look after the files that Sauron answers from.")
+            if out else f"Look after the files that {brand} answers from.")
     return message("My documents", text, 401, ways(*((f"Sign in with {s.name}", f"/sign-in/{s.id}") for s in services))
-                   + f'<p class="under">Or without signing in: {FROM_OPEN_WEBUI[0].lower() + FROM_OPEN_WEBUI[1:]}</p>')
+                   + f'<p class="under">Or without signing in: {FROM_OPEN_WEBUI[0].lower() + branded(FROM_OPEN_WEBUI[1:])}</p>')
 
 
 @router.get("/sign-in/{service_id}")
@@ -103,7 +104,7 @@ async def back_from_the_service(request: Request):
         return _problem(400, came.problem, came.service)
     if came.kind == "nothing":
         response = message(
-            "You're signed in, but have no access yet", f"Your sign-in as <b>{html.escape(came.name)}</b> worked. None of your groups leads to documents in Sauron.", 403,
+            "You're signed in, but have no access yet", f"Your sign-in as <b>{html.escape(came.name)}</b> worked. None of your groups leads to documents in {brand}.", 403,
             f'<div class="note"><b>Send this to your administrator</b><br>{html.escape(sign_in.for_the_administrator(came))}</div>'
             + ways(("Try again", f"/sign-in/{came.service.id}"), ("Use another account", f"/sign-in/{came.service.id}?again=1")))
         forget(response, SERVICE)

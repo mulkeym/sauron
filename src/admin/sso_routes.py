@@ -17,6 +17,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 
+from src.branding import brand
 from src.admin import sign_in_routes
 from src.auth.emergency import built_in_password
 from src.config import Settings, settings
@@ -323,7 +324,7 @@ async def _read(form, typed: dict, service: sso.Service | None) -> Connection:
     except Problem as problem:
         raise Wrong(f"{problem} {problem.fix}", "address") from None
     if not typed["client_id"]:
-        raise Wrong("Enter the client ID that Sauron got in the service.", "client_id")
+        raise Wrong(f"Enter the client ID that {brand} got in the service.", "client_id")
     if not typed["name"]:
         raise Wrong("Enter a name for the button, such as Keycloak or your company's name.", "name")
     if any(s.name.casefold() == typed["name"].casefold() and (service is None or s.id != service.id) for s in await sso.services(_store())):
@@ -339,7 +340,7 @@ async def _read(form, typed: dict, service: sso.Service | None) -> Connection:
     if not secret and not form.get("clear_secret"):
         secret, used = before.secret, service and service.connection
         if secret and used and secret == used.secret and urlsplit(address).netloc != urlsplit(used.address).netloc:
-            raise Wrong(f"Enter the secret for the new address. Sauron only sends the saved one to {urlsplit(used.address).netloc}.", "secret")
+            raise Wrong(f"Enter the secret for the new address. {brand} only sends the saved one to {urlsplit(used.address).netloc}.", "secret")
     return replace(before, address=address, client_id=typed["client_id"], secret=secret, certificate=certificate, scopes=scopes)
 
 
@@ -562,7 +563,7 @@ async def switch_on(request: Request, service_id: int):
     if not any(g.id in chosen and g.value in mine for g in groups):
         return await _switch(request, service, chosen, Wrong("Choose at least one group that you are in yourself. Otherwise you would lock yourself out.", "panel"), 422)
     if settings.emergency_account and built_in_password():
-        return await _switch(request, service, chosen, Wrong("The emergency account still has the password that everybody can read in Sauron's program code.", "password"), 422)
+        return await _switch(request, service, chosen, Wrong(f"The emergency account still has the password that everybody can read in {brand}'s program code.", "password"), 422)
     for group in groups:
         if (group.id in chosen) != group.panel:
             await sso.map_group(store, group.id, panel=group.id in chosen)

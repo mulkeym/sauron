@@ -1,4 +1,5 @@
 /* The page "My documents". What a person may do comes with each file ("actions"); Sauron checks it again. */
+const brand = document.documentElement.dataset.brand || "Sauron";  // the name that people see
 "use strict";
 const KINDS = {pdf: ["PDF", "#b3372f"], vsdx: ["VSDX", "#5b4bb0"], vsd: ["VSD", "#5b4bb0"], emf: ["EMF", "#5b4bb0"], docx: ["DOCX", "#2a5da8"], pptx: ["PPTX", "#b9541f"],
   xlsx: ["XLSX", "#2c7a4b"], xlsm: ["XLSM", "#2c7a4b"], xls: ["XLS", "#2c7a4b"], csv: ["CSV", "#2c7a4b"], tsv: ["TSV", "#2c7a4b"]};
@@ -42,8 +43,8 @@ const people = files => set.open && !own(files || []) ? "everyone, also without 
 /* Talking to Sauron */
 const AWAY = new Set([502, 503, 504]);  // from the server in front of Sauron, while it restarts
 /* A refusal that isn't Sauron's own, but comes from a server or security filter in front of it */
-const between = status => status === 413 ? {detail: "The server in front of Sauron doesn't let a file of this size through.", fix: "Ask an administrator to raise its limit.", again: true}
-  : [400, 403, 405, 406, 415, 429].includes(status) ? {detail: `A security filter in front of Sauron refused this (error ${status}).`, fix: "Ask an administrator to let this page through.", again: true} : {};
+const between = status => status === 413 ? {detail: `The server in front of ${brand} doesn't let a file of this size through.`, fix: "Ask an administrator to raise its limit.", again: true}
+  : [400, 403, 405, 406, 415, 429].includes(status) ? {detail: `A security filter in front of ${brand} refused this (error ${status}).`, fix: "Ask an administrator to let this page through.", again: true} : {};
 async function ask(method, path, headers = {}) {
   let answer;
   try { answer = await fetch(path, {method, headers, credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(method === "GET" ? 30000 : 90000)}); }
@@ -51,12 +52,12 @@ async function ask(method, path, headers = {}) {
   if (!answer || AWAY.has(answer.status)) {
     cut = cut || Date.now();
     clock();
-    throw new Error("Sauron can't be reached at the moment.");
+    throw new Error(`${brand} can't be reached at the moment.`);
   }
   if (cut) { cut = 0; clock(); }
   const said = await answer.json().catch(() => ({}));
   if (answer.status === 401) finish();
-  if (!answer.ok) { const why = said.detail ? said : between(answer.status); throw Object.assign(new Error(why.detail || "Sauron didn't answer. Try again in a moment."), {status: answer.status, fix: why.fix || ""}); }
+  if (!answer.ok) { const why = said.detail ? said : between(answer.status); throw Object.assign(new Error(why.detail || `${brand} didn't answer. Try again in a moment.`), {status: answer.status, fix: why.fix || ""}); }
   return said;
 }
 const trouble = e => { if (!over) say([e.message, e.fix].filter(Boolean).join(" ")); };
@@ -109,7 +110,7 @@ function finish() {
   if (over) return;
   over = true; clearTimeout(timer); noMenu(); clock();
   local.filter(f => f.state === "uploading").forEach(f => { if (f.request) f.request.abort(); });
-  question("Your time here is over", `<p>${me && me.service ? "Sign in again to go on." : "Write <b>my documents</b> to Sauron in Open WebUI to get a new link."} Files that were uploaded are still being read.</p>`,
+  question("Your time here is over", `<p>${me && me.service ? "Sign in again to go on." : `Write <b>my documents</b> to ${brand} in Open WebUI to get a new link.`} Files that were uploaded are still being read.</p>`,
     me && me.service ? [["Sign in again", "again", "main"]] : [], false).then(({answer}) => { if (answer === "again") location.reload(); });
 }
 function clock() {
@@ -117,7 +118,7 @@ function clock() {
   $("#left").textContent = over || ends && minutes <= 0 ? "Signed out" : ends ? `Signed in, ${many(minutes, "minute")} left` : "";
   $("#leave").hidden = over || !me || !me.service;
   $("#cut").hidden = !cut || over;
-  $("#cut").textContent = cut ? `No connection to Sauron since ${new Date(cut).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}. This list may be out of date. Trying again.` : "";
+  $("#cut").textContent = cut ? `No connection to ${brand} since ${new Date(cut).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}. This list may be out of date. Trying again.` : "";
   if (ends && minutes <= 0) finish();
 }
 
@@ -175,7 +176,7 @@ function drawList() {
   if (!set) return none(!meAt ? "<p>Loading your datasets…</p>" : me.reader_missing
     ? "<h3>A group that can read is missing</h3><p>You are in a group that manages documents, but in none that can read them. Managing takes both. Ask an administrator to add you.</p>"
     : "<h3>You don't manage any dataset</h3><p>Ask an administrator if you should look after one.</p>");
-  if (!all().length) return none(!loaded ? "<p>Loading the files…</p>" : `<h3>No files in ${esc(set.name)} yet</h3><p>Drop files here, or choose them. Sauron reads documents, Visio drawings, presentations, spreadsheets and configuration files.</p><button class="btn main" data-add>${icon("up")}Upload files</button>`);
+  if (!all().length) return none(!loaded ? "<p>Loading the files…</p>" : `<h3>No files in ${esc(set.name)} yet</h3><p>Drop files here, or choose them. ${brand} reads documents, Visio drawings, presentations, spreadsheets and configuration files.</p><button class="btn main" data-add>${icon("up")}Upload files</button>`);
   if (!files.length) return none(`<h3>${words ? `No file name contains “${esc(words)}”` : show === "busy" ? "Every file has been read" : "No file needs attention"}</h3><button class="btn" data-reset>Show all files</button>`);
   const col = (id, text, c = "") => `<th scope="col" class="${c}"${by[0] === id ? ` aria-sort="${by[1] > 0 ? "ascending" : "descending"}"` : ""}><button data-sort="${id}">${text}${icon("sort")}</button></th>`;
   const frame = `<table><thead><tr><th scope="col"><input type="checkbox" id="every" aria-label="Select all files"></th>${col("name", "Name")}${col("state", "State", "c-state")}<th scope="col" class="c-holds">Contents</th>${col("day", "Added", "c-when")}${col("size", "Size", "c-size")}<th scope="col" class="c-more"><span class="hide">Actions</span></th></tr></thead><tbody></tbody></table>`;
@@ -199,7 +200,7 @@ function drawPages(f) {
   if (!total) return "";
   const about = n => f.total ? `${first(unit)} ${n} ${n <= read ? "has been read" : n === f.page ? "is being read" : "hasn't been read yet"}` : `${first(unit)} ${n}${odd.has(n) ? " couldn't be read" : `: ${pic.has(n) ? "with a picture" : "text"}`}`;
   const marks = Array.from({length: Math.min(total, MOST_PAGES)}, (_, i) => i + 1).map(n => `<button data-page="${n}" class="${n > read ? "todo" : f.total ? "" : odd.has(n) ? "odd" : pic.has(n) ? "pic" : ""}" aria-pressed="${n === page}" aria-label="${about(n)}" title="${about(n)}"></button>`).join("");
-  return `<section><h4>${f.total ? `Read so far: ${read} of ${many(total, unit)}` : `What Sauron read: ${holds(f)}`}</h4><div class="pages">${marks}</div>${total > MOST_PAGES ? `<p class="about">And ${many(total - MOST_PAGES, "more " + unit)}.</p>` : ""}<p class="about">${page && page <= total ? about(page) + "." : `Choose a ${unit} to see what was read.`}</p>${f.total ? "" : `<div class="key">${new Set([...pic, ...odd]).size < total ? "<span><i></i>Text</span>" : ""}${pic.size ? '<span><i class="pic"></i>With pictures</span>' : ""}${odd.size ? '<span><i class="odd"></i>Missing</span>' : ""}</div>`}</section>`;
+  return `<section><h4>${f.total ? `Read so far: ${read} of ${many(total, unit)}` : `What ${brand} read: ${holds(f)}`}</h4><div class="pages">${marks}</div>${total > MOST_PAGES ? `<p class="about">And ${many(total - MOST_PAGES, "more " + unit)}.</p>` : ""}<p class="about">${page && page <= total ? about(page) + "." : `Choose a ${unit} to see what was read.`}</p>${f.total ? "" : `<div class="key">${new Set([...pic, ...odd]).size < total ? "<span><i></i>Text</span>" : ""}${pic.size ? '<span><i class="pic"></i>With pictures</span>' : ""}${odd.size ? '<span><i class="odd"></i>Missing</span>' : ""}</div>`}</section>`;
 }
 const DOES = {details: ["look", "Show details"], replace: ["swap", "Replace"], again: ["again", "Read again"], download: ["down", "Download"], retry: ["up", "Try again"], delete: ["bin", "Delete"], cancel: ["shut", "Cancel upload"], dismiss: ["shut", "Remove from list"]};
 const BAD = new Set(["delete", "cancel"]);
@@ -213,7 +214,7 @@ function drawDetails() {
   ${f.problems.length ? `<div class="notes">${f.problems.map(p => `<div class="note ${isFile ? "" : "bad"}"><strong>${esc(p.why)}</strong>${esc(p.fix)}${p.upload ? `<button data-settle="${esc(p.upload)}">Dismiss</button>` : ""}</div>`).join("")}</div>` : ""}
   ${more.summary ? `<p>${esc(more.summary)}</p>` : ""}
   ${BUSY.has(f.state) && !f.total ? `<p>${esc(f.text)}.${f.asking ? "" : isFile ? " Its present content keeps answering until then." : f.replaces ? " The earlier version keeps answering until then." : ""}</p>` : ""}
-  ${isFile && !f.known ? "<p>Sauron kept no details when it read this file. Read it again to see its pages and what is missing.</p>" : drawPages(f)}
+  ${isFile && !f.known ? `<p>${brand} kept no details when it read this file. Read it again to see its pages and what is missing.</p>` : drawPages(f)}
   ${more.shots && more.shots.length ? `<section><h4>Pictures shown with answers</h4><div class="shots">${more.shots.map(s => `<figure><a href="${pic(f, s)}" target="_blank" rel="noopener"><img src="${pic(f, s)}" width="${+s.width}" height="${+s.height}" alt="${esc(s.caption || "Picture")}" loading="lazy"></a><figcaption title="${esc(s.caption)}">${[s.place && `${first(f.unit || "page")} ${+s.place}`, esc(s.caption)].filter(Boolean).join(": ")}</figcaption></figure>`).join("")}</div></section>` : ""}
   ${f.own_groups && f.own_groups.length ? `<p>Only ${both(f.own_groups)} can read this file. An administrator gave it groups of its own.</p>` : ""}
   ${more.history ? `<section><h4>History</h4><ul class="past">${more.history.map(h => `<li><span>${esc(h.text)}</span><span>${day(h.at)}</span></li>`).join("")}</ul></section>` : isFile ? "" : `<dl class="facts"><dt>Uploaded by</dt><dd>${esc(f.by)}</dd><dt>Size</dt><dd>${size(f.size)}</dd></dl>`}
@@ -276,7 +277,7 @@ async function remove(files) {
 }
 async function again(files) {
   const can = files.filter(f => f.actions.includes("again")), left = files.length - can.length;
-  const [done, note] = await each(can, f => ask("POST", `api/files/${encodeURIComponent(f.id)}/read-again`), "Asking Sauron");
+  const [done, note] = await each(can, f => ask("POST", `api/files/${encodeURIComponent(f.id)}/read-again`), `Asking ${brand}`);
   say([done ? `${done === 1 && can.length === 1 ? can[0].name : many(done, "file")} will be read again. ${done === 1 ? "Its" : "Their"} present content keeps answering until then.` : "", left ? `${many(left, "file")} can't be read again.` : "", note].filter(Boolean).join(" "));
 }
 
@@ -288,8 +289,8 @@ const fail = (f, why, fix, retry) => Object.assign(f, {state: "failed", text: re
 function refused(file) {
   const end = ending(file.name);
   if (file.folder) return ["This is a folder.", "Open it and drop the files in it."];
-  if (["vsd", "vdx", "vsdm"].includes(end)) return ["This is an older Visio format, which Sauron can't read.", "Open it in Visio, save it as .vsdx and upload it again."];
-  if (!me.types.includes("." + end)) return [`Sauron can't read ${end ? "." + end : "such"} files.`, `Upload ${me.readable}.`];
+  if (["vsd", "vdx", "vsdm"].includes(end)) return [`This is an older Visio format, which ${brand} can't read.`, "Open it in Visio, save it as .vsdx and upload it again."];
+  if (!me.types.includes("." + end)) return [`${brand} can't read ${end ? "." + end : "such"} files.`, `Upload ${me.readable}.`];
   if (!file.size) return ["This file is empty.", "Check the file on your computer and upload it again."];
   if (file.size > me.max_mb * 1048576) return [`This file is larger than ${me.max_mb} MB.`, "Split it into smaller files, or ask an administrator to raise the limit."];
   return null;
@@ -338,12 +339,12 @@ async function send() {
       if (answer === "keep") { f.keep = true; waiting.unshift(f); } else if (answer === "replace") { f.replaces = said.same.id; waiting.unshift(f); } else local = local.filter(x => x !== f);
       f.sent = 0; f.request = null; f.text = "Waiting to be uploaded";
     }
-    else if (status && !AWAY.has(status)) fail(f, said.detail || "Sauron didn't take this file.", said.fix || "Try again, or ask an administrator.", status >= 500 || status === 409 || said.again);
+    else if (status && !AWAY.has(status)) fail(f, said.detail || `${brand} didn't take this file.`, said.fix || "Try again, or ask an administrator.", status >= 500 || status === 409 || said.again);
     else fail(f, "The connection broke off.", "Try again.", true);
     draw();
   }
   sending = false;
-  if (sent) say(sent === 1 ? `${last.name} is uploaded. Sauron reads it next.` : `${many(sent, "file")} are uploaded. Sauron reads them one after another.`);
+  if (sent) say(sent === 1 ? `${last.name} is uploaded. ${brand} reads it next.` : `${many(sent, "file")} are uploaded. ${brand} reads them one after another.`);
 }
 /* A file goes in one request, or in pieces if it is large: servers and filters in front of Sauron
    limit the size of one request. If they refuse even that, the pieces get smaller. */

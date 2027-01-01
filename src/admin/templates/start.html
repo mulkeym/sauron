@@ -11,9 +11,9 @@
 </head>
 <body class="message">
 <main>
-  <img src="/admin/static/eye.svg" alt="" width="96" height="96">
+  {{ ui.eye(96) }}
   <h1>SAURON</h1>
-  <p>{{ ui.full_name() }}</p>
+  {% if ui.full_name() %}<p>{{ ui.full_name() }}</p>{% endif %}
   <nav class="choices" aria-label="Where to go">
     <a href="{{ my_documents_front() }}">{{ ui.icon("up") }}<strong>My documents</strong><span>Add, replace and delete the files that Sauron answers from</span></a>
     <a href="/admin/">{{ ui.icon("gear") }}<strong>Control panel</strong><span>Settings, datasets and answer quality</span></a>

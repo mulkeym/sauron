@@ -13,8 +13,10 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from src import branding
+from src.branding import brand, branded
 from src.api.routes_ingest import get_metadata_store, get_schema_registry, get_vector_store
 from src.api.routes_sources import OriginalFileResponse
 from src.auth.http import same_origin
@@ -61,7 +63,7 @@ def _own(request: Request) -> bool:
 async def _person(request: Request) -> links.Person:
     person = await sign_in_routes.person(request)
     if person is None:
-        raise HTTPException(401, NO_SESSION)
+        raise HTTPException(401, branded(NO_SESSION))
     return person
 
 
@@ -72,14 +74,14 @@ router = APIRouter(prefix=links.PATH, include_in_schema=False, dependencies=[Dep
 
 def _used_link():
     return _message("This link has been used or is too old", "Each link works once, within 10 minutes. Write <b>my documents</b> "
-                    "to Sauron in Open WebUI to get a new one.", 410)
+                    f"to {brand} in Open WebUI to get a new one.", 410)
 
 
 def _wrong_address(origin: str):
     """Mostly a proxy that turns http into https, while Sauron's address still says http."""
     at = f"at <b>{html.escape(origin[:200])}</b>" if "://" in origin else "from somewhere else"
-    return _message("Sauron's address isn't right", f"This page was opened {at}, but Sauron's address is set to "
-                    f"<b>{html.escape(settings.figure_public_base_url)}</b>. An administrator can correct it in Sauron, under "
+    return _message(f"{brand}'s address isn't right", f"This page was opened {at}, but {brand}'s address is set to "
+                    f"<b>{html.escape(settings.figure_public_base_url)}</b>. An administrator can correct it in {brand}, under "
                     "<b>Settings → My documents</b>. Your link still works after that.", 403)
 
 
@@ -87,7 +89,7 @@ def _wrong_address(origin: str):
 async def look_at_link(token: str):
     if not await links.exists(get_metadata_store(), token):
         return _used_link()
-    return _message("My documents", "Look after the files that Sauron answers from. This opens the page in this browser for one hour.",
+    return _message("My documents", f"Look after the files that {brand} answers from. This opens the page in this browser for one hour.",
                     button='<form method="post"><button class="btn main" autofocus>Continue</button></form>')
 
 
@@ -112,7 +114,7 @@ async def without_slash():
 async def page(request: Request):
     if await sign_in_routes.person(request) is None:
         return await sign_in_routes.nobody(request)
-    return FileResponse(STATIC / "page.html", media_type="text/html")
+    return HTMLResponse(branding.dressed((STATIC / "page.html").read_text()))
 
 
 def file_of(name: str) -> Path:
@@ -120,7 +122,9 @@ def file_of(name: str) -> Path:
 
 
 @router.get("/static/{name}")
-async def static(name: str):
+async def static(name: str, v: str = ""):
+    if name == "brand.png":
+        return branding.answer(v)
     if name not in FILES:
         raise HTTPException(404)
     return FileResponse(file_of(name), media_type=FILES[name])
@@ -214,7 +218,7 @@ async def original(doc_id: str, person=Depends(_person)):
     try:
         stream, size = await asyncio.to_thread(OriginalStore().open_verified, doc.doc_id, doc.content_hash)
     except (OSError, ValueError, TypeError):
-        raise HTTPException(404, "Sauron doesn't have the original of this file.") from None
+        raise HTTPException(404, f"{brand} doesn't have the original of this file.") from None
     _, mime, disposition = presentation(doc.filename, b"")  # without its first bytes, nothing opens in the browser
 
     async def chunks():
@@ -350,7 +354,7 @@ async def read_again(doc_id: str, person=Depends(_person)):
     doc, dataset = await _document(doc_id, person)
     store = get_metadata_store()
     if not await asyncio.to_thread(OriginalStore().kept, doc.doc_id, doc.content_hash):
-        return _refused(409, f"Sauron doesn't have the original of {doc.filename}.", "Replace it with the file you have.")
+        return _refused(409, f"{brand} doesn't have the original of {doc.filename}.", "Replace it with the file you have.")
     await ingest_queue.start_worker(get_vector_store(), store)
     try:
         await ingest_queue.submit(store, action="read again", doc=doc, uploaded_by=person.username)
@@ -368,7 +372,7 @@ async def delete(doc_id: str, person=Depends(_person)):
     try:
         await removal.delete_document(store, get_vector_store(), get_schema_registry(), doc_id, person.username)
     except removal.GraphNotCleaned:
-        return {"note": "Answers no longer use this file, but Sauron's knowledge graph still has some of it. Tell an administrator."}
+        return {"note": f"Answers no longer use this file, but {brand}'s knowledge graph still has some of it. Tell an administrator."}
     return {"note": ""}
 
 

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
+from src.branding import brand
 from src.db.models import AccessEvent, CompanyGroup, QuestionPerson, SignedIn, SignInBegun, SignInService
 from src.sso import environment
 from src.datasets.everyone import REFUSED, meant
@@ -191,7 +192,7 @@ async def map_group(store, group_id: int, *, gives: list[str] | None = None, pan
                 if meant([name]):
                     raise Unusable(REFUSED)
                 if name not in active and name not in (row.gives or []):
-                    raise Unusable(f"There is no group “{name}” in Sauron that can be chosen.")
+                    raise Unusable(f"There is no group “{name}” in {brand} that can be chosen.")
             row.gives = gives
         row.panel = row.panel if panel is None else panel
         row.label = row.label if label is None else label.strip()[:200]

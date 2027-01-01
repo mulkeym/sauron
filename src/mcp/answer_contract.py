@@ -2,6 +2,7 @@
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
 
+from src.branding import brand
 from src.mcp.auth import current_mcp_context
 
 ANSWER_TOOL = "tool_answer_from_documents"
@@ -31,7 +32,7 @@ class AnswerToolContract(Middleware):
             question = arguments.get("question")
             if not isinstance(question, str) or not question.strip():
                 raise ToolError(
-                    "Sauron answers questions from stored documents; this is not a user-clarification tool. "
+                    f"{brand} answers questions from stored documents; this is not a user-clarification tool. "
                     "Retry tool_answer_from_documents with a nonempty question string containing the user's original request: "
                     '{"question": "<copy the user request here>"}. '
                     "Do not send questions, options, or timeout_ms. Search the documents before deciding whether "

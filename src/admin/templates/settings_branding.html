@@ -1,0 +1,26 @@
+{% extends "settings_base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Branding - Sauron{% endblock %}
+{# In this template, {{ own_name }} is the name that the program has itself. #}
+{% macro wrong(name) %}<p id="{{ name }}-problem" class="status-err" role="alert">{{ problems[name] }}</p>{% endmacro %}
+{% macro marks(name) %} aria-describedby="{{ name }}-help {{ name }}-problem"{% if problems[name] %} aria-invalid="true"{% endif %}{% endmacro %}
+{% block settings_content %}
+{% call ui.head("Branding", "The name and the picture that people see: in this control panel, when they sign in, in My documents, in widgets and in messages.") %}{% endcall %}
+{% if saved %}<p class="note plain gap-after" role="status">Saved. Pages that are open show it after a reload.</p>{% endif %}
+<form method="post" action="/admin/api/settings/branding" enctype="multipart/form-data">
+<section class="part"><h2>Name</h2>
+  <div class="set"><label for="brand_name">Name</label><p class="help" id="brand_name-help">Up to 40 characters. Leave it empty for {{ own_name }}.</p>
+    <div><input type="text" id="brand_name" name="brand_name" value="{{ typed.brand_name }}" maxlength="40" placeholder="{{ own_name }}" autocomplete="off"{{ marks("brand_name") }}>{{ wrong("brand_name") }}</div></div>
+  <div class="set"><label for="brand_line">Line under the name</label><p class="help" id="brand_line-help">Up to 80 characters. It is shown in the menu, when signing in and on the first page.{% if brand.own %} If it is empty, the full name of {{ own_name }} stands there.{% endif %}</p>
+    <div><input type="text" id="brand_line" name="brand_line" value="{{ typed.brand_line }}" maxlength="80" autocomplete="off"{{ marks("brand_line") }}>{{ wrong("brand_line") }}</div></div>
+</section>
+<section class="part"><h2>Picture</h2>
+  <div class="set"><label for="picture">{{ "Another picture" if brand.picture else "Your picture, in place of the eye" }}</label><p class="help" id="picture-help">PNG, JPEG or WebP, up to 5 MB. A square one fills the space best. With a see-through background, it fits light and dark pages.</p>
+    <div class="stack"><div class="brand-now">{{ ui.eye(64) }}<span class="muted">{{ "Your picture" if brand.picture else "The eye" }} is in use</span></div>
+      <input type="file" id="picture" name="picture" accept=".png,.jpg,.jpeg,.webp"{{ marks("picture") }}>{{ wrong("picture") }}
+      {% if brand.picture %}<label class="tick"><input type="checkbox" name="picture_back" value="true">Use the eye again</label>{% endif %}</div></div>
+</section>
+<section class="part"><h2>What keeps its name</h2><p>Technical names stay as they are, so nothing has to be set up again: addresses, HTTP headers, variables, backups and the log of the server. In Open WebUI, the model gets your name too, unless somebody gave it another one there.</p></section>
+<div class="savebar"><button type="submit" class="btn main">Save changes</button></div>
+</form>
+{% endblock %}
