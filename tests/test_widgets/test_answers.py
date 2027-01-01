@@ -1,6 +1,5 @@
 """The answer that a chat widget gets, as a stream of events."""
 import asyncio
-import base64
 import json
 from types import SimpleNamespace
 
@@ -14,7 +13,7 @@ from src.config import settings
 from src.generation.llm_client import LLMOutputLimitError
 from src.generation.rag_chain import RAGResponse
 from src.retrieval.services import NotAvailable
-from src.widgets import answers, limits
+from src.widgets import answers, limits, pictures
 from tests.test_api.test_openwebui_answer import cite
 
 WIDGET = SimpleNamespace(id=5, slug="field-help", name="Field help", datasets=[3, 4], at_once=1, per_person=30, per_day=1000)
@@ -88,7 +87,7 @@ async def test_steps_and_then_the_answer(query):
     assert [e["text"] for e in came if e["type"] == "step"] == [
         "Reading your question", "Searching the documents", "Checked 30 passages, 12 fit your question", "Found 3 passages in 2 documents. Working out the answer",
         "Writing a draft", "Checking quotes and sources"]
-    assert came[-1] == {"type": "answer", "text": "Port 1 is the uplink [1](#source-1).", "notes": [],
+    assert came[-1] == {"type": "answer", "text": "Port 1 is the uplink [1](#source-1).", "notes": [], "pictures": [],
                         "sources": [{"name": "topology.pdf", "place": "page 4", "text": "Port 1: WAN", "link": ""}]}
     call = query.calls[0]
     assert (call["question"], call["user_groups"], call["dataset_ids"], call["agent_id"]) == ("Which port?", ["network"], [3, 4], "widget field-help")
@@ -124,19 +123,20 @@ async def test_notices_are_all_there(query):
 
 
 @pytest.mark.asyncio
-async def test_pictures_stand_at_their_place_and_follow_the_answer(query, monkeypatch):
-    async def image_bytes(doc_id, figure_id, groups, store, variant="preview"):
+async def test_pictures_stand_at_their_place(query, monkeypatch):
+    async def authorized(doc_id, figure_id, groups, store):
         assert groups == ["network"]
         if figure_id == "gone":
             raise FileNotFoundError
-        return b"png-" + figure_id.encode(), {"sha256": "new" if figure_id == "old" else figure_id, "source_revision": "r"}
-    monkeypatch.setattr(answers, "image_bytes", image_bytes)
+        return "doc", figure_id
+    monkeypatch.setattr(pictures, "authorized_figure", authorized)
+    monkeypatch.setattr(pictures, "reference", lambda doc, figure, variant: None if figure == "lost" else {
+        "doc_id": "d", "figure_id": figure, "sha256": "new" if figure == "old" else figure, "source_revision": "r", "width": 20, "height": 10})
     query.result = RAGResponse(answer="Wiring [E7].\n\nEnd.", citations=[cite("E7")], query_type="retrieval", images=[
-        {"doc_id": "d", "figure_id": f, "evidence_ids": ["E7"], "caption": f"Drawing {f}", "sha256": f} for f in ("gone", "old", "a", "b")])
-    came = await events()
-    answer = next(e for e in came if e["type"] == "answer")
+        {"doc_id": "d", "figure_id": f, "evidence_ids": ["E7"], "caption": f"Drawing {f}", "sha256": f} for f in ("gone", "old", "lost", "a", "b")])
+    answer = (await events())[-1]
     assert answer["text"] == "Wiring [1](#source-1).\n\n![Drawing a](picture-0)\n\n![Drawing b](picture-1)\n\nEnd."
-    assert came[-2:] == [{"type": "picture", "number": n, "data": "data:image/png;base64," + base64.b64encode(b"png-" + f).decode()} for n, f in enumerate((b"a", b"b"))]
+    assert answer["pictures"] == [{"doc": "d", "figure": f, "sha": f, "width": 20, "height": 10} for f in "ab"]
 
 
 @pytest.mark.asyncio

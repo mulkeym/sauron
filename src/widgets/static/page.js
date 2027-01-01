@@ -13,10 +13,7 @@
   try { kept = {...kept, ...JSON.parse(sessionStorage.getItem(KEY) || '{}')}; } catch { /* as if it were new */ }
   function keep() {
     if (preview) return;
-    try { sessionStorage.setItem(KEY, JSON.stringify(kept)); } catch {
-      // Pictures are large. Better without them than not at all.
-      try { sessionStorage.setItem(KEY, JSON.stringify({...kept, messages: kept.messages.map(m => ({...m, pictures: []}))})); } catch { /* nothing is kept */ }
-    }
+    try { sessionStorage.setItem(KEY, JSON.stringify(kept)); } catch { /* nothing is kept */ }
   }
 
   const icon = name => {
@@ -25,9 +22,22 @@
     return svg;
   };
   const act = (text, run, className = 'btn main') => { const made = make('button', {type: 'button', className, textContent: text}); made.addEventListener('click', run); return made; };
-  const enlarge = (data, title) => { const shown = $('large').querySelector('img'); shown.src = data; shown.alt = title; $('large').showModal(); };
+  const large = new Map(); // the large pictures that were already fetched
+  async function enlarge(ref, small, title) {
+    const shown = $('large').querySelector('img'), said = $('large').querySelector('p'), mine = shown.dataset.sha = ref.sha;
+    shown.src = large.get(mine) || small; shown.alt = title;
+    shown.width = ref.width; shown.height = ref.height; // the same for both, so that nothing jumps
+    said.textContent = 'Loading the large picture'; said.hidden = large.has(mine);
+    $('large').showModal();
+    if (large.has(mine)) return;
+    const data = await fetched(ref, 'large').catch(() => null);
+    if (data) large.set(mine, data);
+    if (shown.dataset.sha !== mine) return; // another one by now
+    if (data) { shown.src = data; said.hidden = true; } else said.textContent = "The large picture couldn't be loaded. This is the small one.";
+  }
 
   let asking = null; // what stops the running question
+  let away = new AbortController(); // and what stops the pictures of a chat that is over
   let state = 'ready'; // or signed_out, no_access
 
   function show(message) {
@@ -43,7 +53,7 @@
     const answer = make('div', {className: 'answer'}, render(message.content, {sources: sources.length, open}));
     for (const note of message.notes || []) answer.append(make('p', {className: 'note'}, icon('odd'), make('span', {textContent: note})));
     if (sources.length) answer.append(list);
-    if (message.pictures) answer.querySelectorAll('figure').forEach(f => picture(answer, f.dataset.number, message.pictures[f.dataset.number], enlarge));
+    answer.querySelectorAll('figure').forEach(f => { const ref = message.pictures?.[f.dataset.number]; picture(f, ref, () => fetched(ref, 'small'), enlarge); });
     return answer;
   }
 
@@ -108,6 +118,15 @@
   const UNREACHED = {kind: 'unreached', text: "Sauron can't be reached right now. Check your connection, and ask again."};
   async function problem(response) { try { const said = await response.json(); return said.text ? said : UNREACHED; } catch { return UNREACHED; } }
 
+  /** A picture as data. An error with `final` tells why there will never be one. */
+  async function fetched(ref, size) {
+    const response = await call('/picture', {doc: ref.doc, figure: ref.figure, sha: ref.sha, size}, away.signal);
+    if (!response.ok) throw Object.assign(new Error(), {final: response.status === 404 ? (await problem(response)).text : ''});
+    const reader = new FileReader(), read = new Promise((done, failed) => { reader.onload = () => done(reader.result); reader.onerror = failed; });
+    reader.readAsDataURL(await response.blob());
+    return read;
+  }
+
   async function* events(response) {
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     for (let rest = ''; ;) {
@@ -138,7 +157,7 @@
       talk.scrollTop = talk.scrollHeight;
     }
     const fail = said => { if (asking !== mine) return; steps.remove(); asked.classList.add('failed'); refused(said, question); };
-    let answer = null, shown = null;
+    let answer = null;
     try {
       const response = await call('/ask', {question, tab: kept.tab, chat: JSON.stringify(kept.messages.map(({role, content}) => ({role, content})))}, mine.signal);
       if (!response.ok) return fail(await problem(response));
@@ -148,11 +167,10 @@
         else if (event.type === 'step') step(event.key, event.text);
         else if (event.type === 'error') return fail({kind: 'failed', text: event.text});
         else if (event.type === 'answer') {
-          answer = {role: 'assistant', content: event.text, sources: event.sources, notes: event.notes, pictures: []};
-          shown = show({...answer, pictures: null});
-          steps.replaceWith(shown);
+          answer = {role: 'assistant', content: event.text, sources: event.sources, notes: event.notes, pictures: event.pictures};
+          steps.replaceWith(show(answer));
           asked.scrollIntoView({block: 'start'});
-        } else if (event.type === 'picture' && answer) picture(shown, event.number, answer.pictures[event.number] = event.data, enlarge);
+        }
       }
     } catch (gone) { if (!answer) { if (gone.name !== 'AbortError') fail(steps.childElementCount ? {kind: 'cut', text: 'The connection ended before the answer was there. Ask again.'} : UNREACHED); return; } }
     if (!answer) return fail({kind: 'cut', text: 'The connection ended before the answer was there. Ask again.'});
@@ -162,7 +180,7 @@
     keep(); hold(false); focus();
   }
 
-  function stop() { asking?.abort(); asking = null; }
+  function stop() { asking?.abort(); asking = null; away.abort(); away = new AbortController(); }
   function anew() { stop(); kept.messages = []; keep(); draw(); focus(); }
 
   // Signing in. The small window comes back to Sauron and sends a code, which is good for one use.

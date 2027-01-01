@@ -252,6 +252,6 @@ async def test_security_filters_let_every_request_through(desk):
     found = dict([*all_routes(routes.checking), *all_routes(routes.router)])
     assert {m for methods in found.values() for m in methods} <= {"GET", "HEAD", "POST"}
     # A new one needs a look at who may use it.
-    assert set(found) == {"/widgets" + path for path in ("/chat.js", "/static/{name}", "/check", "/signed-in", "/{slug}", "/{slug}/look", "/{slug}/me", "/{slug}/ask", "/{slug}/session",
+    assert set(found) == {"/widgets" + path for path in ("/chat.js", "/static/{name}", "/check", "/signed-in", "/{slug}", "/{slug}/look", "/{slug}/me", "/{slug}/ask", "/{slug}/picture", "/{slug}/session",
                                                          "/{slug}/sign-in", "/{slug}/sign-in/{service_id}", "/{slug}/sign-out")}
     assert PAGE.endswith(address.PATH)

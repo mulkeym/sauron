@@ -16,16 +16,17 @@ import pytest_asyncio
 
 from src.config import settings
 from src.db.models import SignedIn
+from src.figures import storage
 from src.generation.rag_chain import RAGResponse
 from src.widgets import limits
 from tests.test_sso.standin import ADDRESS as LOGIN
 from tests.test_widgets.test_answers import cite
+from tests.test_widgets.test_pictures import draw
 
 playwright = pytest.importorskip("playwright.async_api")
 expect = playwright.expect
 pytestmark = pytest.mark.asyncio
 PATIENCE = 10_000  # ms; for a busy computer
-PICTURE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 HEAD = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Portal</title>{head}</head><body><h1>Portal</h1>{body}</body></html>'
 
 
@@ -217,25 +218,88 @@ async def test_a_question_with_everything(web):
     assert web.outside == web.errors == []
 
 
-async def test_pictures_can_be_enlarged(web, monkeypatch):
-    from src.widgets import answers
+async def _with_a_diagram(web, monkeypatch, tmp_path):
+    """The answer has a diagram. Requests for it wait until the events are set, or fail while the list isn't empty."""
+    monkeypatch.setattr(storage, "FIGURE_ROOT", tmp_path / "figures")
     await anyone(web)
-
-    async def pictures(result, groups, store):
-        return [{"stand_in": "picture-0", "citation_id": "E7", "caption": "Wiring of a branch", "title": "Wiring of a branch", "doc_id": "manual", "figure_id": "1"}], [PICTURE]
-    monkeypatch.setattr(answers, "_pictures", pictures)
-    monkeypatch.setattr(answers, "inline_images", lambda text, placed, url_field: text + f"\n\n![Wiring of a branch]({placed[0][url_field]})")
+    web.desk.query.result = answered("Wire it like this [E7].", images=[await draw(web.desk, "manual")])
     page = await web.visit()
-    frame = await web.chat(page)
+    asked, held = [], {"small": asyncio.Event(), "large": asyncio.Event()}
+    failing = []
+
+    async def picture(route):
+        size = re.search(r"size=(\w+)", route.request.post_data)[1]
+        asked.append(size)
+        if failing:
+            return await route.abort(failing.pop())
+        await held[size].wait()
+        await route.fallback()
+    await page.route("**/field-help/picture", picture)
+    return SimpleNamespace(page=page, frame=await web.chat(page), asked=asked, held=held, failing=failing)
+
+
+async def test_the_answer_doesnt_wait_for_its_pictures(web, monkeypatch, tmp_path):
+    there = await _with_a_diagram(web, monkeypatch, tmp_path)
+    frame = there.frame
     await ask(frame)
+    await expect(frame.get_by_text("Loading the picture")).to_be_visible()
+    await expect(frame.get_by_text("Wiring of a branch")).to_be_visible()
+    await expect(frame.get_by_label("Your question")).to_be_enabled()
+    there.held["small"].set()
     picture = frame.get_by_role("img", name="Wiring of a branch")
-    await expect(picture).to_have_js_property("naturalWidth", 1)
+    await expect(picture).to_have_js_property("naturalWidth", 857)
+    await expect(frame.get_by_text("Loading the picture")).to_have_count(0)
+    assert there.asked == ["small"] and web.outside == web.errors == []
+
+
+async def test_the_large_picture_comes_when_somebody_wants_it(web, monkeypatch, tmp_path):
+    there = await _with_a_diagram(web, monkeypatch, tmp_path)
+    frame = there.frame
+    there.held["small"].set()
+    await ask(frame)
     await frame.get_by_role("button", name="Enlarge: Wiring of a branch").click()
-    await expect(frame.get_by_role("dialog")).to_be_visible()
-    await page.keyboard.press("Escape")
-    await expect(frame.get_by_role("dialog")).to_be_hidden()
-    await expect(page.locator("iframe")).to_be_visible()
-    assert web.outside == web.errors == []
+    dialog = frame.get_by_role("dialog")
+    await expect(dialog.get_by_role("img")).to_have_js_property("naturalWidth", 857)  # until then
+    await expect(dialog.get_by_text("Loading the large picture")).to_be_visible()
+    size = "image => [image.offsetWidth, image.offsetHeight]"
+    before = await dialog.get_by_role("img").evaluate(size)
+    there.held["large"].set()
+    await expect(dialog.get_by_role("img")).to_have_js_property("naturalWidth", 2000)
+    assert before == await dialog.get_by_role("img").evaluate(size) == [2000, 1400]  # nothing jumps
+    await expect(dialog.get_by_text("Loading the large picture")).to_be_hidden()
+    await there.page.keyboard.press("Escape")
+    await expect(dialog).to_be_hidden()
+    await expect(there.page.locator("iframe")).to_be_visible()
+    await frame.get_by_role("button", name="Enlarge: Wiring of a branch").click()
+    await expect(dialog.get_by_role("img")).to_have_js_property("naturalWidth", 2000)
+    assert there.asked == ["small", "large"] and web.outside == web.errors == []
+
+
+async def test_a_picture_that_doesnt_come_says_so_and_can_be_fetched_again(web, monkeypatch, tmp_path):
+    there = await _with_a_diagram(web, monkeypatch, tmp_path)
+    frame = there.frame
+    there.held["small"].set()
+    there.failing.append("connectionreset")
+    await ask(frame)
+    await expect(frame.get_by_text("This picture couldn't be loaded.")).to_be_visible()
+    await frame.get_by_role("button", name="Try again").click()
+    await expect(frame.get_by_role("img", name="Wiring of a branch")).to_be_visible()
+    there.failing.append("connectionreset")
+    await frame.get_by_role("button", name="Enlarge: Wiring of a branch").click()
+    await expect(frame.get_by_text("The large picture couldn't be loaded. This is the small one.")).to_be_visible()
+
+
+async def test_pictures_are_there_again_on_the_next_page(web, monkeypatch, tmp_path):
+    there = await _with_a_diagram(web, monkeypatch, tmp_path)
+    there.held["small"].set()
+    await ask(there.frame)
+    await expect(there.frame.get_by_role("img", name="Wiring of a branch")).to_be_visible()
+    await there.page.goto(web.website("/next"))
+    frame = await web.chat(there.page)
+    await expect(frame.get_by_role("img", name="Wiring of a branch")).to_have_js_property("naturalWidth", 857)
+    await web.desk.store.put_figures("manual", [])  # read again meanwhile, and the diagram is another one
+    await there.page.goto(web.website("/third"))
+    await expect((await web.chat(there.page)).get_by_text("This picture isn't available any more.")).to_be_visible()
 
 
 async def test_a_chat_outlives_a_change_of_page_and_ends_with_the_tab(web):

@@ -57,20 +57,29 @@
     return place;
   }
 
-  /** The picture arrives after the text. Without one, the text says so. */
-  function picture(place, number, data, enlarge) {
-    const figure = place.querySelector(`figure[data-number="${number}"]`);
-    if (!figure || figure.querySelector('button')) return;
-    const title = figure.querySelector('figcaption').textContent;
-    if (!/^data:image\/(png|jpeg|webp);base64,/.test(data || '')) {
-      figure.classList.add('gone');
-      figure.querySelector('figcaption').textContent = `${title} (this picture isn't kept when you change the page; ask again to see it)`;
-      return;
+  /** Fetches a picture when somebody gets to see its place, and says so meanwhile. `get()` gives the address of its data. */
+  function picture(figure, ref, get, enlarge) {
+    const title = figure.querySelector('figcaption').textContent, place = make('div', {className: 'wait'});
+    figure.prepend(place);
+    const say = (...what) => { place.replaceChildren(...what); };
+    if (!ref?.doc) return say(make('span', {textContent: 'Ask again to see this picture.'}));
+    place.style.aspectRatio = `${Number(ref.width) || 5} / ${Number(ref.height) || 3}`; // The text below it doesn't move later.
+    async function load() {
+      say(make('i', {className: 'turn'}), make('span', {textContent: 'Loading the picture'}));
+      let data;
+      try { data = await get(); } catch (problem) {
+        say(make('span', {textContent: problem.final || "This picture couldn't be loaded."}));
+        if (!problem.final) { const again = make('button', {type: 'button', className: 'btn', textContent: 'Try again'}); again.addEventListener('click', load); place.append(again); }
+        return;
+      }
+      const button = make('button', {type: 'button', title: 'Enlarge'}, make('img', {src: data, alt: title}));
+      button.setAttribute('aria-label', `Enlarge: ${title}`);
+      button.addEventListener('click', () => enlarge(ref, data, title));
+      place.replaceWith(button);
     }
-    const button = make('button', {type: 'button', title: 'Enlarge'}, make('img', {src: data, alt: title}));
-    button.setAttribute('aria-label', `Enlarge: ${title}`);
-    button.addEventListener('click', () => enlarge(data, title));
-    figure.prepend(button);
+    say(make('span', {textContent: 'Loading the picture'}));
+    const seen = new IntersectionObserver(entries => { if (entries.some(e => e.isIntersecting)) { seen.disconnect(); load(); } }, {rootMargin: '300px'});
+    seen.observe(place);
   }
   window.SauronAnswer = Object.freeze({make, render, picture});
 })();

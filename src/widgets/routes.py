@@ -9,13 +9,13 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from src.api.openwebui_stream import HEADERS as STREAMING
 from src.api.routes_ingest import get_metadata_store
 from src.auth.http import same_origin
 from src.config import settings
-from src.widgets import address, answers, limits, pages, people, sign_in_routes, store as widgets, visitors
+from src.widgets import address, answers, limits, pages, people, pictures, sign_in_routes, store as widgets, visitors
 from src.widgets.people import Refused
 
 ADMIN = Path(__file__).parents[1] / "admin/static"
@@ -137,6 +137,24 @@ async def ask(slug: str, request: Request):
     except limits.Reached as reached:
         return JSONResponse({"kind": "limit", "text": str(reached), "again_at": reached.again_at}, 429)
     return StreamingResponse(answers.stream(widget, person, question, earlier), media_type="text/event-stream", headers=STREAMING)
+
+
+@router.post("/{slug}/picture")
+async def picture(slug: str, request: Request):
+    """One diagram of an answer."""
+    store = get_metadata_store()
+    try:
+        _own(request)
+        widget, form = await _widget(slug), await _form(request)
+        person = await people.asking(request, store, widget)
+        if form.get("size") not in ("small", "large"):
+            raise Refused(400, "broken", "This request can't be read.")
+        found = await pictures.one(store, widget, person.groups, form.get("doc", ""), form.get("figure", ""), form.get("sha", ""), form["size"] == "large")
+        if found is None:
+            raise Refused(404, "gone", "This picture isn't available any more.")
+    except Refused as refused:
+        return _no(refused)
+    return Response(found, media_type=pictures.MEDIA_TYPE)
 
 
 router.include_router(sign_in_routes.router)

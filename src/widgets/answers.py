@@ -5,7 +5,6 @@ The answer is checked before anybody sees it, so it comes all at once. On the wa
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
 import re
@@ -17,12 +16,11 @@ from src.api.routes_ingest import get_metadata_store, get_schema_registry, get_v
 from src.audit.activity import query_activity_span
 from src.citations import citation_file, citation_place, citation_url, linked_numbers
 from src.config import settings
-from src.figures.presentation import inline_images, replaced
-from src.figures.service import image_bytes
+from src.figures.presentation import inline_images
 from src.generation.llm_client import LLMOutputLimitError, stop_model_calls_on_cancel
 from src.generation.rag_chain import agent_query_streamed
 from src.retrieval.services import NotAvailable
-from src.widgets import limits
+from src.widgets import limits, pictures
 
 logger = logging.getLogger(__name__)
 KEEPALIVE_SECONDS = 15
@@ -48,20 +46,6 @@ def history(sent: str) -> list[dict]:
     return [{"role": m["role"], "content": m["content"] if m["role"] == "user" else _SOURCE.sub(r"[\1]", _PICTURE.sub("", m["content"]))} for m in messages]
 
 
-async def _pictures(result, groups, store) -> tuple[list[dict], list[str]]:
-    """The diagrams this person may still see, and what the browser needs to show them."""
-    placed, data = [], []
-    for ref in result.images:
-        try:
-            raw, current = await image_bytes(ref["doc_id"], ref["figure_id"], groups, store, ref.get("variant", "preview"))
-        except (OSError, ValueError):
-            continue
-        if not replaced(ref, current):
-            placed.append({**ref, "stand_in": f"picture-{len(data)}"})
-            data.append("data:image/png;base64," + base64.b64encode(raw).decode("ascii"))
-    return placed, data
-
-
 async def _answer(widget, person, question: str, conversation: list[dict], report) -> list[str]:
     """Wait for a turn, answer, and give back what is left to send."""
     store = get_metadata_store()
@@ -80,11 +64,11 @@ async def _answer(widget, person, question: str, conversation: list[dict], repor
                     agent_id=f"widget {widget.slug}", activity=activity)
             span.strategy = result.query_type or ("cache" if result.cached else "")
             span.cache_hit = bool(result.cached)
-    placed, pictures = await _pictures(result, person.groups, store)
-    text = inline_images(openwebui.without_outside_media(result.answer), placed, url_field="stand_in")
+    shown = await pictures.available(result.images, person.groups, store)
+    text = inline_images(openwebui.without_outside_media(result.answer), shown, url_field="stand_in")
     sources = [{"name": citation_file(c), "place": citation_place(c), "text": c.snippet, "link": citation_url(c)} for c in result.citations]
-    return [_event(type="answer", text=linked_numbers(text, result.citations), sources=sources, notes=list(result.warnings)),
-            *(_event(type="picture", number=number, data=data) for number, data in enumerate(pictures))]
+    return [_event(type="answer", text=linked_numbers(text, result.citations), sources=sources, notes=list(result.warnings),
+                   pictures=[{"doc": p["doc_id"], "figure": p["figure_id"], "sha": p["sha256"], "width": p["width"], "height": p["height"]} for p in shown])]
 
 
 async def stream(widget, person, question: str, conversation: list[dict]) -> AsyncIterator[str]:
