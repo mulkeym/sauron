@@ -49,12 +49,12 @@
     if ('adoptedStyleSheets' in inside) { const sheet = new CSSStyleSheet(); sheet.replaceSync(STYLE); inside.adoptedStyleSheets = [sheet]; } // no policy of a website stops this
     else { const style = document.createElement('style'); style.textContent = STYLE; inside.append(style); }
     button.type = 'button';
-    let frame = null, eye = null;
-    if (look.picture === 'eye') {
-      eye = document.createElement('img');
-      eye.alt = '';
-      eye.addEventListener('error', () => { eye = null; draw(); });
-      eye.src = `${base}static/eye.svg`;
+    let frame = null, loaded = false, eye = null;
+    if (look.picture === 'eye') { // The speech bubble stands in until it is there.
+      const image = document.createElement('img');
+      image.alt = '';
+      image.addEventListener('load', () => { eye = image; draw(); });
+      image.src = `${base}static/eye.svg`;
     }
     const shown = () => Boolean(frame && !frame.hidden);
     function draw() {
@@ -68,13 +68,13 @@
         frame = document.createElement('iframe');
         frame.title = look.title;
         frame.src = `${base}${encodeURIComponent(slug)}#button`;
-        frame.addEventListener('load', () => shown() && greet());
+        frame.addEventListener('load', () => { loaded = true; if (shown()) greet(); });
         button.before(frame);
       }
       frame.hidden = false;
       draw(); greet();
     }
-    const greet = () => { frame.focus(); frame.contentWindow?.postMessage({sauron: 'open'}, origin); };
+    const greet = () => { frame.focus(); if (loaded) frame.contentWindow?.postMessage({sauron: 'open'}, origin); };
     function close() { frame.hidden = true; draw(); button.focus(); }
     button.addEventListener('click', () => shown() ? close() : open());
     host.addEventListener('keydown', event => { if (event.key === 'Escape' && shown()) close(); });

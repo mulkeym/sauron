@@ -149,6 +149,42 @@ async def test_the_button_opens_and_closes_the_chat(web):
     assert web.outside == web.errors == []
 
 
+async def _held(web, what):
+    """A page on which one address doesn't answer until the event is set, as over a slow connection."""
+    page, go_on = await web.visit(web.website("/empty", body="")), asyncio.Event()
+
+    async def wait(route):
+        await go_on.wait()
+        await route.fallback()
+    await page.route(what, wait)
+    await page.goto(web.website())
+    return page, go_on
+
+
+async def test_the_bubble_stands_in_until_the_eye_is_there(web):
+    await anyone(web, picture="eye")
+    page, go_on = await _held(web, "**/eye.svg")
+    button = page.get_by_role("button", name="Field help", exact=True)
+    await expect(button.locator("svg")).to_be_visible()
+    await expect(button).not_to_have_class("eye")
+    go_on.set()
+    await expect(button.locator("img")).to_be_visible()
+    await expect(button).to_have_class("eye")
+    assert web.errors == []
+
+
+async def test_opening_a_slow_chat_says_nothing_in_the_console(web):
+    await anyone(web)
+    page, go_on = await _held(web, "**/widgets/field-help")
+    said = []
+    page.on("console", lambda message: said.append(message.text))
+    frame = await web.chat(page)
+    await expect(page.locator("iframe")).to_be_visible()
+    go_on.set()
+    await expect(frame.get_by_label("Your question")).to_be_focused()
+    assert said == []
+
+
 async def test_a_question_with_everything(web):
     await anyone(web)
     query = web.desk.query
