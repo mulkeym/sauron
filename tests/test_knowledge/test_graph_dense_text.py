@@ -83,6 +83,15 @@ async def test_everything_a_dense_piece_names_gets_into_the_graph(graph, monkeyp
 
 
 @pytest.mark.asyncio
+async def test_a_short_text_can_be_dense_too(graph):
+    """Two contracts in 1,800 characters can name more than a reply takes."""
+    text = "\n".join(f"{name} was awarded a contract for part {name[-2:]}." for name in NAMES)
+    assert len(text) < 2000
+    await graph_rag.insert_document(text, "doc1", "awards.md")
+    assert await names_in_graph() == set(NAMES)
+
+
+@pytest.mark.asyncio
 async def test_a_second_look_that_gets_too_long_is_split_too(graph):
     graph.gleaning, graph.most, graph.most_again = 1, 99, 7
     await asyncio.wait_for(graph_rag.insert_document(TEXT, "doc1", "awards.md"), 30)

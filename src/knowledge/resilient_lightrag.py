@@ -16,7 +16,7 @@ from lightrag.exceptions import PipelineCancelledException, IndexFlushError
 
 logger = logging.getLogger(__name__)
 FAILURES_KEY = "sauron_failed_chunks"
-SMALLEST = 1000  # characters. If a list about so little text doesn't end, the model is going round in circles
+SMALLEST = 250  # characters. Two contracts in 1,800 characters have needed more than 4,096 tokens, without any repetition
 
 
 class PartialGraphError(RuntimeError):
