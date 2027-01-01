@@ -77,6 +77,31 @@ def _understood(typed: str, asked: Asked) -> str:
         ("Columns of the earlier table", ", ".join(asked.columns)), ("What you said about your situation", asked.situation)) if text)
 
 
+def said(name: str, detail: dict | None) -> str:
+    """What a person who waits is told about something Sauron reports. Empty if it is nothing for them."""
+    detail = detail or {}
+    if name == "understood":
+        asked = detail["asked"]
+        return f"Understood as: {asked.question}" if asked.stands_alone and asked.question != detail["typed"] else ""
+    if name == "classify.done":
+        return "Searching your documents"
+    if name == "checked":
+        return f"Checked {_count(detail['checked'], 'passage')}, {detail['useful']:,} {'fits' if detail['useful'] == 1 else 'fit'} your question"
+    if name == "reading":
+        return "Summarizing what was found" + (f", {detail['done']} of {detail['total']} parts done" if detail["done"] else "")
+    if name == "found":
+        documents = len(detail["documents"])
+        found = f"Found {_count(detail['passages'], 'passage')} in {_count(documents, 'document')}. " if documents else ""
+        return found + "Working out the answer"
+    if name == "draft":
+        return "Writing a draft" if detail["text"] else ""
+    if name == "checking":
+        return "Checking quotes and sources"
+    if name == "rewriting":
+        return ("Some quotes didn't match the documents. " if detail["reason"] == "unsupported_quote" else "") + "Writing it again"
+    return ""
+
+
 class _Progress:
     """What Open WebUI shows for each thing Sauron reports."""
     def __init__(self, reply: _Reply):
@@ -98,40 +123,26 @@ class _Progress:
         detail = detail or {}
         if name == "understood":
             return self._note(safe(_understood(**detail)))
-        if name == "classify.done":
-            return [_status("Searching your documents")]
-        if name == "checked":
-            fit = f"{detail['useful']:,} {'fits' if detail['useful'] == 1 else 'fit'} your question"
-            return [_status(f"Checked {_count(detail['checked'], 'passage')}, {fit}")]
         if name == "reading":
             now = time.monotonic()
             if now - self.reading_shown < READING_SECONDS:
                 return []
             self.reading_shown = now
-            done = f", {detail['done']} of {detail['total']} parts done" if detail["done"] else ""
-            return [_status("Summarizing what was found" + done)]
-        if name == "found":
-            names, passages = detail["documents"], _count(detail["passages"], "passage")
-            if not names:
-                return [_status("Working out the answer")]
+        if name == "found" and (names := detail["documents"]):
             listed = ", ".join(names[:FILES_NAMED])
             if len(names) > FILES_NAMED:
                 listed += f" and {len(names) - FILES_NAMED} more"
-            return [_status(f"Found {passages} in {_count(len(names), 'document')}. Working out the answer"),
-                    *self._note(safe(f"Using {passages} from {listed}.") + "\n\n")]
+            return [_status(said(name, detail)), *self._note(safe(f"Using {_count(detail['passages'], 'passage')} from {listed}.") + "\n\n")]
         if name == "draft":
             text = self.draft.feed(detail["text"])
             if detail["text"] is None:
                 self.writing = False
                 return self._draft_note(text)
             started, self.writing = bool(text) and not self.writing, self.writing or bool(text)
-            return [*([_status("Writing a draft")] if started else []), *self._draft_note(text)]
+            return [*([_status(said(name, detail))] if started else []), *self._draft_note(text)]
         if name == "checking":
-            return [*self._draft_note(self.draft.end()), _status("Checking quotes and sources")]
-        if name == "rewriting":
-            why = "Some quotes didn't match the documents. " if detail["reason"] == "unsupported_quote" else ""
-            return [_status(why + "Writing it again")]
-        return []
+            return [*self._draft_note(self.draft.end()), _status(said(name, detail))]
+        return [_status(text)] if (text := said(name, detail)) else []
 
 
 async def stream_text(model: str, text: str) -> AsyncIterator[str]:

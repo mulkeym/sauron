@@ -20,10 +20,9 @@ def page_label(page, page_end=None) -> str:
 CATALOG_ENTRY = "catalog entry"
 
 
-def citation_label(citation) -> str:
-    c = _record(citation)
-    filename = str(c.get("filename") or "Source")
-    parts = []
+def citation_place(citation) -> str:
+    """Where in its file a source is, in words."""
+    c, parts = _record(citation), []
     if c.get("page") is not None:
         parts.append(page_label(c["page"], c.get("page_end")))
     if c.get("slide") is not None:
@@ -45,7 +44,16 @@ def citation_label(citation) -> str:
     revision = c.get("edition", {}).get("revision")
     if revision:
         parts.append(f"revision {revision}")
-    return " ".join(filename.split()) + (" — " + ", ".join(parts) if parts else "")
+    return ", ".join(parts)
+
+
+def citation_file(citation) -> str:
+    return " ".join(str(_record(citation).get("filename") or "Source").split())
+
+
+def citation_label(citation) -> str:
+    place = citation_place(citation)
+    return citation_file(citation) + (f" — {place}" if place else "")
 
 
 def citation_details(citation) -> dict:
@@ -112,15 +120,26 @@ def render_citations(answer, citations, *, local_links=False, aliases=None):
     return _MARKER.sub(lambda m: m[0] if m.group('literal') else labels.get(m['id'], m[0]), answer)
 
 
+def _numbers(citations) -> dict:
+    numbers = {}
+    for ordinal, citation in enumerate(citations, 1):
+        numbers.setdefault(_record(citation).get("evidence_id") or str(ordinal), ordinal)
+    return numbers
+
+
+def linked_numbers(answer, citations):
+    """Replace evidence markers with [1](#source-1), [2](#source-2)… in the order the citations are listed."""
+    numbers = _numbers(citations)
+    return _MARKER.sub(lambda m: f"[{numbers[m['id']]}](#source-{numbers[m['id']]})" if m['id'] in numbers else m[0], answer)
+
+
 def numbered_citations(answer, citations):
     """Replace evidence markers with [1], [2]… in the order the citations are listed.
 
     A client that turns any [n] into a source link must not do so for brackets
     that belong to the text, such as an interface number, so those are escaped.
     """
-    numbers = {}
-    for ordinal, citation in enumerate(citations, 1):
-        numbers.setdefault(_record(citation).get("evidence_id") or str(ordinal), ordinal)
+    numbers = _numbers(citations)
 
     def replace(match):
         number = numbers.get(match['id'] or match['numbers'])

@@ -55,14 +55,15 @@ def _key() -> bytes:
     return KEY.read_bytes()
 
 
-def _hash(place: str, token: str) -> str:
+def keyed(place: str, token: str) -> str:
+    """What the database has instead of a token or a name."""
     return hmac.new(_key(), f"sauron-session-v1:{place}:{token}".encode(), hashlib.sha256).hexdigest()
 
 
 async def start(store, place: str, *, name: str, service_id: int, subject: str, company_groups: list[str], seconds: int,
                 state: str = "ok") -> str:
     token = secrets.token_urlsafe(32)
-    await sso.add_signed_in(store, token_hash=_hash(place, token), place=place, name=name, service_id=service_id, subject=subject,
+    await sso.add_signed_in(store, token_hash=keyed(place, token), place=place, name=name, service_id=service_id, subject=subject,
                             company_groups=company_groups, state=state, expires_at=int(time.time()) + seconds)
     return token
 
@@ -70,7 +71,7 @@ async def start(store, place: str, *, name: str, service_id: int, subject: str, 
 async def person(store, place: str, token: str) -> Person | None:
     if not _TOKEN.fullmatch(token):
         return None
-    row = await sso.signed_in(store, _hash(place, token))
+    row = await sso.signed_in(store, keyed(place, token))
     if row is None:
         return None
     if row.service_id == EMERGENCY:
@@ -88,11 +89,11 @@ async def exchange(store, code: str) -> str | None:
     if not _TOKEN.fullmatch(code):
         return None
     token = secrets.token_urlsafe(32)
-    done = await sso.exchange_signed_in(store, _hash(WIDGETS, code), place=WIDGETS, new_hash=_hash(CHAT, token), new_place=CHAT,
+    done = await sso.exchange_signed_in(store, keyed(WIDGETS, code), place=WIDGETS, new_hash=keyed(CHAT, token), new_place=CHAT,
                                         expires_at=int(time.time()) + 60 * settings.session_minutes)
     return token if done else None
 
 
 async def end(store, place: str, token: str) -> None:
     if _TOKEN.fullmatch(token):
-        await sso.end_signed_in(store, token_hash=_hash(place, token))
+        await sso.end_signed_in(store, token_hash=keyed(place, token))

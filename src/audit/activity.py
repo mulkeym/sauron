@@ -29,6 +29,7 @@ SOURCE_LABELS = {
     "rest": "REST",
     "openai": "OpenAI",
     "playground": "Playground",
+    "widget": "Chat widget",
 }
 
 
@@ -123,6 +124,7 @@ async def forget_old_questions(store) -> None:
     """Delete old questions and sign-ins now and every hour, for as long as the server runs."""
     from src.config import settings
     from src.sso import store as sso
+    from src.widgets import limits
     while True:
         try:
             if gone := await store.forget_questions(settings.question_history_days):
@@ -133,6 +135,10 @@ async def forget_old_questions(store) -> None:
             await sso.forget_events(store, settings.access_log_days)
         except Exception:
             logger.warning("Old sign-ins could not be deleted from the audit log; trying again in an hour", exc_info=True)
+        try:
+            await limits.forget(store)
+        except Exception:
+            logger.warning("Old counts of chat widgets could not be deleted; trying again in an hour", exc_info=True)
         await asyncio.sleep(3600)
 
 

@@ -70,9 +70,9 @@
 
 **Files:** Create `src/widgets/limits.py`, `tests/test_widgets/test_limits.py`.
 
-**Interfaces (produces):** `async count(store, widget, person: str)`, raises `Reached(text, again_at: int)`; `turn(widget_id, at_once: Callable[[], int], longest: int, told: Callable[[int], None])`, an async context manager that raises `Full(text)`; `waiting(widget_id) -> int`; `async forget(store)` removes questions older than a day (called with `forget_old_questions`).
+**Interfaces (produces):** `async count(store, widget, person: str)`, raises `Reached(text, again_at: int)`; `turn(widget_id, at_once: int, longest: int, told: Callable[[int], None])`, an async context manager that raises `Full(text)`; `waiting(widget_id) -> int`; `async forget(store)` removes questions older than a day (called with `forget_old_questions`).
 
-- [ ] Tests first: 30 per hour and person, `again_at` is when the oldest of them is an hour old; the day counts for the widget; two people don't share the hour; the count survives a new store object; two at once, the third is told 1, the fourth 2, and 1 when the line moves; leaving the line moves it up; an error frees the place; a changed `at_once` counts at the next move; full line; widgets don't wait for each other
+- [ ] Tests first: 30 per hour and person, `again_at` is when the oldest of them is an hour old; the day counts for the widget; two people don't share the hour; the count survives a new store object; two at once, the third is told 1, the fourth 2, and 1 when the line moves; leaving the line moves it up; an error frees the place; a changed `at_once` counts from the next question on; full line; widgets don't wait for each other
 - [ ] Implement, run, commit `feat: limits and a waiting line for widgets`
 
 ### Task 5: The answer as a stream
@@ -82,7 +82,7 @@
 **Interfaces (produces):**
 - `citations.linked_numbers(answer, citations) -> str` (`[1](#source-1)`), `citations.citation_place(citation) -> str` (the part of `citation_label` after the file's name)
 - `openwebui_stream.said(name, detail) -> str | None`: the status text for a report, used by `_Progress.lines` too
-- `answers.stream(widget, person, question, history) -> AsyncIterator[str]` of `data: {json}` events: `{"type": "line", "number"}`, `{"type": "step", "key", "text"}`, `{"type": "answer", "text", "sources": [{"name", "place", "text", "link"}], "pictures": [{"doc", "figure", "title"}], "notes": [str]}`, `{"type": "error", "text"}`
+- `answers.stream(widget, person, question, history) -> AsyncIterator[str]` of `data: {json}` events: `{"type": "line", "number"}`, `{"type": "step", "key", "text"}`, `{"type": "answer", "text", "sources": [{"name", "place", "text", "link"}], "notes": [str]}`, `{"type": "picture", "number", "data"}` after the answer, `{"type": "error", "text"}`. Pictures travel in the stream, so no address for them has to be protected.
 - `answers.history(text) -> list[dict]`: reads what the browser sent, takes out the links of sources and pictures
 
 - [ ] Tests first: order of events; pictures stand as `![title](picture-0)` after the paragraph that names them, and one that is gone is left out; outside pictures in the text become links; notices are all there; the documented errors (model unreachable, output limit, anything else) each with the text used elsewhere; closing the stream cancels the work and frees the place; the question is recorded with `source="widget"`, `tool=slug` and the person or `Visitor`; the saved status texts for Open WebUI stay as they were; damaged history is refused, a long one is taken whole
@@ -94,9 +94,9 @@
 
 **Interfaces (produces):**
 - `people.Asking(name, key, groups, signed_in, expires_at)`; `async people.asking(request, store, widget, tab="") -> Asking`, raises `people.Refused(status, kind, text)` with kinds `signed_out`, `no_access`, `elsewhere`
-- Routes under `/widgets`: `GET /chat.js`, `/static/{name}`, `/check?key=`, `/{slug}` (page), `/{slug}/look` (any origin: title, color, text color, picture, corner, theme), `/{slug}/me`, `/{slug}/picture/{doc_id}/{figure_id}`, `POST /{slug}/ask` (form: `question`, `chat`, `tab`), `POST /{slug}/sign-out`. The session travels in the header `X-Sauron-Chat`.
+- Routes under `/widgets`: `GET /chat.js`, `/static/{name}`, `/check?key=`, `/{slug}` (page), `/{slug}/look` (any origin: title, color, text color, picture, corner, theme), `/{slug}/me`, `POST /{slug}/ask` (form: `question`, `chat`, `tab`), `POST /{slug}/sign-out`. The session travels in the header `X-Sauron-Chat`.
 
-- [ ] Tests first, with two datasets, one widget for one of them: reachable without a key, and nothing else is; the page sends the sites as `frame-ancestors` and no `X-Frame-Options`; off, deleted or unknown gives the same page "This chat isn't available"; `ask` refuses other origins, no session, wrong methods, a question over the limit (named), a body over 2 MB; `picture` and `look` tell nothing about other datasets or switched-off widgets; a dataset closed, switched off or a mapping taken away counts at the next request; leaving stops the answer
+- [ ] Tests first, with two datasets, one widget for one of them: reachable without a key, and nothing else is; the page sends the sites as `frame-ancestors` and no `X-Frame-Options`; off, deleted or unknown gives the same page "This chat isn't available"; `ask` refuses other origins, no session, wrong methods, a question over the limit (named), a body over 2 MB; `look` tells nothing about switched-off widgets; a dataset closed, switched off or a mapping taken away counts at the next request; leaving stops the answer
 - [ ] Implement, run, commit `feat: serve chat widgets`
 
 ### Task 7: Sign-in in a small window
@@ -148,7 +148,7 @@
 
 **Interfaces (produces):** `visitors.address_of(request) -> str`, `visitors.proxies() -> list[network]`, `visitors.inside(address, networks) -> bool`.
 
-- [ ] Tests first: `X-Forwarded-For` counts only from listed proxies, from the right, with forged entries in front, IPv6, IPv4 inside IPv6, rubbish; outside the networks: page, `look`, `me`, `ask` and `picture` refuse; a tab and its address are a person; new widgets start with "Only from these networks" and can't be switched on without one; only open datasets can be chosen; "From anywhere" warns; visitors are told how long questions are kept
+- [ ] Tests first: `X-Forwarded-For` counts only from listed proxies, from the right, with forged entries in front, IPv6, IPv4 inside IPv6, rubbish; outside the networks: page, `look`, `me` and `ask` refuse; a tab and its address are a person; new widgets start with "Only from these networks" and can't be switched on without one; only open datasets can be chosen; "From anywhere" warns; visitors are told how long questions are kept
 - [ ] Implement, run, commit `feat: chat widgets without sign-in`
 
 ### Task 13: Guide, whole suite, review
