@@ -123,14 +123,27 @@ class QueryActivitySpan:
 async def forget_old_questions(store) -> None:
     """Delete old questions and sign-ins now and every hour, for as long as the server runs."""
     from src.config import settings
+    from src.knowledge import graph_rag
+    from src.retrieval import query_cache
     from src.sso import store as sso
     from src.widgets import limits
+    graph_is_clean = False
     while True:
         try:
             if gone := await store.forget_questions(settings.question_history_days):
                 logger.info("Deleted %s questions older than %s days", gone, settings.question_history_days)
         except Exception:
             logger.warning("Old questions could not be deleted; trying again in an hour", exc_info=True)
+        try:
+            if not graph_is_clean and (gone := await graph_rag.forget_questions()):
+                logger.info("Deleted the wording of %s questions from the knowledge graph", gone)
+            graph_is_clean = True
+        except Exception:
+            logger.warning("Questions in the knowledge graph could not be deleted; trying again in an hour", exc_info=True)
+        try:
+            await asyncio.to_thread(query_cache.forget_old)
+        except Exception:
+            logger.warning("Old saved answers could not be deleted; trying again in an hour", exc_info=True)
         try:
             await sso.forget_events(store, settings.access_log_days)
         except Exception:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 """LightRAG adapter — uses LightRAG's built-in OpenAI adapter for best format compliance."""
 import asyncio
+import json
 import logging
 import shutil
 from pathlib import Path
@@ -266,7 +267,7 @@ async def _open_lightrag() -> LightRAG:
         # Retrieval
         top_k=30,
         chunk_top_k=5,
-        enable_llm_cache=True,
+        enable_llm_cache=False,  # It would keep the wording of every question for ever. What is read from files has a switch of its own.
     )
 
     await _rag_instance.initialize_storages()
@@ -436,6 +437,21 @@ async def hard_purge_lightrag(*, reason: str = "") -> None:
     """
     async with _insert_lock:
         await _hard_purge_lightrag_unlocked(reason=reason)
+
+
+async def forget_questions() -> int:
+    """Delete the questions that LightRAG kept when its cache for them was still on."""
+    file = LIGHTRAG_DIR / "kv_store_llm_response_cache.json"
+
+    def kept() -> list[str]:
+        entries = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+        return [key for key, entry in entries.items() if entry.get("cache_type") in ("keywords", "query")]
+    if not (old := await asyncio.to_thread(kept)):
+        return 0
+    cache = (await get_lightrag()).llm_response_cache
+    await cache.delete(old)
+    await cache.index_done_callback()
+    return len(old)
 
 
 async def _list_lightrag_doc_statuses(rag: LightRAG) -> dict[str, str]:

@@ -10,6 +10,8 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
 
 import pyarrow as pa
 
@@ -262,6 +264,17 @@ def cache_store(query_text: str, query_vector: list[float], answer: str,
         logger.info(f"Cached result for: \"{query_text[:60]}\"")
     except Exception as e:
         logger.warning(f"Cache store failed: {e}")
+
+
+def forget_old() -> int:
+    """Delete saved answers, and the questions with them, that are too old to be used again."""
+    if not (Path(settings.lancedb_path) / "query_cache.lance").exists():
+        return 0
+    table, old = _get_cache_table(), f"created_at < {time.time() - settings.query_cache_ttl_seconds}"
+    if gone := table.count_rows(old):
+        table.delete(old)
+        table.optimize(cleanup_older_than=timedelta(0))  # Until then, earlier versions of the table still have them.
+    return gone
 
 
 def cache_purge() -> int:

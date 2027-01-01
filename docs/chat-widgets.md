@@ -100,6 +100,8 @@ Every visitor then seems to come from the proxy. The proxy writes the real addre
 
 - **Check** on the page **Widgets** shows which address Sauron sees for you. Use it from a computer in one of the networks.
 - Name only the proxies, not a whole network that visitors come from as well.
+- The proxy has to write the header itself, as Caddy does. nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Without it, nginx hands on whatever the visitor wrote.
+- With Docker, everybody can seem to come from Docker's own address, such as `172.17.0.1`. Sauron can't tell visitors apart then. Put a proxy in front, outside of that Docker network, or don't limit the widget to networks.
 - Don't set `FORWARDED_ALLOW_IPS` to `*`. Anybody could then claim any address, so widgets for certain networks stay closed.
 
 If Sauron can't tell where somebody comes from, a widget for certain networks stays closed for them.
@@ -124,6 +126,7 @@ Under **Settings → All settings → Chat widgets** you can change how long a q
 
 - **Questions and answers** appear under **Questions** with the name of the widget and the person, or "Visitor". They are deleted after the days set under **Settings → System**, 90 at the start. Visitors are told so, and asked not to enter personal details.
 - **The chat** itself is kept in the browser tab and ends with it. Sauron doesn't store it.
+- **Backups and the server's own log** can hold the wording of questions too. Sauron doesn't delete these. How long the log is kept depends on your server, for example on the log settings of Docker.
 - **Changes** to widgets, and opening or closing a dataset, are in the **Audit log**.
 
 ## If something is wrong

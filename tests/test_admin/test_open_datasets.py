@@ -41,6 +41,21 @@ async def test_opening_reaches_every_place_and_closing_takes_it_away(library):  
     assert library.finds(OPEN) == set() and await library.groups_of("a-1") == ["ops"]
 
 
+async def test_a_saved_answer_ends_with_the_opening(library):  # noqa: F811
+    """Also if the widget has another open dataset, so that it goes on."""
+    from src.retrieval.query_scope import resolve_query_scope
+    await library.save(["ops"], open_to_all=True)
+    await service.save_dataset(library.store, library.vectors, library.registry, library.other.id, name=library.other.name, description="", groups=["lab"], active=True, open_to_all=True)
+
+    async def scope():
+        return await resolve_query_scope([OPEN], library.store, dataset_ids=[library.dataset.id, library.other.id])
+    before = await scope()
+    assert {"a-1", "a-2"} <= set(before.doc_ids) and (await scope()).revision == before.revision
+    await library.save(["ops"], open_to_all=False)
+    after = await scope()
+    assert after.revision != before.revision and not {"a-1", "a-2"} & set(after.doc_ids)
+
+
 async def test_a_file_with_its_own_groups_opens_only_if_asked(library):  # noqa: F811
     await library.save(["ops"], open_to_all=True)
     assert library.finds(OPEN) == {"a-1", "a-2"}
