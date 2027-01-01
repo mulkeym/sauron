@@ -516,6 +516,31 @@ def test_a_quotation_that_says_something_else_is_not_corrected(written):
     assert plain(f'It says "{written}" [Etext].', citation(text=BACKUP), require_quotes=True)['validation_reason'] == 'unsupported_quote'
 
 
+ROOMS = ('To keep the rooms for tools (such as pumps\nand valves) and people (the night shift), all the doors, that is, all the gates, are closed.\n'
+         'Visitors may not open a gate after the last round. ' + 'The desk is staffed. ' * 20 + 'Ask the plant manager for a key and a lamp.')
+
+
+@pytest.mark.parametrize('written, shown', [
+    ('To keep the rooms for tools… and people…, all the doors, that is, all the gates, are closed.',
+     '"To keep the rooms for tools" … "and people" … "all the doors, that is, all the gates, are closed"'),
+    ('the rooms for tools [...] and people ... all the doors', '"the rooms for tools" … "and people" … "all the doors"'),
+])
+def test_what_is_left_out_of_a_sentence_can_stand_between_short_parts(written, shown):
+    result = plain(f'It says "{written}" [Etext]', citation(text=ROOMS))
+    assert result['answer'] == f'It says {shown} [Etext]' and not result['warnings']
+
+
+@pytest.mark.parametrize('written', [
+    'Visitors may … open a gate after the last round',                       # left out a "not"
+    'and people … To keep the rooms for tools … are closed',                 # another order
+    'Visitors may not open a gate after the last round … a lamp',            # from another place
+    'and people … the doors',                                                # only short parts, which stand everywhere
+    'To keep the rooms for tools… and guests…, all the doors, that is, all the gates, are closed.',
+])
+def test_parts_that_do_not_belong_together_are_no_quotation(written):
+    assert plain(f'It says "{written}" [Etext].', citation(text=ROOMS), require_quotes=True)['validation_reason'] == 'unsupported_quote'
+
+
 def test_the_corrected_quotation_names_its_passage_and_stays_in_its_document():
     source, other = citation('Ebackup', BACKUP), citation('Eother', 'Something else.')
     written = 'nightly backup of site controller stops when disk usage exceeds designated limit'
