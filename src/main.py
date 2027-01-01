@@ -185,6 +185,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_figures_router)
     app.include_router(openai_compat_router)
     app.include_router(admin_router)
+    from src.admin.start_routes import router as start_router
+    app.include_router(start_router)
     from src.documents_page.routes import router as documents_page_router
     app.include_router(documents_page_router)
     if ADMIN_STATIC.exists():

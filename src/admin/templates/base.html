@@ -33,6 +33,7 @@
     {% for href, name, picture in items %}
     <a href="{{ href }}"{% if is_here(href) %} aria-current="page"{% endif %}>{{ ui.icon(picture) }}{{ name }}</a>
     {% endfor %}
+    {% if title == "Library" and my_documents_front() %}<a href="{{ my_documents_front() }}" target="_blank" rel="noopener">{{ ui.icon("up") }}My documents{{ ui.icon("out") }}</a>{% endif %}
   {% endfor %}
   </nav>
   <div class="who"><div><strong>{{ request.state.person.name if request and request.state.person else "" }}</strong><a href="/admin/logout">Sign out</a></div>
@@ -40,7 +41,7 @@
 </div>
 <div class="small-nav"><img src="/admin/static/eye.svg" alt="Sauron" width="34" height="34"><label class="hide" for="small-menu">Page</label>
   <select id="small-menu" data-go autocomplete="off">
-  {% for title, items in menu %}{% for href, name, _ in items %}<option value="{{ href }}"{% if is_here(href) %} selected{% endif %}>{{ name }}</option>{% endfor %}{% endfor %}
+  {% for title, items in menu %}{% for href, name, _ in items %}<option value="{{ href }}"{% if is_here(href) %} selected{% endif %}>{{ name }}</option>{% endfor %}{% if title == "Library" and my_documents_front() %}<option value="{{ my_documents_front() }}">My documents</option>{% endif %}{% endfor %}
   <option value="/admin/logout">Sign out</option></select>
   <button type="button" class="square" data-theme-switch aria-label="Light or dark">{{ ui.icon("light") }}</button></div>
 <main class="page" id="page" tabindex="-1">{% block content %}{% endblock %}</main>

@@ -289,7 +289,7 @@ Administrators sign in with their company account
 ([single sign-on](docs/single-sign-on.md)) or with the emergency account, which
 has a password. All `/admin` pages and `/admin/api/*` actions require an admin
 session; application API keys do not grant administrator access. Unauthenticated
-admin API requests return **401**. Only the pages to sign in (`/admin/login`,
+admin API requests return **401**. Only the start page (`/`), the pages to sign in (`/admin/login`,
 `/admin/emergency`, `/admin/sign-in/<service>`, `/admin/signed-in`) and read-only
 `/admin/static/*` assets are public. Browser CORS preflight responses do not
 grant access to the subsequent request.

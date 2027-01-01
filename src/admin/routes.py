@@ -18,6 +18,7 @@ from src.admin.assets import Marked
 from src.api.routes_ingest import get_metadata_store, get_vector_store, get_schema_registry
 from src.audit.statistics import KINDS, duration
 from src.config import settings
+from src.documents_page import links as documents_links
 from src.ingestion.queue import ingest_queue
 from src.ingestion.uploads import save_upload
 from src.sso import store as sso
@@ -44,6 +45,7 @@ templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 templates.env.add_extension(Marked)
 templates.env.globals["duration"] = duration
 templates.env.globals["page_label"] = page_label
+templates.env.globals["my_documents_front"] = documents_links.front
 
 
 def _require_login(request: Request):

@@ -29,6 +29,7 @@
   {% else %}
   <div class="note"><strong>Nobody can sign in at the moment</strong>No sign-in service is switched on, and the emergency account is off. This command on the server brings the account back: <code>python -m src.auth.emergency on</code></div>
   {% endif %}
+  {% if my_documents_front() %}<div class="instead"><p>Looking after the files that Sauron answers from?</p><a class="btn" href="{{ my_documents_front() }}">Open My documents</a></div>{% endif %}
 </main>
 </body>
 </html>

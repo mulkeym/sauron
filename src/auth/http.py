@@ -42,7 +42,7 @@ SIGN_IN = re.compile(r"/admin/(login|emergency|signed-in|sign-in/\d+)")
 class EndpointAuthenticationMiddleware:
     """Admin sessions are confined to /admin; service endpoints require keys.
 
-    The pages to sign in, the icon for browser tabs and read-only admin assets are public; one exact PNG link route
+    The page to start from, the pages to sign in, the icon for browser tabs and read-only admin assets are public; one exact PNG link route
     delegates authorization to its expiring-signature verifier, and the page
     "My documents" to the sessions that its one-time links open. CORS
     preflight responses are handled by the outer CORSMiddleware, which never
@@ -70,6 +70,10 @@ class EndpointAuthenticationMiddleware:
             await self.app(scope, receive, send)
             return
         if scope["type"] == "http" and path == "/favicon.ico" and method in {"GET", "HEAD"}:
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "http" and path == "/" and method in {"GET", "HEAD"}:
+            # It only leads to the two places below, which check for themselves who comes.
             await self.app(scope, receive, send)
             return
         from src.documents_page import links as documents_page

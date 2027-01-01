@@ -38,6 +38,11 @@ def address() -> str:
     return settings.figure_public_base_url.rstrip("/") + PATH
 
 
+def front() -> str:
+    """Where other pages of Sauron lead to it. Empty while it can't be reached."""
+    return address() + "/" if enabled() else ""
+
+
 def _hash(kind: str, token: str) -> str:
     return hmac.new(settings.figure_link_signing_secret.encode(), f"sauron-my-documents-v1:{kind}:{token}".encode(),
                     hashlib.sha256).hexdigest()

@@ -80,7 +80,12 @@ Proxies and security filters, such as nginx, BunkerWeb or ModSecurity, limit the
 
 ## Use it
 
-Write `my documents` as the whole message. `Manage my documents` and `upload documents` work too. Open the link and select **Continue**.
+There are two ways in:
+
+- **From Open WebUI**, with a link that Sauron gives you in the chat.
+- **From Sauron itself**, with your company account, if [single sign-on](single-sign-on.md) is switched on. Sauron's own address, without anything behind it, lets you choose between **My documents** and **Control panel**. The control panel has **My documents** in its menu and on its sign-in page.
+
+For the first way, write `my documents` as the whole message. `Manage my documents` and `upload documents` work too. Open the link and select **Continue**.
 
 The link is for the person who asked. It works once, within 10 minutes, and opens the page in that browser for one hour. After that, write `my documents` again. Files that were uploaded are still read when the page is closed. If the connection breaks off while a large file is on its way, the page carries on from there, by itself or with **Try again**.
 
