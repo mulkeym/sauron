@@ -21,6 +21,19 @@ a reminder to check the spelling.
 
 With no group chosen, nobody can use the dataset's documents.
 
+## Open to everyone
+
+Tick **Open to everyone** if anybody may read the dataset. Groups then no longer matter for reading it, in Open WebUI
+too, and [chat widgets without sign-in](chat-widgets.md#without-sign-in) can search it.
+
+- The page shows how many files that concerns and which widgets use the dataset.
+- Files that are added later are open as well. My documents says so before an upload.
+- Documents with their own groups stay closed.
+- The groups under **Who can use it** stay as they are and count again as soon as you close the dataset.
+- Managing still takes a group under **Managed by**.
+
+Nobody can be given this by a sign-in service, by Open WebUI or by typing a group. It is only set here, and the **Audit log** keeps who opened or closed what.
+
 ## Who can manage it
 
 Choose groups under **Managed by** to let people add, replace and delete the dataset's files without

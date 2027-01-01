@@ -13,6 +13,7 @@ SAURON is a self-hosted agentic RAG (Retrieval-Augmented Generation) system with
 - **Knowledge Graph** -- Category-aware entity/relationship extraction with LightRAG, 3D visualization, dataset and persona filtering
 - **Agentic Pipeline** -- LangGraph orchestration with query classification, sub-task decomposition, and strategy selection
 - **Single Sign-On** -- people use their company account (OpenID Connect: Keycloak, PingFederate, Microsoft Entra ID and others), and their company groups decide what they see
+- **Chat Widgets** -- put a chat on another website with one line of code; each widget searches only its own datasets, with or without sign-in: see [the guide](docs/chat-widgets.md)
 - **Document-Level RBAC** -- ACL group filtering enforced at the search layer, per-dataset isolation
 - **Web Crawler** -- Multi-page crawling with Playwright fallback for bot-protected sites, auto-downloads PDFs/DOCX/PPTX
 - **Dataset Workspaces** -- Organize documents, connectors, and queries by project with filtering across the UI
@@ -218,6 +219,7 @@ Documents and connectors can be organized into **datasets** (projects/workspaces
 - A dataset's groups decide who can use its documents and the tables in them. A document can have its own groups instead
 - Its managing groups decide who can add, replace and delete files from Open WebUI, on the page [My documents](docs/my-documents.md)
 - A dataset that is off is left out of every answer and search
+- A dataset can be opened to everyone, for [chat widgets](docs/chat-widgets.md) without sign-in
 - The **Knowledge Graph** can be filtered by dataset (server-side entity filtering via document tracing)
 - The **Playground** can be scoped to a dataset (restricts vector search to the dataset's documents via `doc_id IN` filtering)
 - Filtering composes with persona/ACL filtering using intersection (AND) semantics
@@ -445,6 +447,7 @@ See [the answer-profile guide](docs/answer-profiles.md) for the workflow and lim
 | Questions | Every question with its result, time per step, sources and notes. Questions and user names are deleted after 90 days (**Settings → System**, `QUESTION_HISTORY_DAYS`, 0 keeps them) |
 | Documents | Upload, edit category/ACL, bulk select/delete, sortable columns |
 | Datasets | Choose who can use each dataset, turn it on or off, and upload, move or delete its documents |
+| Widgets | Chats for other websites: which datasets they search, who can use them and from where, their limits and look, and the code to paste. See [the widget guide](docs/chat-widgets.md) |
 | Connectors | Web crawler configuration with inline editing, additional URLs, crawl-now button |
 | Reading queue | Live ingestion progress with entity/relationship counts and active crawl status |
 | Categories | Create, edit, manage document categories with NARA GRS mapping |

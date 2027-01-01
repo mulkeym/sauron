@@ -14,7 +14,7 @@ Sauron never sees anybody's password or smart card. The service checks those, in
 
 Open **Settings → Single sign-on** in the control panel and select **Set it up**. Nothing changes for anybody until the last step.
 
-1. **Connect.** Sauron shows two return addresses. Enter both in the service exactly as they are. Then enter the address of the service, the client ID and the client secret. **Check the connection** says in plain words what is wrong, if anything is.
+1. **Connect.** Sauron shows the return addresses. Enter them in the service exactly as they are. Then enter the address of the service, the client ID and the client secret. **Check the connection** says in plain words what is wrong, if anything is.
 2. **Try it.** Sign in once yourself. Sauron shows every field that arrived, and suggests the one with your groups.
 3. **Map groups.** For each company group, choose what it gives in Sauron. A group that isn't mapped gives nothing, even if Sauron has one of the same name.
 4. **Switch on.** Choose the groups that open the control panel. This only works if you are in one of them, so you can't lock yourself out.
@@ -27,12 +27,13 @@ The return addresses look like this:
 |---|---|
 | The control panel | `https://sauron.example.org/admin/signed-in` |
 | My documents | `https://sauron.example.org/my-documents/signed-in`, or wherever [its address](my-documents.md#the-address) is |
+| [Chat widgets](chat-widgets.md) with sign-in | `https://sauron.example.org/widgets/signed-in`, or wherever [their address](chat-widgets.md#the-address) is |
 
 If you change one of these addresses in Sauron later, enter the new one in the service too. Otherwise the service refuses to send people back.
 
 ### Keycloak
 
-1. In your realm, create a client of the type OpenID Connect with **Client authentication** on and **Standard flow** only. Under **Valid redirect URIs**, enter both return addresses.
+1. In your realm, create a client of the type OpenID Connect with **Client authentication** on and **Standard flow** only. Under **Valid redirect URIs**, enter the return addresses.
 2. Open **Client scopes**, then the scope that ends in `-dedicated`. Choose **Add mapper → By configuration → Group Membership** and enter `groups` as the token claim name.
 3. The secret is under **Credentials**. The address of the service ends in `/realms/` and the name of the realm, such as `https://login.example.org/realms/company`.
 
@@ -40,7 +41,7 @@ With **Full group path** on, groups arrive as `/network`, otherwise as `network`
 
 ### PingFederate
 
-1. Create an OAuth client with the grant type **Authorization Code**, PKCE, a client secret, and both return addresses as redirect URIs.
+1. Create an OAuth client with the grant type **Authorization Code**, PKCE, a client secret, and the return addresses as redirect URIs.
 2. Add the attribute with the groups, often `memberOf`, to its OpenID Connect policy, and have it sent in the ID token or the user information.
 3. The address of the service is PingFederate's base URL.
 
@@ -48,7 +49,7 @@ Groups from a directory arrive as long names, such as `CN=Network,OU=Groups,DC=e
 
 ### Microsoft Entra ID
 
-1. Create an app registration for Sauron, and enter both return addresses as redirect URIs of the type **Web**.
+1. Create an app registration for Sauron, and enter the return addresses as redirect URIs of the type **Web**.
 2. Under **Token configuration**, choose **Add groups claim**, then **Groups assigned to the application**. Under **Enterprise applications**, assign the groups that should use Sauron.
 3. The address of the service is `https://login.microsoftonline.com/<directory ID>/v2.0`. Microsoft's government and national clouds have addresses of their own.
 
@@ -139,7 +140,7 @@ The page **Single sign-on** shows the last problem of each service.
 | A person lost access after a group was renamed | The new name has to be mapped. It waits under **Settings → Groups** |
 | "The sign-in has expired" each time | The clocks of the servers differ by more than a minute |
 | Each sign-in ends on "Sign in again" | The browser refuses cookies, or comes back at another address than the one it started from |
-| "A security filter" or a page of your proxy appears after the sign-in | The filter refuses the return address, because it holds the service's address as a parameter. Make an exception for `/admin/signed-in` and `/my-documents/signed-in` |
+| "A security filter" or a page of your proxy appears after the sign-in | The filter refuses the return address, because it holds the service's address as a parameter. Make an exception for `/admin/signed-in`, `/my-documents/signed-in` and `/widgets/signed-in` |
 
 ## What has been tried
 

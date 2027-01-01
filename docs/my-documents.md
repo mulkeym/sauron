@@ -24,6 +24,8 @@ Managing takes both, because the page shows what is in the files. A group can ma
 
 Someone in `engineers` and `network-owners` manages Network guides, reads Security guides, and doesn't see Site surveys at all.
 
+A dataset can also be [open to everyone](datasets.md#open-to-everyone). Anybody then gets answers from its files. The page says so, and only the groups under **Managed by** may change them.
+
 A dataset without managing groups is managed by administrators only, on Sauron's own pages. That is how all datasets start.
 
 For people who come with a link from a chat, the groups come from Open WebUI, exactly as they are written there. If Open WebUI gets its groups from your sign-in system, membership follows that system, but only at a person's next sign-in. For people who sign in with their company account, [the mapping in Sauron](single-sign-on.md) counts. It also counts for links once you require the person's own sign-in for questions.
