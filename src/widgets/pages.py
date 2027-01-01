@@ -1,0 +1,50 @@
+"""The pages that Sauron shows for widgets: the chat itself, and those with a message."""
+from __future__ import annotations
+
+import html
+import json
+from pathlib import Path
+from string import Template
+from urllib.parse import urlsplit
+
+from fastapi.responses import HTMLResponse
+
+from src.config import settings
+from src.widgets import address
+from src.widgets.store import text_on
+
+STATIC = Path(__file__).parent / "static"
+
+
+def _page(name: str, status: int = 200, sites: list[str] | None = None, **values) -> HTMLResponse:
+    page = Template((STATIC / name).read_text()).substitute(base=html.escape(urlsplit(address.address()).path), **values)
+    return HTMLResponse(page, status, headers={} if sites is None else {"Content-Security-Policy": address.policy(sites)})
+
+
+def facts(widget) -> dict:
+    """What a browser has to know of a widget."""
+    return {"slug": widget.slug, "title": widget.title, "greeting": widget.greeting, "questions": list(widget.questions), "signed": widget.who == "signed",
+            "color": widget.color, "on_color": text_on(widget.color), "theme": widget.theme, "days": settings.question_history_days, "longest": settings.widget_longest_question}
+
+
+def chat(widget) -> HTMLResponse:
+    return _page("page.html", sites=widget.sites, title=html.escape(widget.title), widget=html.escape(json.dumps(facts(widget))), theme=widget.theme)
+
+
+def message(title: str, text: str, status: int = 200, button: str = "", sites: list[str] | None = None, about: str = "") -> HTMLResponse:
+    """``text`` and ``button`` are HTML. ``about`` are attributes for the script of the small window."""
+    return _page("message.html", status, sites, title=html.escape(title), text=text, button=button, about=about)
+
+
+def not_there() -> HTMLResponse:
+    # Any website may show this. Otherwise its visitors would see an error of the browser.
+    return message("This chat isn't available", "It was switched off, or its address has changed.", 404, sites=["*"])
+
+
+def elsewhere(text: str) -> HTMLResponse:
+    return message("This chat isn't available here", html.escape(text), 403, sites=["*"])
+
+
+def ways(*buttons: tuple[str, str]) -> str:
+    return '<div class="ways">' + "".join(f'<a class="btn{"" if i else " main"}" href="{html.escape(address.address() + to)}">{html.escape(label)}</a>'
+                                          for i, (label, to) in enumerate(buttons)) + "</div>"

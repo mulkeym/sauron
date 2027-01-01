@@ -13,6 +13,7 @@ from src.db.models import WidgetQuestion
 from src.sso.sessions import keyed
 
 HOUR, DAY = 3600, 86400
+BUSY = "This chat is very busy right now. Ask again in a few minutes."
 
 
 class Reached(Exception):
@@ -105,7 +106,7 @@ async def turn(widget_id: int, at_once: int, longest: int, told: Callable[[int],
     try:
         if line.waiting or line.busy >= at_once:
             if len(line.waiting) >= longest:
-                raise Full("This chat is very busy right now. Ask again in a few minutes.")
+                raise Full(BUSY)
             await _wait(line, _Place(told, asyncio.get_running_loop().create_future()))
         else:
             line.busy += 1

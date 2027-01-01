@@ -189,6 +189,8 @@ def create_app() -> FastAPI:
     app.include_router(start_router)
     from src.documents_page.routes import router as documents_page_router
     app.include_router(documents_page_router)
+    from src.widgets.routes import router as widgets_router
+    app.include_router(widgets_router)
     if ADMIN_STATIC.exists():
         app.mount("/admin/static", Assets(directory=str(ADMIN_STATIC)), name="admin-static")
     if mcp_http_app is not None:

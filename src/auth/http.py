@@ -44,7 +44,8 @@ class EndpointAuthenticationMiddleware:
 
     The page to start from, the pages to sign in, the icon for browser tabs and read-only admin assets are public; one exact PNG link route
     delegates authorization to its expiring-signature verifier, and the page
-    "My documents" to the sessions that its one-time links open. CORS
+    "My documents" to the sessions that its one-time links open. Chat widgets
+    check their visitors themselves too. CORS
     preflight responses are handled by the outer CORSMiddleware, which never
     dispatches them to application endpoints. Pure ASGI preserves streaming
     and MCP/LLM ContextVars.
@@ -80,6 +81,11 @@ class EndpointAuthenticationMiddleware:
         if scope["type"] == "http" and (path == documents_page.PATH or path.startswith(documents_page.PATH + "/")):
             # The page "My documents" has sessions of its own. Its routes check them.
             await self.app(scope, receive, documents_page.private(send))
+            return
+        from src.widgets import address as widgets
+        if scope["type"] == "http" and (path == widgets.PATH or path.startswith(widgets.PATH + "/")):
+            # Chats on other websites. Their routes check who asks.
+            await self.app(scope, receive, widgets.private(send))
             return
         is_admin = path == "/admin" or path.startswith("/admin/")
 

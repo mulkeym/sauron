@@ -61,8 +61,8 @@ def test_every_registered_endpoint_denies_anonymous_requests(client, headers):
                 expected = 302 if method in {"GET", "HEAD"} and not path.startswith("/admin/api/") else 401
             elif path == "/api/v1/figure-links/1" and method in {"GET", "HEAD"}:
                 expected = 404  # The public image route rejects invalid capabilities itself.
-            elif path.startswith("/my-documents"):
-                expected = 404  # Off here. tests/test_documents_page/test_routes.py checks it when it is on.
+            elif path.startswith(("/my-documents", "/widgets")):
+                expected = 404  # Off here. Their own tests (test_documents_page, test_widgets) check them when they are on.
             else:
                 expected = 403
             assert response.status_code == expected, (method, path, response.status_code)
