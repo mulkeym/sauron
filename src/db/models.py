@@ -142,6 +142,40 @@ class SignedIn(Base):
     expires_at: Mapped[int] = mapped_column(index=True)
 
 
+class Widget(Base):
+    """A chat for other websites."""
+    __tablename__ = "chat_widgets"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    slug: Mapped[str] = mapped_column(String, unique=True)  # in the code that people paste, so it never changes
+    name: Mapped[str] = mapped_column(String)
+    title: Mapped[str] = mapped_column(String)
+    greeting: Mapped[str] = mapped_column(String, default="")
+    questions: Mapped[list] = mapped_column(JSON, default=list)
+    datasets: Mapped[list] = mapped_column(JSON, default=list)  # the only ones it searches
+    who: Mapped[str] = mapped_column(String)  # signed, anyone
+    from_where: Mapped[str] = mapped_column(String)  # listed, anywhere: only for anyone
+    networks: Mapped[list] = mapped_column(JSON, default=list)
+    sites: Mapped[list] = mapped_column(JSON, default=list)  # that browsers show it on
+    per_person: Mapped[int] = mapped_column()  # questions in an hour
+    per_day: Mapped[int] = mapped_column()
+    at_once: Mapped[int] = mapped_column()
+    color: Mapped[str] = mapped_column(String)
+    picture: Mapped[str] = mapped_column(String)  # bubble, eye
+    corner: Mapped[str] = mapped_column(String)  # right, left
+    theme: Mapped[str] = mapped_column(String)  # device, light, dark
+    on: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class WidgetQuestion(Base):
+    """Counts for the limits of a widget. A day later it is deleted."""
+    __tablename__ = "widget_questions"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    widget_id: Mapped[int] = mapped_column(index=True)
+    person: Mapped[str] = mapped_column(String(64))  # a keyed hash
+    at: Mapped[int] = mapped_column(index=True)
+
+
 class AccessEvent(Base):
     """Sign-ins, refused ones, and changes of who may do what. For the audit log."""
     __tablename__ = "access_events"
