@@ -12,9 +12,9 @@
 {% if saved %}<p class="note plain gap-after" role="status">{{ "The password was changed." if saved == "password" else "Saved." }}</p>{% endif %}
 <section class="part"><h2>Sign-in services</h2>
 {% if services %}{{ said("services") }}
-  <div class="scroll"><table><thead><tr><th>Service</th><th>Address</th><th class="num">Groups mapped</th><th>Last sign-in</th><th>State</th><th><span class="hide">Actions</span></th></tr></thead><tbody>
+  <div class="scroll"><table class="services"><thead><tr><th>Service</th><th>Address</th><th class="num">Groups mapped</th><th>Last sign-in</th><th>State</th><th><span class="hide">Actions</span></th></tr></thead><tbody>
   {% for row in services %}{% set s = row.service %}{% set at = page ~ "/" ~ s.id %}
-    <tr{% if s.state != "on" %} class="idle"{% endif %}><td class="t">{{ s.name }}{% if row.given %}<small class="sub">Set up by variables</small>{% endif %}</td><td>{{ row.host }}</td><td class="num">{{ row.mapped }} of {{ row.groups }}</td><td>{{ ui.when(s.last_sign_in_at) if s.last_sign_in_at else "None yet" }}</td>
+    <tr{% if s.state != "on" %} class="idle"{% endif %}><td class="t">{{ s.name }}{% if row.given %}<small class="sub">Set up by variables</small>{% endif %}</td><td data-name="Address">{{ row.host }}</td><td class="num" data-name="Groups mapped">{{ row.mapped }} of {{ row.groups }}</td><td data-name="Last sign-in">{{ ui.when(s.last_sign_in_at) if s.last_sign_in_at else "None yet" }}</td>
       <td>{% if s.state == "new" %}{{ ui.badge(false, no="Being set up") }}{% else %}{{ ui.badge(s.state == "on") }}{% endif %}{% if s.connection and s.draft %}<small class="sub">A change waits</small>{% endif %}</td>
       <td class="num"><div class="acts end">
         {% if s.state == "new" %}<a class="btn small" href="{{ at }}/{{ row.step }}">Continue</a>

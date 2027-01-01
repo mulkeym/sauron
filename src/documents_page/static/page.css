@@ -52,7 +52,7 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .head p { color: var(--muted); margin-top: 5px; max-width: 70ch; }
 .head p b { color: var(--ink); font-weight: 600; }
 .head .main { margin-left: auto; }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); font-weight: 550; white-space: nowrap; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); color: var(--ink); font-weight: 550; white-space: nowrap; }
 .btn:hover { background: var(--hover); }
 .btn.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); padding: 0 16px; }
 .btn.main:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
@@ -171,8 +171,8 @@ dialog .row { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8p
   .details { position: fixed; inset: 0 0 0 auto; width: min(400px, 100vw); background: var(--ground); box-shadow: var(--lift); z-index: 10; }
 }
 @media (max-width: 860px) {
-  .app, .app.with-details { grid-template-columns: minmax(0, 1fr); }
-  .rail { display: none; }
+  .app, .app.with-details { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .rail { display: contents; } .rail > :not(.who) { display: none; } .who { order: 1; padding: 10px 16px; min-width: 0; } .who > div { min-width: 0; } .who strong { overflow-wrap: anywhere; }
   .sets-small { display: flex; align-items: center; gap: 10px; padding: 14px 16px 0; } .sets-small select { flex: 1; min-width: 0; height: 40px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); padding: 0 10px; font-weight: 600; }
   .head { padding: 16px 16px 0; flex-direction: column; gap: 14px; } .head .main { margin: 0; width: 100%; } .head h2 { display: none; } .head p { margin: 0; }
   .tools { flex-wrap: wrap; padding: 14px 16px 8px; } .find { flex: 1 1 100%; } .tabs { overflow-x: auto; } .tabs button { white-space: nowrap; padding: 0 10px; }

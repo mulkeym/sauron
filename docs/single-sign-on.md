@@ -143,4 +143,8 @@ The page **Single sign-on** shows the last problem of each service.
 
 ## What has been tried
 
-Every way through a sign-in, and every refusal, is tested against a made-up service that keeps to the standard. The instructions for PingFederate and Microsoft follow their documentation. They haven't been tried with a real one yet.
+Every way through a sign-in, and every refusal, is tested against a made-up service that keeps to the standard.
+
+With a real Keycloak, these were tried by hand: the whole setup, signing in to the control panel and to My documents, being refused without a mapped group, taking a group away from somebody who is signed in, using another account, and signing out. The client there had no secret and used PKCE. A client with a secret, and sign-ins that Open WebUI hands on, haven't been tried with a real service yet.
+
+The instructions for PingFederate and Microsoft follow their documentation. They haven't been tried with a real one yet.

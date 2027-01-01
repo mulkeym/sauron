@@ -127,7 +127,7 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 .help-for .tabs { flex-wrap: wrap; } .help-for label { cursor: pointer; } .help-for label:has(:checked) { background: var(--picked); color: var(--ink); font-weight: 600; } .help-for label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; } .help-for .todo { display: none; margin-top: 14px; }
 .help-for:has([value="keycloak"]:checked) [data-for="keycloak"], .help-for:has([value="ping"]:checked) [data-for="ping"], .help-for:has([value="microsoft"]:checked) [data-for="microsoft"], .help-for:has([value="general"]:checked) [data-for="general"] { display: grid; }
 .note.found strong { display: flex; align-items: center; gap: 8px; } .found svg.i { color: var(--accent); } .found code { background: none; padding: 0; } .settings .savebar { flex-wrap: wrap; }
-.sent td { vertical-align: middle; } .sent td.t { max-width: 300px; } .sent td.t code { overflow-wrap: anywhere; } .sent td span { display: block; overflow-wrap: anywhere; } .sent td:nth-child(2) { color: var(--ink); } .sent .tick { min-height: 20px; }
+.sent td { vertical-align: middle; } .sent td.t { min-width: 176px; max-width: 300px; } .sent td.t code { overflow-wrap: anywhere; } .sent td span { display: block; overflow-wrap: anywhere; } .sent td:nth-child(2) { color: var(--ink); } .sent .tick { min-height: 20px; }
 .maps td { vertical-align: middle; } .maps td:first-child { width: 40%; } .maps select, .maps input { height: 32px !important; } .maps td.t input { width: 100%; max-width: 260px; font-weight: 400; } .maps td.t code { overflow-wrap: anywhere; }
 .sub { display: block; color: var(--muted); font-weight: 400; font-size: 13px; margin-top: 3px; } .sub code { font-size: 12px; background: none; padding: 0; }
 .tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 7px; background: var(--picked); color: var(--ink); overflow-wrap: anywhere; } .tag button { font-size: 17px; line-height: 1; width: 22px; height: 22px; margin-right: -6px; display: grid; place-items: center; border-radius: 5px; color: var(--muted); } .tag button:hover { color: var(--ink); background: var(--accent-soft); }
@@ -229,6 +229,11 @@ dialog h2 { font-size: 18px; font-weight: 650; letter-spacing: -.01em; margin-bo
 .message .ways { display: grid; gap: 10px; } .message .ways .btn { margin: 0; } .message .under { margin: 22px 0 0; } .message .under a { color: var(--muted); font-size: 13px; } .message .note { margin-bottom: 18px; } .message form .note { margin: 0; } .message .note code { overflow-wrap: anywhere; }
 .message main.wide { width: min(440px, 100%); } .message main.wide h1 { font-size: 22px; letter-spacing: -.01em; } .message main.wide > p { margin-bottom: 14px; }
 
+@container (max-width: 1000px) {
+  .services, .services tbody { display: block; } .services thead { display: none; }
+  .services tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; padding: 14px 0; border-bottom: 1px solid var(--line); } .services td { border: 0; padding: 0; text-align: left; overflow-wrap: anywhere; white-space: normal; }
+  .services td:nth-child(5) { grid-area: 1 / 2; } .services td[data-name] { grid-column: 1 / -1; } .services td[data-name]::before { content: attr(data-name) ": "; } .services td:last-child { grid-column: 1 / -1; padding-top: 10px; } .services .acts { justify-content: flex-start; flex-wrap: wrap; margin: 0; }
+}
 @container (max-width: 900px) {
   .now { grid-template-columns: repeat(3, minmax(0, 1fr)); } .now > div:nth-child(4) { border-left: 0; } .now > div:nth-child(n+4) { border-top: 1px solid var(--line); }
   .two { grid-template-columns: minmax(0, 1fr); gap: 34px; } .w-from { display: none; } .chart .top { display: block; } .chart .key { justify-content: flex-start; margin: 10px 0 0; }

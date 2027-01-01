@@ -158,3 +158,13 @@ async def test_a_service_from_variables_comes_back_so_it_cant_be_removed(desk, m
     assert f'action="{API}/{service.id}/remove"' in await desk.page()
     await desk.post(f"/{service.id}/remove")
     assert await sso.service(desk.store, service.id) is None
+
+
+async def test_a_refusal_stays_in_its_place_in_the_menu(desk):  # noqa: F811
+    service = await desk.connect()
+    await desk.try_it()
+    refused = await desk.post(f"/{service.id}/switch", {"panel": []})
+    assert refused.status_code == 422
+    menu = re.search(r'<nav aria-label="Pages">.*?</nav>', refused.text, re.S)[0]
+    assert re.findall(r'href="([^"]+)"\s+aria-current="page"', menu) == ["/admin/settings"]
+    assert '<option value="/admin/settings" selected>' in refused.text  # The menu of small windows

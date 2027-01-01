@@ -1,5 +1,7 @@
 {% import "macros.html" as ui %}
 {% set here = request.url.path if request else "" %}
+{# What a form got wrong is shown at the address of the form, so the page has to say itself where it belongs. #}
+{% if here.startswith("/admin/api/") and active %}{% set here = "/admin/" ~ active if active in ("connectors", "audit") else "/admin/settings" %}{% endif %}
 {% set menu = [
   ("", [("/admin/", "Overview", "over"), ("/admin/questions", "Questions", "ask"), ("/admin/playground", "Playground", "play")]),
   ("Library", [("/admin/datasets", "Datasets", "set"), ("/admin/documents", "Documents", "file"), ("/admin/queue", "Reading queue", "queue"),
