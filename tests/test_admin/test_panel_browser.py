@@ -125,7 +125,7 @@ def test_names_in_the_graph_are_text(open_page):
     assert page.locator("#detail-title").inner_text() == HOSTILE
     assert page.locator("#detail-table tbody").inner_text().split("\t") == ["Router", HOSTILE]
     assert HOSTILE in page.locator("#graph-tip").inner_text()
-    assert page.locator("img").count() == 0 and page.title() == "Knowledge graph - Sauron"
+    assert page.locator('img:not([src^="/admin/static/eye.svg"])').count() == 0 and page.title() == "Knowledge graph - Sauron"
     assert errors == []
 
 
@@ -175,7 +175,7 @@ def test_what_was_typed_survives_the_end_of_a_session(open_page):
     assert not box.is_visible() and page.url.endswith("/admin/page"), "said once, and what is typed on the page stays"
     page.get_by_role("button", name="Look for them").click()
     box.wait_for()
-    page.context.route("**/admin/login", lambda route: route.fulfill(**_html("Sign in here")))
+    page.context.route("**/admin/", lambda route: route.fulfill(**_html("Sign in here")))
     with page.context.expect_page() as other:
         box.get_by_role("button", name="Sign in").click()
     other.value.get_by_text("Sign in here").wait_for()

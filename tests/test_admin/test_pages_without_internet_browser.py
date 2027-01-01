@@ -9,8 +9,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from jinja2 import Environment, FileSystemLoader, select_autoescape
 from PIL import Image
+
+from src.admin.routes import templates
 
 playwright = pytest.importorskip("playwright.sync_api")
 ADMIN = Path(__file__).resolve().parents[2] / "src/admin"
@@ -29,11 +30,10 @@ def open_page():
             pytest.skip("Install Playwright Chromium or set SAURON_TEST_BROWSER")
         browser = pw.chromium.launch(executable_path=executable, headless=True, args=[
             "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
-        env = Environment(loader=FileSystemLoader(ADMIN / "templates"), autoescape=select_autoescape())
 
         def open_template(template, answers=None, before="", **context):
             page, blocked, errors = browser.new_page(viewport={"width": 1200, "height": 1000}), [], []
-            body = env.get_template(template).render(**context)
+            body = templates.get_template(template).render(**context)
 
             def route_request(route):
                 url = urlsplit(route.request.url)
