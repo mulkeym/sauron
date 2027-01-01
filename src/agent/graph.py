@@ -106,7 +106,7 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
         answer_profile = state.get("answer_profile") or active_snapshot()
         scope = await resolve_query_scope(
             state.get("user_groups", []), metadata_store,
-            dataset_id=state.get("dataset_id", 0),
+            dataset_ids=state.get("dataset_ids"),
             allowed_doc_ids=state.get("allowed_doc_ids"),
             mode="vector_only" if state.get("skip_graph") else "full",
             answer_profile=answer_profile, question=state.get("typed_question") or state.get("question", ""),
@@ -151,7 +151,7 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             stored = await metadata_store.list_figures(state.get("allowed_doc_ids") or [])
             candidates = await search_chunks(
                 state["question"], state.get("user_groups", []), vector_store, metadata_store,
-                top_k=10, allowed_doc_ids=state.get("allowed_doc_ids"), dataset_id=state.get("dataset_id", 0))
+                top_k=10, allowed_doc_ids=state.get("allowed_doc_ids"), dataset_ids=state.get("dataset_ids"))
             figures, seen = [], set()
             for chunk in candidates:
                 key = (chunk.metadata.doc_id, chunk.metadata.figure_id)
@@ -266,8 +266,7 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
                 return {}
 
             user_groups = state.get("user_groups", [])
-            ds_id = state.get("dataset_id", 0)
-            result = await query_graph(question, mode="mix", user_groups=user_groups, dataset_id=ds_id, allowed_doc_ids=state.get("allowed_doc_ids"))
+            result = await query_graph(question, mode="mix", user_groups=user_groups, dataset_ids=state.get("dataset_ids"), allowed_doc_ids=state.get("allowed_doc_ids"))
             kg_context = result.get("context", "")
             if result.get("error"):
                 return {"warnings": [GRAPH_UNAVAILABLE]}
@@ -325,7 +324,7 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
                 else:
                     figures = await search_chunks(
                         state["question"], state.get("user_groups", []), vector_store, metadata_store,
-                        allowed_doc_ids=state.get("allowed_doc_ids"), dataset_id=state.get("dataset_id", 0),
+                        allowed_doc_ids=state.get("allowed_doc_ids"), dataset_ids=state.get("dataset_ids"),
                     )
                 combined = {**state, "retrieved_chunks": state.get("retrieved_chunks", []) + figures}
                 _rerank_merge(combined, vector_store)
@@ -384,7 +383,7 @@ async def run_agent_streamed(
     metadata_store: MetadataStore | None = None,
     step_callback=None,
     answer_profile=None, conversation=None, typed_question: str | None = None,
-    stands_alone: bool = False, chat_note: str = "", activity=None,
+    stands_alone: bool = False, chat_note: str = "", activity=None, dataset_ids=None,
 ) -> RAGResponse:
     """Run the agent graph once, emitting step_callback(node_name) per node.
 
@@ -401,6 +400,7 @@ async def run_agent_streamed(
         answer="", citations=[], warnings=[],
         answer_profile=answer_profile or active_snapshot(), conversation=conversation or [],
         typed_question=typed_question, stands_alone=stands_alone, chat_note=chat_note,
+        dataset_ids=None if dataset_ids is None else list(dataset_ids),
     )
     # Inject a live progress reporter so nodes (e.g. classify) can emit sub-steps
     # synchronously as work happens — not just the per-node label LangGraph emits

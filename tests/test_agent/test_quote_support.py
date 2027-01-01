@@ -56,7 +56,7 @@ def test_quote_retrieval_checks_current_acl_dataset_and_revision(monkeypatch):
     p = EvidencePack(citations=[source])
     failures = [{'quote': 'not READY within 90 seconds', 'evidence_ids': ['Etext']}]
     state = {'question': 'when to restore?', 'user_groups': ['team'], 'allowed_doc_ids': ['doc'],
-             'dataset_id': 1, 'edition_decisions': {'doc': {'source_revision': 'saved'}}}
+             'dataset_ids': [1], 'edition_decisions': {'doc': {'source_revision': 'saved'}}}
     meta = SimpleNamespace(content_hash='saved', acl_groups=['team'], dataset_id=1)
     store = SimpleNamespace(get_document=AsyncMock(return_value=meta))
     vs = MagicMock()
@@ -78,7 +78,7 @@ def test_quote_retrieval_checks_current_acl_dataset_and_revision(monkeypatch):
 
 
 @pytest.mark.parametrize('changes, found', [
-    ({}, True), ({'allowed_doc_ids': ['other']}, False), ({'user_groups': ['strangers']}, False), ({'dataset_id': 2}, False),
+    ({}, True), ({'allowed_doc_ids': ['other']}, False), ({'user_groups': ['strangers']}, False), ({'dataset_ids': [2]}, False),
 ])
 def test_a_quotation_from_the_knowledge_graph_is_looked_up_in_its_document(monkeypatch, changes, found):
     from src.api import routes_ingest
@@ -95,7 +95,7 @@ def test_a_quotation_from_the_knowledge_graph_is_looked_up_in_its_document(monke
         doc_id='doc', filename='guide.pdf', doc_type='pdf', chunk_index=1, start_char=0, acl_groups=['team']))], False)
     monkeypatch.setattr(routes_ingest, 'get_metadata_store', lambda: store)
     monkeypatch.setattr(routes_ingest, 'get_vector_store', lambda: vs)
-    state = {'question': 'when to restore?', 'user_groups': ['team'], 'allowed_doc_ids': ['doc', 'other', 'map'], 'dataset_id': 1,
+    state = {'question': 'when to restore?', 'user_groups': ['team'], 'allowed_doc_ids': ['doc', 'other', 'map'], 'dataset_ids': [1],
              'edition_decisions': {i: {'source_revision': 'saved'} for i in ('doc', 'other', 'map')}, **changes}
     repaired = retrieve_quote_support(state, EvidencePack(citations=[graph]), [{'quote': 'not READY within 90 seconds', 'evidence_ids': ['Egraph']}])
     assert [c.args[0] for c in vs.read_document_page.call_args_list] == (['doc'] if found else [])

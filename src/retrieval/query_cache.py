@@ -179,7 +179,7 @@ class CacheDecision:
 
 async def judged_cache_lookup(question: str, user_groups: list,
                               *, skip_cache: bool = False, metadata_store=None,
-                              dataset_id=0, allowed_doc_ids=None, mode="full", answer_profile=None, conversation=None,
+                              dataset_ids=None, allowed_doc_ids=None, mode="full", answer_profile=None, conversation=None,
                               typed_question: str | None = None) -> CacheDecision:
     """Return fresh retrieval whenever cache scope or applicability is uncertain."""
     d = CacheDecision()
@@ -190,7 +190,7 @@ async def judged_cache_lookup(question: str, user_groups: list,
     try:
         from src.retrieval.query_scope import resolve_query_scope
         scope = await resolve_query_scope(user_groups, metadata_store,
-            dataset_id=dataset_id, allowed_doc_ids=allowed_doc_ids, mode=mode, answer_profile=answer_profile, question=typed_question or question, conversation=conversation)
+            dataset_ids=dataset_ids, allowed_doc_ids=allowed_doc_ids, mode=mode, answer_profile=answer_profile, question=typed_question or question, conversation=conversation)
         d.scope_revision = scope.revision
         if not scope.doc_ids or scope.warnings or scope.missing_details:
             return d

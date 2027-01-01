@@ -104,7 +104,7 @@ async def run_preview(profile_id: str, request: PreviewRequest):
     # enter the cache/metrics/strategy-learning wrappers or change global settings.
     result = await graph.ainvoke({
         "question": request.question, "original_question": request.question,
-        "user_groups": request.user_groups, "dataset_id": request.dataset_id,
+        "user_groups": request.user_groups, "dataset_ids": [request.dataset_id] if request.dataset_id else None,
         "answer_profile": profile, "preview": True,
         "retrieved_chunks": [], "sql_results": [], "retrieval_attempts": 0,
         "progress": lambda name, detail=None: progress.append(name),

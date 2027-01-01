@@ -503,6 +503,7 @@ def retrieve_quote_support(state, pack, failures):
     from src.api.routes_ingest import get_metadata_store, get_vector_store
     from src.agent.state import chunk_key
 
+    from src.retrieval.query_scope import in_datasets
     groups = state.get("user_groups", [])
     allowed = set(state.get("allowed_doc_ids") or [])
     if not groups or not allowed:
@@ -523,7 +524,7 @@ def retrieve_quote_support(state, pack, failures):
             revision = state.get("edition_decisions", {}).get(doc_id, {}).get("source_revision")
             if (doc is not None and revision and doc.content_hash == revision
                     and ("ALL" in groups or set(doc.acl_groups).intersection(groups))
-                    and (not state.get("dataset_id") or doc.dataset_id == state["dataset_id"])):
+                    and in_datasets(doc, state.get("dataset_ids"))):
                 result.append(doc_id)
         return result
 

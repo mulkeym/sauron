@@ -647,7 +647,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
     user_groups = await store.resolve_play_user_groups(play_user)
 
     # Look up doc_ids for the selected dataset, filtered by user's ACL groups
-    allowed_doc_ids = None
+    allowed_doc_ids, dataset_ids = None, [app_id] if app_id else None
     if app_id:
         docs = await store.list_documents(user_groups)
         allowed_doc_ids = [d.doc_id for d in docs if d.dataset_id == app_id]
@@ -682,7 +682,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
             _skip_cache = skip_cache == "true"
             _playground_jobs[query_id]["step"] = "cache_check"
             from src.retrieval.query_cache import judged_cache_lookup, cache_store
-            _decision = await judged_cache_lookup(question, user_groups, skip_cache=_skip_cache, metadata_store=store, dataset_id=app_id, allowed_doc_ids=allowed_doc_ids, mode=mode, answer_profile=answer_profile)
+            _decision = await judged_cache_lookup(question, user_groups, skip_cache=_skip_cache, metadata_store=store, dataset_ids=dataset_ids, allowed_doc_ids=allowed_doc_ids, mode=mode, answer_profile=answer_profile)
             query_vector = _decision.query_vector
             cached = _decision.cached
             cache_time = _decision.cache_time
@@ -737,7 +737,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                 start_time = time.time()
                 from src.retrieval.query_scope import resolve_query_scope
                 from src.agent.synthesizer import edition_clarification
-                scope = await resolve_query_scope(user_groups, store, dataset_id=app_id,
+                scope = await resolve_query_scope(user_groups, store, dataset_ids=dataset_ids,
                     allowed_doc_ids=allowed_doc_ids, mode=mode, answer_profile=answer_profile, question=question)
                 clarification = edition_clarification({'answer_profile':answer_profile,
                     'revision_missing_details':scope.missing_details, 'warnings':scope.warnings})
@@ -745,7 +745,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                     result = {'context':clarification['answer']}
                 else:
                     result = await query_graph(question, mode="hybrid", user_groups=user_groups,
-                        dataset_id=app_id, allowed_doc_ids=list(scope.doc_ids))
+                        dataset_ids=dataset_ids, allowed_doc_ids=list(scope.doc_ids))
                     if scope.warnings:
                         result['context'] = result.get('context','') + '\n\n' + '\n'.join(scope.warnings)
                 elapsed = round(time.time() - start_time, 1)
@@ -781,7 +781,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                 needs_reretrieval=False, answer="", citations=[], warnings=[],
                 skip_graph=(mode == "vector_only"),
                 answer_profile=answer_profile,
-                dataset_id=app_id or 0,
+                dataset_ids=dataset_ids,
                 **({"allowed_doc_ids": allowed_doc_ids} if allowed_doc_ids is not None else {}),
             )
             # Live classify sub-step reporter -> records onto the job dict, which

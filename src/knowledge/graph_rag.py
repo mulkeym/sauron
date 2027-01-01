@@ -730,10 +730,11 @@ def _get_dataset_allowed_entities(ds_id: int) -> set[str] | None:
     return _files_to_allowed_entities(allowed_files)
 
 
-async def _get_allowed_filenames_for_query(user_groups: list[str] | None, dataset_id: int,
+async def _get_allowed_filenames_for_query(user_groups: list[str] | None, dataset_ids,
                                             allowed_doc_ids=None) -> set[str]:
     """Reject ambiguous filenames until the graph carries immutable source IDs."""
     from src.api.routes_ingest import get_metadata_store
+    from src.retrieval.query_scope import in_datasets
     store = get_metadata_store()
     docs = await store.list_documents()
     off = await store.off_dataset_ids()
@@ -742,7 +743,7 @@ async def _get_allowed_filenames_for_query(user_groups: list[str] | None, datase
     for d in docs:
         permitted = (user_groups is not None and d.dataset_id not in off
             and ("ALL" in user_groups or set(user_groups).intersection(d.acl_groups))
-            and (not dataset_id or d.dataset_id == dataset_id)
+            and in_datasets(d, dataset_ids)
             and (allowed_ids is None or d.doc_id in allowed_ids))
         (allowed_files if permitted else denied_files).add(d.filename)
     return allowed_files - denied_files
@@ -756,13 +757,13 @@ def _file_path_allowed(file_path: str, allowed_files: set[str] | None) -> bool:
 
 
 async def query_graph(question: str, mode: str = "hybrid", user_groups: list[str] | None = None,
-                      dataset_id: int = 0, allowed_doc_ids=None) -> dict:
+                      dataset_ids=None, allowed_doc_ids=None) -> dict:
     """Return source-filtered graph data, without an extra answer-generation pass."""
     empty = {"context": "", "mode": mode}
     if not user_groups or allowed_doc_ids == []:
         return empty
     try:
-        allowed_files = await _get_allowed_filenames_for_query(user_groups, dataset_id, allowed_doc_ids)
+        allowed_files = await _get_allowed_filenames_for_query(user_groups, dataset_ids, allowed_doc_ids)
         if not allowed_files:
             return empty
         rag = await get_lightrag()

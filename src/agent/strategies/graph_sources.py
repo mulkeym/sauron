@@ -5,6 +5,7 @@ import re
 from src.agent.state import chunk_key
 from src.agent.profiles import profile_for_state
 from src.config import settings
+from src.retrieval.query_scope import in_datasets
 
 
 def _tokens(text):
@@ -61,7 +62,7 @@ async def retrieve_graph_sources(state, vector_store, metadata_store):
         matched = [d for name in hint['filenames'] for d in by_name.get(name, [])]
         if (len(matched) != len(hint['filenames']) or any(d.doc_id not in allowed
                 or ('ALL' not in groups and not set(groups).intersection(d.acl_groups))
-                or (state.get('dataset_id') and d.dataset_id != state['dataset_id'])
+                or not in_datasets(d, state.get('dataset_ids'))
                 or (state.get('edition_decisions', {}).get(d.doc_id, {}).get('source_revision')
                     not in (None, '', d.content_hash)) for d in matched)):
             continue

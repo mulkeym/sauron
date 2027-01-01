@@ -141,12 +141,12 @@ async def image_bytes(doc_id, figure_id, groups, metadata_store, variant="previe
     return raw, reference(doc, figure, variant=variant)
 
 
-async def search_chunks(query, groups, vector_store, metadata_store, top_k=5, doc_id=None, kind=None, allowed_doc_ids=None, dataset_id=0):
+async def search_chunks(query, groups, vector_store, metadata_store, top_k=5, doc_id=None, kind=None, allowed_doc_ids=None, dataset_ids=None):
     from src.retrieval.query_scope import resolve_query_scope
     from src.ingestion.embedder import embed_query
     if not 1 <= top_k <= 20:
         raise ValueError("top_k must be between 1 and 20")
-    scope = await resolve_query_scope(groups, metadata_store, dataset_id=dataset_id, allowed_doc_ids=allowed_doc_ids, question=query)
+    scope = await resolve_query_scope(groups, metadata_store, dataset_ids=dataset_ids, allowed_doc_ids=allowed_doc_ids, question=query)
     ids = [d for d in scope.doc_ids if not doc_id or d == doc_id]
     if not ids:
         return []

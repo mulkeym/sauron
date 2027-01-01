@@ -88,7 +88,7 @@ class AgentState(TypedDict, total=False):
     allowed_doc_ids: list[str]  # restrict retrieval to these doc_ids (app filter)
     left_out_doc_ids: list[str]  # files the person can open, but in an edition that answers don't use
     file_listing: dict  # the files to list when a question only asks for that
-    dataset_id: int  # dataset filter for KG queries
+    dataset_ids: list[int] | None  # only documents of these datasets; None means all
     structured_trace: dict  # playground: structured/SQL lookup decision + result
     feedback_boosts: dict[str, float]  # {doc_id: boost} from relevance feedback, passed to final rerank
     strategy_memory: dict  # routing decision from Strategy Memory (F1 observability)
