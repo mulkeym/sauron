@@ -11,10 +11,12 @@ from src.retrieval.models import Citation
 
 
 @pytest_asyncio.fixture
-async def store():
-    s = MetadataStore("sqlite+aiosqlite:///:memory:")
+async def store(tmp_path):
+    """In a file, as on a server. In memory, all sessions share one connection, and the end of one undoes what another hasn't saved yet."""
+    s = MetadataStore(f"sqlite+aiosqlite:///{tmp_path}/m.db")
     await s.init()
-    return s
+    yield s
+    await s.engine.dispose()
 
 
 def cite(name="Routing design.pdf", page=None, page_end=None, doc_id="d1"):

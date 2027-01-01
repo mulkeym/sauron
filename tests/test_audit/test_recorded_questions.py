@@ -21,11 +21,13 @@ QUESTION = "how is the branch router set up?"
 
 
 @pytest_asyncio.fixture
-async def store(monkeypatch):
-    s = MetadataStore("sqlite+aiosqlite:///:memory:")
+async def store(tmp_path, monkeypatch):
+    """In a file, as on a server. In memory, all sessions share one connection, see test_answers.py."""
+    s = MetadataStore(f"sqlite+aiosqlite:///{tmp_path}/m.db")
     await s.init()
     monkeypatch.setattr("src.api.routes_ingest.get_metadata_store", lambda: s)
-    return s
+    yield s
+    await s.engine.dispose()
 
 
 async def last(store):
