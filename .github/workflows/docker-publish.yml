@@ -195,8 +195,8 @@ jobs:
               mkdir -p /tmp/release-tests
               cd /tmp/release-tests
               cp -R /release/tests /release/test_fixtures /release/docs /release/.github .
-              cp /release/Dockerfile /release/.env.example /release/requirements*.txt /release/constraints-security.txt .
-              cp -R /release/docker .
+              cp /release/Dockerfile /release/docker-compose.yml /release/.env.example /release/requirements*.txt /release/constraints-security.txt .
+              cp -R /release/docker /release/charts .
               ln -s /app/scripts scripts
               ln -s /app/src src
               PYTHONPATH=/app:/tmp/release-tests:/test-tools python -m pytest tests -q
