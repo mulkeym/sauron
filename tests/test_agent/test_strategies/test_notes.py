@@ -60,6 +60,46 @@ async def test_no_notes_are_made_if_everything_fits(library):  # noqa: F811
     assert len(facts(pack(result).context)) == 30
 
 
+def summarized(passages, size=2000):
+    """Every stored passage of a file starts with the same summary of the file."""
+    for c in passages:
+        c.text = f"Document: {c.metadata.filename} (type: pdf)\nSummary: {('ABOUT-' + c.metadata.doc_id).ljust(size, '.')}\n\n{c.text}"
+    return passages
+
+
+@pytest.mark.asyncio
+async def test_the_summary_every_passage_repeats_does_not_count_as_text_to_read(library):  # noqa: F811
+    library.passages = summarized(document("north", 50) + document("south", 10))
+    result = await library.run()  # 180,000 characters as stored, 60,000 of their own
+    assert notes_of(result) == {}
+    evidence = pack(result)
+    assert len(facts(evidence.context)) == 60 and evidence.warnings == []
+    assert [evidence.model_context.count(f"ABOUT-{name}") for name in ("north", "south")] == [1, 1]
+    assert len(evidence.context) < 75_000
+
+
+@pytest.mark.asyncio
+async def test_a_source_keeps_the_text_it_was_stored_with(library):  # noqa: F811
+    library.passages = summarized(document("north", 3))
+    evidence = pack(await library.run())
+    assert [c.snippet for c in evidence.citations] == [c.text for c in library.passages]
+
+
+def only(passages, room, monkeypatch):
+    monkeypatch.setattr(settings, "llm_max_context", room)
+    return pack({"retrieved_chunks": passages, "technical_context_keys": [repr(chunk_key(c)) for c in passages]})
+
+
+def test_the_summary_comes_with_the_first_passage_that_fits(library, monkeypatch):  # noqa: F811
+    evidence = only(summarized([*document("north", 1, 5_000), passage("north", 1, "FACT-north-001 ", 500)], 600), 2_500, monkeypatch)
+    assert facts(evidence.context) == {"FACT-north-001"} and evidence.context.count("ABOUT-north") == 1
+
+
+def test_a_passage_is_never_left_out_to_make_room_for_the_summary(library, monkeypatch):  # noqa: F811
+    evidence = only(summarized(document("north", 1), 2_000), 2_500, monkeypatch)
+    assert facts(evidence.context) == {"FACT-north-000"} and "ABOUT-north" not in evidence.context and evidence.warnings == []
+
+
 @pytest.mark.asyncio
 async def test_the_notes_cover_every_useful_passage_file_by_file(reading):
     reading.passages = document("north", 60) + document("south", 20)

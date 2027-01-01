@@ -1,4 +1,5 @@
 from __future__ import annotations
+import asyncio
 from dataclasses import dataclass, field
 from langgraph.graph import StateGraph, END
 from src.agent.state import AgentState, QueryType, accumulate, chunk_key
@@ -176,27 +177,38 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
         else:
             retry_state = state
 
-        if query_type in (QueryType.PROCEDURE, QueryType.TROUBLESHOOTING):
-            from src.agent.strategies.technical import retrieve_technical
-            result = await retrieve_technical(retry_state, vector_store, str(query_type))
-        elif query_type == QueryType.ANALYTICAL:
-            result = await retrieve_analytical(retry_state, vector_store=vector_store, schema_registry=schema_registry)
-        elif query_type == QueryType.METADATA:
-            from src.agent.strategies.metadata_catalog import retrieve_metadata_catalog
-            result = await retrieve_metadata_catalog(retry_state, metadata_store=metadata_store)
-        elif query_type == QueryType.CROSS_REFERENCE:
-            result = await retrieve_cross_reference(retry_state, vector_store=vector_store, schema_registry=schema_registry)
-        else:
-            result = await _search_text_and_tables(retry_state, vector_store, schema_registry)
+        sub_tasks = state.get("sub_tasks", [])
+        unique_tasks = [t for t in sub_tasks if t != state["question"]] if sub_tasks else []
+
+        # Tables are stored apart from the page text. They are searched meanwhile.
+        from src.agent.strategies.technical import retrieval_question
+        from src.retrieval import stored_tables
+        looking = None if query_type == QueryType.METADATA else asyncio.create_task(stored_tables.find_tables(
+            [retrieval_question(retry_state), *unique_tasks], state, vector_store, schema_registry))
+        try:
+            if query_type in (QueryType.PROCEDURE, QueryType.TROUBLESHOOTING):
+                from src.agent.strategies.technical import retrieve_technical
+                result = await retrieve_technical(retry_state, vector_store, str(query_type))
+            elif query_type == QueryType.ANALYTICAL:
+                result = await retrieve_analytical(retry_state, vector_store=vector_store, schema_registry=schema_registry)
+            elif query_type == QueryType.METADATA:
+                from src.agent.strategies.metadata_catalog import retrieve_metadata_catalog
+                result = await retrieve_metadata_catalog(retry_state, metadata_store=metadata_store)
+            elif query_type == QueryType.CROSS_REFERENCE:
+                result = await retrieve_cross_reference(retry_state, vector_store=vector_store, schema_registry=schema_registry)
+            else:
+                result = await _search_text_and_tables(retry_state, vector_store, schema_registry)
+            tables = await looking if looking else None
+        except BaseException:
+            if looking:
+                looking.cancel()
+            raise
 
         # Sub-task decomposition: run additional searches for each sub-task IN PARALLEL.
         # Skipped if the documents were searched, which covers the sub-tasks, and for METADATA: catalog
         # answers come entirely from the catalog SQL, so content vector chunks would only add noise/citations.
-        sub_tasks = state.get("sub_tasks", [])
-        unique_tasks = [t for t in sub_tasks if t != state["question"]] if sub_tasks else []
         if unique_tasks and query_type != QueryType.METADATA and "search" not in result:
             from src.ingestion.embedder import embed_texts
-            import asyncio
 
             # Embed all sub-tasks in one batch (thread-safe, no concurrent model access)
             task_vectors = await asyncio.to_thread(embed_texts, unique_tasks, "query")
@@ -229,11 +241,7 @@ def create_agent_graph(vector_store: VectorStore, schema_registry: SchemaRegistr
             if added:
                 retrieve_logger.info(f"Sub-task decomposition added {added} chunks from {len(unique_tasks)} sub-tasks (parallel)")
 
-        # Tables are stored apart from the page text, which is all that was searched so far.
-        if query_type != QueryType.METADATA:
-            from src.agent.strategies.technical import retrieval_question
-            from src.retrieval.stored_tables import add_stored_tables
-            await add_stored_tables(result, [retrieval_question(retry_state), *unique_tasks], state, vector_store, schema_registry)
+        stored_tables.add_stored_tables(result, tables)
 
         # On retry, merge new chunks with existing (don't lose previous results)
         if attempts > 0:

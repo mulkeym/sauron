@@ -1,5 +1,7 @@
 """What a search passes on to the answer, and what it says about itself: the whole way, with stand-ins for models."""
+import asyncio
 import re
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -10,7 +12,7 @@ from src.agent.search_record import NAMES_IN_NOTICE, notices, record, summarized
 from src.agent.state import QueryType, chunk_key
 from src.audit import answers
 from src.config import settings
-from src.generation.llm_client import LLMError
+from src.generation.llm_client import LLMConnectionError, LLMError
 from src.retrieval.models import ChunkMetadata
 from src.retrieval.query_scope import QueryScope
 from src.retrieval.vector_store import VectorStore
@@ -34,7 +36,7 @@ def ask(library, monkeypatch):  # noqa: F811
     monkeypatch.setattr("src.figures.service.image_policy", lambda *a: False)
     monkeypatch.setattr("src.agent.strategies.graph_sources.retrieve_graph_sources", AsyncMock(return_value={}))
     monkeypatch.setattr(agent_graph, "structured_enabled", lambda state: False)
-    monkeypatch.setattr("src.retrieval.stored_tables.add_stored_tables", AsyncMock())
+    monkeypatch.setattr("src.retrieval.stored_tables.find_tables", AsyncMock(return_value=None))
     monkeypatch.setattr("src.knowledge.graph_rag.is_graph_populated", AsyncMock(return_value=True))
     monkeypatch.setattr("src.knowledge.graph_rag.query_graph", AsyncMock(side_effect=lambda *a, **k: {"context": library.graph}))
 
@@ -115,9 +117,46 @@ async def test_a_stored_table_that_fits_the_question_leads(monkeypatch):
     monkeypatch.setattr(stored_tables, "_matching_rows", AsyncMock(return_value=[row]))
     monkeypatch.setattr(stored_tables, "_tables_of", lambda *a: [table])
     result = {"retrieved_chunks": document("north", 2)}
-    await stored_tables.add_stored_tables(result, [QUESTION], {}, None, None)
+    stored_tables.add_stored_tables(result, await stored_tables.find_tables([QUESTION], {}, None, None))
     [kept] = [c for c in result["retrieved_chunks"] if c.original]
     assert repr(chunk_key(kept)) in result["technical_context_keys"]
+
+
+@pytest.mark.asyncio
+async def test_tables_are_searched_while_the_model_checks_passages(library, ask, monkeypatch):  # noqa: F811
+    searching, seen = threading.Event(), []
+
+    async def find(questions, *a):
+        seen.append(questions)
+        searching.set()
+    monkeypatch.setattr("src.retrieval.stored_tables.find_tables", find)
+    library.tasks = [QUESTION, "how fast are the uplinks"]
+    library.passages = document("north", 3)
+    library.reply = lambda prompt: "1, 2, 3" if searching.wait(5) else "NONE"
+    prompts, _ = await ask()
+    assert len(facts(prompts["user"])) == 3 and seen == [[QUESTION, "how fast are the uplinks"]]
+    assert "Search record: 1 file searched. 3 passages" in prompts["user"]
+
+
+@pytest.mark.asyncio
+async def test_no_table_search_goes_on_after_the_question_failed(library, ask, monkeypatch):  # noqa: F811
+    ended = []
+
+    async def find(*a):
+        try:
+            await asyncio.sleep(60)
+        finally:
+            ended.append(True)
+    monkeypatch.setattr("src.retrieval.stored_tables.find_tables", find)
+    library.passages = document("north", 3)
+
+    def gone(prompt):
+        raise LLMConnectionError("no model")
+    library.reply = gone
+    with pytest.raises(LLMConnectionError):
+        await asyncio.wait_for(ask(), 10)
+    await asyncio.sleep(0)
+    assert ended == [True]
 
 
 def test_a_question_that_mentions_a_diagram_keeps_every_document(monkeypatch):

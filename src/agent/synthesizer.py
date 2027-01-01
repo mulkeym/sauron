@@ -764,7 +764,7 @@ def native_figure_passages(chunks, *, complete=False):
 def build_evidence_pack(state: AgentState) -> EvidencePack:
     """Pack exact source passages and construct their citations in one pass."""
     from src.config import settings
-    from src.agent.quote_support import edition_note
+    from src.agent.quote_support import edition_note, primary_text
     from src.agent.search_record import record, summarized
     from src.agent.state import chunk_key
     synthetic = {"map-reduce", "knowledge-graph", "metadata-context"}
@@ -843,6 +843,7 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
     urls = _source_urls({c.metadata.doc_id for c in chunks if c.metadata.doc_id not in synthetic})
     seen_native = set()
     packed_keys = set()
+    about = set()  # the summaries of files that are in
 
     def excerpt(c):
         """Says that a passage is part of a file, so its edges are not taken for the file's."""
@@ -880,7 +881,12 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             # Originals are packed first, so a reference to one that didn't fit goes.
             packed = {cited.evidence_id for cited in pack.citations}
             evidence_text = re.sub(r" ?\[(E[0-9a-f]{12})\]", lambda ref: ref.group() if ref[1] in packed else "", evidence_text)
-        part = label + "\n" + evidence_text
+        # Every stored passage starts with the summary of its file. Once is enough, and only if there is room.
+        own_text = primary_text(evidence_text)
+        summary = (m.doc_id, evidence_text[:len(evidence_text) - len(own_text)])
+        room = budget - kept_free - (0 if m.doc_id == "map-reduce" else reserved) - used - (2 if parts else 0)
+        told = summary in about or len(label) + 1 + len(evidence_text) > room
+        part = label + "\n" + (own_text if told else evidence_text)
         required = len(part) + (2 if parts else 0)
         if kind == "derived" and (derived_used + required > derived_budget
                 or (technical and original_chars and m.content_type != "figure")):
@@ -901,6 +907,8 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             continue
         parts.append(part)
         packed_keys.add(repr(chunk_key(c)))
+        if not told:
+            about.add(summary)
         if native_text is not None:
             seen_native.add(figure_key)
         used += required

@@ -220,6 +220,7 @@ async def retrieve(state: AgentState, vector_store, *, may_summarize: bool = Tru
 
     Instructions and commands have to come from the documents word for word, so no notes are made for them."""
     from src.agent.profiles import retrieval_limit
+    from src.agent.quote_support import primary_text
     from src.agent.strategies.notes import make_notes
     from src.agent.strategies.technical import retrieval_question, retrieval_subject
     from src.retrieval.dates import documents_of_date
@@ -236,7 +237,7 @@ async def retrieve(state: AgentState, vector_store, *, may_summarize: bool = Tru
                        [retrieval_subject(part) for part in state.get("sub_tasks") or [] if part != state["question"]])
 
     notes, warnings, useful = [], [], found.useful
-    if may_summarize and not found.stopped and sum(len(c.text) for c in useful) > NOTES_FROM * settings.llm_max_context:
+    if may_summarize and not found.stopped and sum(len(primary_text(c.text)) for c in useful) > NOTES_FROM * settings.llm_max_context:
         notes, useful, warnings = await make_notes(question, useful, until, activity)
     answers.step("searching")
     # A few of the best others come along, in case the model was wrong about them. More would only distract.
