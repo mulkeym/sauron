@@ -358,6 +358,8 @@ class Settings(BaseSettings):
                 network = ipaddress.ip_network(text, strict=False)
             except ValueError:
                 raise ValueError(f"{text} is not an IP address or a network") from None
+            if network.prefixlen == 0:
+                raise ValueError(f"{text} is every address there is. Name only your own proxies")
             found.append(str(network.network_address) if network.num_addresses == 1 else str(network))
         return ", ".join(found)
 

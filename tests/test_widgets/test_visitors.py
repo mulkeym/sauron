@@ -85,3 +85,17 @@ async def test_a_tab_and_its_address_are_a_person(desk):
     assert (await ask(desk, client=other, tab="a" * 20)).status_code == 200
     assert (await ask(desk, client=other, tab="x" * 5000)).status_code == 200
     assert (await ask(desk, client=other, tab="c" * 20)).json()["text"] == "People have asked as many questions here as one day allows."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("said", ["*", "192.0.2.1, 0.0.0.0/0"])
+async def test_a_server_that_believes_every_proxy_knows_no_addresses(desk, monkeypatch, said):
+    """Uvicorn then takes whatever the visitor writes into the header, and Sauron can't tell any more."""
+    widget = await desk.widget(who="anyone", datasets=[desk.products.id], networks="10.20.0.0/16")
+    forged = desk.browser("10.20.0.5", **{"X-Forwarded-For": "10.20.0.5"})
+    assert (await forged.get(f"{widget.slug}/look")).status_code == 200
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", said)
+    assert (await forged.get(f"{widget.slug}/look")).status_code == 403
+    assert (await desk.browser("10.20.0.5").get(f"{widget.slug}/look")).status_code == 200, "Without the header it is the real one"
+    from src.widgets import address
+    assert (await forged.get("check", params={"key": address.new_check()})).json() == {"sauron": True, "you": "", "proxy": "", "believes_all": True}

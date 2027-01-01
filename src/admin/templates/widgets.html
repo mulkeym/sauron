@@ -29,6 +29,7 @@
 </form></section>
 <template id="check-good"><p class="st ok">{{ ui.icon("ok") }}<span data-text></span></p></template>
 <template id="check-proxy"><p class="note">You came through a proxy at <b data-proxy></b> that Sauron doesn't know. For widgets that open only from certain networks, every visitor would seem to come from there. If the proxy is yours, add it to <a href="/admin/settings/advanced#trusted_proxies">Proxies in front of Sauron</a>.</p></template>
+<template id="check-believes"><p class="note">Sauron was started with <code>FORWARDED_ALLOW_IPS</code> set to everybody, so visitors can claim any address. Widgets that open only from certain networks stay closed for everyone who comes through a proxy. Set it to the address of your proxy instead.</p></template>
 <template id="check-bad"><p class="note bad" data-text></p></template>
 <script src="/admin/static/widgets.js" defer></script>
 {% endblock %}

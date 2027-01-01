@@ -237,13 +237,13 @@ async def test_only_the_control_panel_learns_what_sauron_sees(desk, monkeypatch)
         assert (await desk.client.get("check", params={"key": key})).status_code == 404
     key = address.new_check()
     came = await desk.client.get("check", params={"key": key}, headers={"Origin": "http://panel.example.org"})
-    assert came.json() == {"sauron": True, "you": "192.0.2.50", "proxy": ""} and came.headers["access-control-allow-origin"] == "*"
+    assert came.json() == {"sauron": True, "you": "192.0.2.50", "proxy": "", "believes_all": False} and came.headers["access-control-allow-origin"] == "*"
     behind = {"X-Forwarded-For": "203.0.113.9"}
-    assert (await desk.client.get("check", params={"key": key}, headers=behind)).json() == {"sauron": True, "you": "192.0.2.50", "proxy": "192.0.2.50"}
+    assert (await desk.client.get("check", params={"key": key}, headers=behind)).json() == {"sauron": True, "you": "192.0.2.50", "proxy": "192.0.2.50", "believes_all": False}
     already = {"X-Forwarded-For": "192.0.2.50"}  # Uvicorn has put the visitor in the place of a proxy on this computer
-    assert (await desk.client.get("check", params={"key": key}, headers=already)).json() == {"sauron": True, "you": "192.0.2.50", "proxy": ""}
+    assert (await desk.client.get("check", params={"key": key}, headers=already)).json() == {"sauron": True, "you": "192.0.2.50", "proxy": "", "believes_all": False}
     monkeypatch.setattr(settings, "trusted_proxies", "192.0.2.0/24")
-    assert (await desk.client.get("check", params={"key": key}, headers=behind)).json() == {"sauron": True, "you": "203.0.113.9", "proxy": ""}
+    assert (await desk.client.get("check", params={"key": key}, headers=behind)).json() == {"sauron": True, "you": "203.0.113.9", "proxy": "", "believes_all": False}
 
 
 async def test_security_filters_let_every_request_through(desk):

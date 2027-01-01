@@ -129,7 +129,7 @@ async def test_checking_an_address(panel, monkeypatch):
     await expect(page.get_by_text("This address isn't encrypted (http).")).to_be_hidden()
 
 
-async def test_a_proxy_that_sauron_does_not_know_is_named(panel):
+async def test_a_proxy_that_sauron_does_not_know_is_named(panel, monkeypatch):
     page = await panel.open()
 
     async def through_a_proxy(route):
@@ -141,6 +141,10 @@ async def test_a_proxy_that_sauron_does_not_know_is_named(panel):
     await page.get_by_role("button", name="Check").click()
     await expect(page.get_by_text("sees you at 203.0.113.9")).to_be_visible()
     await expect(page.get_by_text("You came through a proxy")).to_have_count(0)
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
+    await page.get_by_role("button", name="Check").click()
+    await expect(page.get_by_text("so visitors can claim any address.")).to_be_visible()
+    await expect(page.get_by_text("sees you at")).to_have_count(0)
 
 
 async def test_code_for_websites_and_for_sharepoint(panel):

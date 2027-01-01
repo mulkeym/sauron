@@ -147,4 +147,4 @@ async def check(request: Request, key: str = ""):
     """For the button "Check" in the control panel: whether its browser reaches this Sauron here, and whom Sauron takes it for."""
     if not address.checks(key):
         raise HTTPException(404)
-    return JSONResponse({"sauron": True, "you": visitors.address_of(request), "proxy": visitors.unlisted_proxy(request)}, headers=ANY_SITE)
+    return JSONResponse({"sauron": True, "you": visitors.address_of(request), "proxy": visitors.unlisted_proxy(request), "believes_all": visitors.believes_all()}, headers=ANY_SITE)

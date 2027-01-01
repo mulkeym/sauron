@@ -5,6 +5,7 @@ Anybody can write one into a header. Sauron believes it only from proxies that t
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 
 from src.config import settings
@@ -32,8 +33,16 @@ def _trusted() -> list[str]:
     return settings.trusted_proxies.replace(",", " ").split()
 
 
+def believes_all() -> bool:
+    """Whether uvicorn was told to believe everybody. Visitors then choose their own address, and Sauron can't tell any more."""
+    told = [one.strip() for one in os.environ.get("FORWARDED_ALLOW_IPS", "").split(",")]
+    return told == ["*"] or any(one.endswith("/0") for one in told)
+
+
 def _peer(request) -> str:
     """Whoever is connected to Sauron: the visitor, or the last proxy on the way."""
+    if believes_all() and "x-forwarded-for" in request.headers:
+        return ""
     found = _ip(request.client.host) if request.client else None
     return str(found or "")
 

@@ -25,6 +25,7 @@
         if (said?.sauron) {
           say('good', {text: `Sauron answers at ${here}${said.you ? `, and sees you at ${said.you}` : ''}`});
           if (said.proxy) say('proxy', {proxy: said.proxy});
+          if (said.believes_all) say('believes', {});
         } else if (location.protocol === 'https:' && here.startsWith('http://')) say('bad', {text: `Your browser doesn't let this page ask an address without encryption. Open ${here}/widgets/chat.js in a new tab instead. You should see a script.`});
         // Whether anything is there can be told apart even if it doesn't want to be asked.
         else if (await fetch(asked, {...options, mode: 'no-cors', signal: AbortSignal.timeout(10000)}).then(() => true, () => false)) say('bad', {text: `Something answers at ${here}, but it doesn't pass on /widgets to this Sauron.`});

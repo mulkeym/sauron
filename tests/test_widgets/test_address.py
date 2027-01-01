@@ -56,6 +56,9 @@ def test_trusted_proxies_are_addresses_and_networks():
     assert Settings(trusted_proxies="10.2.3.4/16").trusted_proxies == "10.2.0.0/16"
     with pytest.raises(ValueError, match="proxy.example.org"):
         Settings(trusted_proxies="10.1.0.1, proxy.example.org")
+    for everybody in ("0.0.0.0/0", "::/0"):  # Then visitors could claim any address.
+        with pytest.raises(ValueError, match="every address there is"):
+            Settings(trusted_proxies=f"10.1.0.1, {everybody}")
 
 
 def test_the_limits_can_be_changed():
