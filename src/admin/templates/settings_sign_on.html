@@ -14,14 +14,14 @@
 {% if services %}{{ said("services") }}
   <div class="scroll"><table><thead><tr><th>Service</th><th>Address</th><th class="num">Groups mapped</th><th>Last sign-in</th><th>State</th><th><span class="hide">Actions</span></th></tr></thead><tbody>
   {% for row in services %}{% set s = row.service %}{% set at = page ~ "/" ~ s.id %}
-    <tr{% if s.state != "on" %} class="idle"{% endif %}><td class="t">{{ s.name }}</td><td>{{ row.host }}</td><td class="num">{{ row.mapped }} of {{ row.groups }}</td><td>{{ ui.when(s.last_sign_in_at) if s.last_sign_in_at else "None yet" }}</td>
+    <tr{% if s.state != "on" %} class="idle"{% endif %}><td class="t">{{ s.name }}{% if row.given %}<small class="sub">Set up by variables</small>{% endif %}</td><td>{{ row.host }}</td><td class="num">{{ row.mapped }} of {{ row.groups }}</td><td>{{ ui.when(s.last_sign_in_at) if s.last_sign_in_at else "None yet" }}</td>
       <td>{% if s.state == "new" %}{{ ui.badge(false, no="Being set up") }}{% else %}{{ ui.badge(s.state == "on") }}{% endif %}{% if s.connection and s.draft %}<small class="sub">A change waits</small>{% endif %}</td>
       <td class="num"><div class="acts end">
         {% if s.state == "new" %}<a class="btn small" href="{{ at }}/{{ row.step }}">Continue</a>
         {% elif s.draft %}<a class="btn small" href="{{ at }}/{{ row.step }}">Continue the change</a>{{ act(s.id ~ "/discard", "Discard it") }}
         {% else %}{% if s.state == "off" %}<a class="btn small" href="{{ at }}/switch">Switch on</a>{% else %}<a class="btn small" href="{{ at }}/map">Groups</a>{% endif %}<a class="btn small" href="{{ at }}/connect">Change</a>{% endif %}
         {% if s.state == "on" %}{{ act(s.id ~ "/off", "Switch off", "Switch off signing in with " ~ s.name ~ "? Everybody who came with it is signed out" ~ (", you too" if request.state.person.service_id == s.id else "") ~ ". The groups stay mapped." ~ (" Until it is on again, nobody can ask with it in Open WebUI." if settings.require_own_sign_in else ""), "Switch off") }}
-        {% else %}{{ act(s.id ~ "/remove", "Remove", "Remove " ~ s.name ~ " with everything that was set up for it, also what its groups give? This can't be undone.", "Remove", " bad") }}{% endif %}</div></td></tr>
+        {% elif not row.given %}{{ act(s.id ~ "/remove", "Remove", "Remove " ~ s.name ~ " with everything that was set up for it, also what its groups give? This can't be undone.", "Remove", " bad") }}{% endif %}</div></td></tr>
   {% endfor %}</tbody></table></div>
   {% for row in services if row.trouble %}<div class="note"><strong>The last problem with {{ row.service.name }}, {{ ui.when(row.trouble[0], "lower") }}</strong>{{ row.trouble[1] }} {{ row.trouble[1].fix }}</div>{% endfor %}
 {% else %}<p>Any service that speaks OpenID Connect will do, such as Keycloak, PingFederate, Microsoft Entra ID or Okta. Setting it up takes four steps, and nothing changes for anybody until the last one.</p>

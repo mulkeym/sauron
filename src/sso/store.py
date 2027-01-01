@@ -12,6 +12,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from src.db.models import AccessEvent, CompanyGroup, QuestionPerson, SignedIn, SignInBegun, SignInService
+from src.sso import environment
 from src.sso.groups import EVERYONE, short
 from src.sso.oidc import Connection
 
@@ -66,7 +67,13 @@ def _connection(saved: dict | None) -> Connection | None:
     if saved is None:
         return None
     known = {f.name for f in fields(Connection)}
-    return Connection(**{k: tuple(v) if k == "programs" else v for k, v in saved.items() if k in known})
+    values = {k: tuple(v) if k == "programs" else v for k, v in saved.items() if k in known}
+    return Connection(**values | ({"secret": environment.secret()} if values.get("secret", "") is None else {}))
+
+
+def _saved(connection: Connection) -> dict:
+    """A secret that comes from a variable stays there. Nothing in its place says so."""
+    return asdict(connection) | ({"secret": None} if connection.secret and connection.secret == environment.secret() else {})
 
 
 def _service(row: SignInService) -> Service:
@@ -105,7 +112,7 @@ async def change_service(store, service_id: int, **values) -> Service | None:
         if row is None:
             return None
         for name, value in values.items():
-            setattr(row, name, asdict(value) if isinstance(value, Connection) else value)
+            setattr(row, name, _saved(value) if isinstance(value, Connection) else value)
         await db.commit()
         return _service(row)
 

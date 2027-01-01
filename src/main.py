@@ -80,6 +80,8 @@ async def lifespan(app: FastAPI):
     await store.init()
     from src.auth.emergency import first_password
     first_password(store)
+    from src.sso import environment
+    await environment.apply(store)
     await store.interrupt_uploads()
     from src.figures.storage import FigureStore
     await FigureStore().reconcile(store)

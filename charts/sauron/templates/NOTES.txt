@@ -32,5 +32,6 @@ IMPORTANT (air-gapped / Harbor):
   2. Set image.registry / image.repository / image.tag (or digest).
   3. Configure imagePullSecrets (or imagePullSecretsCreate) for Harbor auth.
   4. Point config.vllmBaseUrl at your internal OpenAI-compatible LLM endpoint.
-  5. Rotate secrets.jwtSecretKey, secrets.apiKeys, and secrets.adminPassword.
+  5. Rotate secrets.jwtSecretKey, and secrets.apiKeys. Without secrets.adminPassword, a new installation
+     makes a password and writes it to its log once.
   6. Set secrets.mcpOpenwebuiJwtSecret to OpenWebUI's FORWARD_USER_INFO_HEADER_JWT_SECRET.

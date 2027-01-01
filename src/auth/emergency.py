@@ -91,7 +91,7 @@ def first_password(store) -> str | None:
     values = prepare_update({"admin_password": secrets.token_urlsafe(15)})
     persist_settings(values)
     apply_live(values)
-    logger.warning("This is a new installation. Sign in to the control panel as %s with the password %s and change it under Settings, Security. "
+    logger.warning("This is a new installation. Sign in to the control panel as %s with the password %s and change it under Settings, Single sign-on. "
                    "It isn't shown again.", settings.admin_username, settings.admin_password)
     return settings.admin_password
 

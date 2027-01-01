@@ -20,6 +20,8 @@ from urllib.parse import quote_plus, urlencode, urlsplit
 
 import httpx
 import jwt
+from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding
 
 ALGORITHMS = {"RS256": "RSA", "RS384": "RSA", "RS512": "RSA", "PS256": "RSA", "PS384": "RSA", "PS512": "RSA",
               "ES256": "EC", "ES384": "EC", "ES512": "EC", "EdDSA": "OKP"}
@@ -181,6 +183,29 @@ def address_of(typed: str) -> str:
     if wrong:
         raise Problem("This can't be used as an address." if text else "The address of the service is missing.", fix)
     return text
+
+
+SCOPE = set(range(0x21, 0x7F)) - {ord('"'), ord("\\")}
+
+
+def scopes_of(typed: str) -> str:
+    scopes = typed.split()
+    if "openid" not in scopes or any(ord(letter) not in SCOPE for scope in scopes for letter in scope):
+        raise Problem("One of the scopes has to be openid. Put a space between them.")
+    return " ".join(scopes)
+
+
+def certificate_of(content: bytes) -> str:
+    """The certificates in a file, without anything else that it may hold."""
+    if b"PRIVATE KEY" in content:
+        raise Problem("This file holds a private key, which nobody else should have. Sauron didn't keep it.", "Choose the file with only the certificate.")
+    try:
+        if len(content) > 1_000_000:
+            raise ValueError
+        found = x509.load_pem_x509_certificates(content) if b"-----BEGIN" in content else [x509.load_der_x509_certificate(content)]
+        return "".join(c.public_bytes(Encoding.PEM).decode() for c in found)
+    except ValueError:
+        raise Problem("There is no certificate in this file.", "It often ends in .pem, .crt or .cer.") from None
 
 
 def _place(document: dict, name: str, encrypted: bool, needed: bool) -> str:

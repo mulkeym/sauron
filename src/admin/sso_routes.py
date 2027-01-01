@@ -21,7 +21,7 @@ from src.admin import sign_in_routes
 from src.auth.emergency import built_in_password
 from src.config import Settings, settings
 from src.documents_page import links
-from src.sso import oidc, sign_in, store as sso
+from src.sso import environment, oidc, sign_in, store as sso
 from src.sso.groups import EVERYONE, fields_of, groups_in, is_id, short, suggestion
 from src.sso.oidc import Connection, Problem
 
@@ -29,7 +29,6 @@ router = APIRouter()
 PAGE, API = "/admin/settings/sign-on", "/admin/api/sign-on"
 STEPS = {"connect": "Connect", "try": "Try it", "map": "Map groups", "switch": "Switch on"}
 TYPED = ("address", "client_id", "name", "scopes", "panel_address", "help")
-SCOPE = set(range(0x21, 0x7F)) - {ord('"'), ord("\\")}
 
 
 class Wrong(ValueError):
@@ -122,7 +121,7 @@ async def context(store, request: Request, typed: dict | None = None, problem: W
         groups.setdefault(group.service_id, []).append(group)
     listed = [{"service": s, "host": urlsplit(s.current.address).netloc if s.current else "", "groups": sum(not g.ignored for g in groups.get(s.id, [])),
                "mapped": sum(bool(g.gives or g.panel) for g in groups.get(s.id, [])), "step": "switch" if s.current and _tried_out(s) and _mine(request, s) is not None else
-               "map" if _tried_out(s) else "try" if s.current else "connect", "trouble": sign_in.troubles.get(s.id)} for s in services]
+               "map" if _tried_out(s) else "try" if s.current else "connect", "trouble": sign_in.troubles.get(s.id), "given": _given(s)} for s in services]
     just = request.query_params.get("on", "")
     return {"active": "sign-on", "page": PAGE, "api": API, "services": listed, "on": any(s.state == "on" for s in services),
             "asking": await _asking(store, services),
@@ -198,6 +197,11 @@ async def _still_a_way_in(store, without: int) -> bool:
     return settings.emergency_account or any(s.id != without for s in await sso.services(store, "on"))
 
 
+def _given(service: sso.Service) -> bool:
+    """Whether the next start would bring it back."""
+    return service.environment is not None and environment.given()
+
+
 LOCKED = Wrong("This is the only way to sign in, so nobody could open the control panel any more. Switch the emergency account on first.", "services")
 
 
@@ -217,6 +221,9 @@ async def switch_off(request: Request, service_id: int):
 async def remove(request: Request, service_id: int):
     store, service = _store(), await sso.service(_store(), service_id)
     if service:
+        if _given(service):
+            return await _again(request, Wrong("This service is set up by variables such as SSO_ADDRESS, and would be back at the next start. "
+                                               "Take them out of the installation first. Until then it can stay switched off.", "services"))
         if service.state == "on" and not await _still_a_way_in(store, service_id):
             return await _again(request, LOCKED)
         await sso.remove_service(store, service_id)
@@ -285,16 +292,10 @@ def _certificates(pem: str) -> list[dict]:
 
 
 async def _certificate(file) -> str:
-    content = await file.read(1_000_001)
-    if b"PRIVATE KEY" in content:
-        raise Wrong("This file holds a private key, which nobody else should have. Sauron didn't keep it. Choose the file with only the certificate.", "certificate")
     try:
-        if len(content) > 1_000_000:
-            raise ValueError
-        found = x509.load_pem_x509_certificates(content) if b"-----BEGIN" in content else [x509.load_der_x509_certificate(content)]
-        return "".join(c.public_bytes(Encoding.PEM).decode() for c in found)
-    except ValueError:
-        raise Wrong("There is no certificate in this file. It often ends in .pem, .crt or .cer.", "certificate") from None
+        return oidc.certificate_of(await file.read(1_000_001))
+    except Problem as problem:
+        raise Wrong(f"{problem} {problem.fix}", "certificate") from None
 
 
 def _panel_address(typed: str) -> str:
@@ -325,9 +326,10 @@ async def _read(form, typed: dict, service: sso.Service | None) -> Connection:
         raise Wrong("Enter a name for the button, such as Keycloak or your company's name.", "name")
     if any(s.name.casefold() == typed["name"].casefold() and (service is None or s.id != service.id) for s in await sso.services(_store())):
         raise Wrong("There already is a service with this name, and people couldn't tell them apart.", "name")
-    scopes = typed["scopes"].split() if "scopes" in form else before.scopes.split()
-    if "openid" not in scopes or any(ord(letter) not in SCOPE for scope in scopes for letter in scope):
-        raise Wrong("One of the scopes has to be openid. Put a space between them.", "scopes")
+    try:
+        scopes = oidc.scopes_of(typed["scopes"] if "scopes" in form else before.scopes)
+    except Problem as problem:
+        raise Wrong(str(problem), "scopes") from None
     certificate, file = "" if form.get("clear_certificate") else before.certificate, form.get("certificate")
     if getattr(file, "filename", ""):
         certificate = await _certificate(file)
@@ -336,7 +338,7 @@ async def _read(form, typed: dict, service: sso.Service | None) -> Connection:
         secret, used = before.secret, service and service.connection
         if secret and used and secret == used.secret and urlsplit(address).netloc != urlsplit(used.address).netloc:
             raise Wrong(f"Enter the secret for the new address. Sauron only sends the saved one to {urlsplit(used.address).netloc}.", "secret")
-    return replace(before, address=address, client_id=typed["client_id"], secret=secret, certificate=certificate, scopes=" ".join(scopes))
+    return replace(before, address=address, client_id=typed["client_id"], secret=secret, certificate=certificate, scopes=scopes)
 
 
 def _kind(address: str) -> str:

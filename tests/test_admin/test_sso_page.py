@@ -141,3 +141,20 @@ async def test_trouble_is_kept_with_its_time(desk):  # noqa: F811
     sign_in._trouble(service, Problem("Made-up trouble.", "Do this."))
     text = words(await desk.page())
     assert "Made-up trouble. Do this." in text
+
+
+async def test_a_service_from_variables_comes_back_so_it_cant_be_removed(desk, monkeypatch):  # noqa: F811
+    from src.sso import environment
+    service = await switched_on(desk)
+    await sso.change_service(desk.store, service.id, environment={"name": "Keycloak"}, state="off")
+    monkeypatch.setenv("SSO_ADDRESS", ADDRESS)
+    environment.forget()
+    page = await desk.page()
+    assert "Set up by variables" in words(page) and f'action="{API}/{service.id}/remove"' not in page
+    reply = await desk.post(f"/{service.id}/remove")
+    assert reply.status_code == 422 and "SSO_ADDRESS" in words(reply.text) and await sso.service(desk.store, service.id)
+    monkeypatch.delenv("SSO_ADDRESS")
+    environment.forget()
+    assert f'action="{API}/{service.id}/remove"' in await desk.page()
+    await desk.post(f"/{service.id}/remove")
+    assert await sso.service(desk.store, service.id) is None

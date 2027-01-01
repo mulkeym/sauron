@@ -198,10 +198,13 @@ secrets:
   jwtSecretKey: "change-me-in-production"
   apiKeys: "" # Set a unique bootstrap key or create keys through the admin UI.
   adminUsername: "admin"
-  adminPassword: "password123"
+  # The emergency account of the control panel. Without a password, a new installation makes one and writes it to its
+  # log once: kubectl logs deploy/<release>-sauron | grep "new installation"
+  adminPassword: ""
   vllmApiKey: ""
   mcpOpenwebuiJwtSecret: ""
-  # Additional key/value pairs stored in the chart-managed Secret
+  # Additional key/value pairs stored in the chart-managed Secret, such as SSO_CLIENT_SECRET for single sign-on.
+  # The other SSO_ variables go into config.extraEnv. All of them: docs/single-sign-on.md
   extra: {}
 
 ## ---------------------------------------------------------------------------
