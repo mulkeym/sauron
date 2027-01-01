@@ -95,13 +95,15 @@ async def test_the_look(desk):
 
 
 async def test_the_look_with_a_picture_of_your_own(desk, monkeypatch, tmp_path):
+    from PIL import Image
+
     from src import branding
     monkeypatch.setattr(branding, "PLACE", tmp_path / "picture.png")
     await desk.widget(picture="eye")
-    branding.keep(b"a picture")
+    branding.keep(Image.new("RGBA", (30, 30), "navy"))
     try:
         image = (await desk.client.get("field-help/look")).json()["image"]
-        assert image == f"brand.png?v={branding.version()}" and (await desk.client.get(f"static/{image}")).content == b"a picture"
+        assert image == f"brand.png?v={branding.version()}" and (await desk.client.get(f"static/{image}")).content == branding.picture()
     finally:
         branding.keep(None)
     assert "image" not in (await desk.client.get("field-help/look")).json()

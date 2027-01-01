@@ -275,3 +275,7 @@ dialog h2 { font-size: 18px; font-weight: 650; letter-spacing: -.01em; margin-bo
 
 /* Branding */
 .brand-now { display: flex; align-items: center; gap: 14px; }
+.cropper { display: grid; gap: 12px; max-width: 360px; } .cropper[hidden] { display: none; }
+#crop { width: 100%; height: 260px; border: 1px solid var(--line-strong); border-radius: 12px; cursor: grab; touch-action: none; } #crop.held { cursor: grabbing; } #crop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.zoom { display: flex; align-items: center; gap: 12px; } .zoom label { font-weight: 600; } .zoom input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.sizes { list-style: none; margin: 0; padding: 0; display: flex; align-items: flex-end; gap: 28px; color: var(--muted); font-size: 13px; } .sizes li { display: grid; justify-items: center; gap: 8px; } .sizes canvas { display: block; }

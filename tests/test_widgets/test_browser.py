@@ -181,7 +181,7 @@ async def test_a_picture_of_your_own_takes_the_place_of_the_eye(web, monkeypatch
     monkeypatch.setattr(branding, "PLACE", tmp_path / "picture.png")
     monkeypatch.setattr(settings, "brand_name", "Northwind")
     Image.new("RGB", (300, 200), "navy").save(made := io.BytesIO(), "PNG")
-    branding.keep(branding.fitted(made.getvalue()))
+    branding.keep(branding.opened(made.getvalue()))
     try:
         await anyone(web, picture="eye")
         page = await web.visit()

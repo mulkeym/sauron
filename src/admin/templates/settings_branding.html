@@ -15,12 +15,21 @@
     <div><input type="text" id="brand_line" name="brand_line" value="{{ typed.brand_line }}" maxlength="80" autocomplete="off"{{ marks("brand_line") }}>{{ wrong("brand_line") }}</div></div>
 </section>
 <section class="part"><h2>Picture</h2>
-  <div class="set"><label for="picture">{{ "Another picture" if brand.picture else "Your picture, in place of the eye" }}</label><p class="help" id="picture-help">PNG, JPEG or WebP, up to 5 MB. A square one fills the space best. With a see-through background, it fits light and dark pages.</p>
+  <div class="set"><label for="picture">{{ "Another picture" if brand.picture else "Your picture, in place of the eye" }}</label><p class="help" id="picture-help">PNG, JPEG or WebP, up to 20 MB. Then choose which part of it is shown. With a see-through background, it fits light and dark pages.</p>
     <div class="stack"><div class="brand-now">{{ ui.eye(64) }}<span class="muted">{{ "Your picture" if brand.picture else "The eye" }} is in use</span></div>
       <input type="file" id="picture" name="picture" accept=".png,.jpg,.jpeg,.webp"{{ marks("picture") }}>{{ wrong("picture") }}
-      {% if brand.picture %}<label class="tick"><input type="checkbox" name="picture_back" value="true">Use the eye again</label>{% endif %}</div></div>
+      <div id="cropper" class="cropper"{% if whole %} data-whole="{{ whole }}" data-part="{{ part }}"{% endif %} hidden>
+        <canvas id="crop" tabindex="0" role="img" aria-label="The picture with a square around the part that is shown. Drag it, or move it with the arrow keys." aria-describedby="crop-help"></canvas>
+        <div class="zoom"><label for="zoom">Zoom</label><input type="range" id="zoom" min="0" max="100" step="1" value="0"></div>
+        <div class="acts"><button type="button" class="btn small" id="crop-fill">Fill the square</button><button type="button" class="btn small" id="crop-whole">Show all of it</button></div>
+        <p class="help" id="crop-help">Drag the picture, or use the arrow keys. The bright square is what people see.</p>
+        <ul class="sizes" aria-hidden="true"><li><canvas data-size="96"></canvas>Signing in</li><li><canvas data-size="40"></canvas>Menu</li><li><canvas data-size="16"></canvas>Browser tab</li></ul>
+        <input type="hidden" name="part" id="part">
+      </div>
+      {% if brand.picture %}<label class="tick"><input type="checkbox" name="picture_back" id="picture_back" value="true">Use the eye again</label>{% endif %}</div></div>
 </section>
 <section class="part"><h2>What keeps its name</h2><p>Technical names stay as they are, so nothing has to be set up again: addresses, HTTP headers, variables, backups and the log of the server. In Open WebUI, the model gets your name too, unless somebody gave it another one there.</p></section>
 <div class="savebar"><button type="submit" class="btn main">Save changes</button></div>
 </form>
+<script src="/admin/static/branding.js" defer></script>
 {% endblock %}

@@ -9,17 +9,23 @@ from __future__ import annotations
 import hashlib
 import html
 import io
+import math
 import os
 import re
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from src.config import settings
 
+if TYPE_CHECKING:
+    from PIL import Image
+
 OWN = "Sauron"
 PLACE = Path("data/branding/picture.png")
-LARGEST = 5 * 1024 * 1024
-SIDE, WIDEST = 512, 8000  # pixels
+LARGEST = 20 * 1024 * 1024
+SIDE, KEPT, WIDEST = 512, 2048, 8000  # pixels: of the square, of the whole picture that is kept, of an uploaded one
+SMALLEST = 1 / 8  # of the longer side; less would be blurred
 WORD = r"(?<![\w-])(?:Sauron|SAURON)(?![\w-]|\.\w)"  # not as a part of the name of a file, a header or a function
 _kept: tuple[bytes | None, str | None] | None = None
 
@@ -102,43 +108,122 @@ def forget() -> None:
     _kept = None
 
 
-def fitted(data: bytes) -> bytes:
-    """The picture as Sauron keeps it: drawn anew in a see-through square, so nothing else from the file is left."""
+# A part of a picture is a square: the left and upper edge and the width, each as a share of the picture's longer side.
+# It may reach beyond the picture where that is narrower than the square.
+
+def opened(data: bytes) -> Image.Image:
+    """An uploaded picture, upright and not larger than needed."""
     from PIL import Image, ImageOps
     if len(data) > LARGEST:
-        raise Unusable("This file is larger than 5 MB. Choose a smaller one.")
+        raise Unusable("This file is larger than 20 MB. Choose a smaller one.")
     try:
         with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as image:
+            share = KEPT / max(image.size)
+            if share < 1:  # JPEG files can be read smaller from the start
+                image.draft("RGB", tuple(max(1, int(side * share)) for side in image.size))
             if max(image.size) > WIDEST:
                 raise Unusable(f"This picture has {image.width:,} x {image.height:,} pixels. Choose one with at most {WIDEST:,} on each side.")
-            image = ImageOps.exif_transpose(image).convert("RGBA")
+            if image.mode not in ("RGB", "RGBA", "L") or "transparency" in image.info:
+                image = image.convert("RGBA")
+            image.thumbnail((KEPT, KEPT), Image.Resampling.LANCZOS)
+            return ImageOps.exif_transpose(image).convert("RGBA")
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
         if isinstance(error, Unusable):
             raise
         raise Unusable("This can't be read as a picture. Choose a PNG, JPEG or WebP file.") from None
-    image = ImageOps.contain(image, (SIDE, SIDE), Image.Resampling.LANCZOS)
-    square = Image.new("RGBA", (SIDE, SIDE), (0, 0, 0, 0))
-    square.paste(image, ((SIDE - image.width) // 2, (SIDE - image.height) // 2))
-    made = io.BytesIO()
-    square.save(made, "PNG", optimize=True)
+
+
+def part_of(text: str) -> tuple[float, float, float] | None:
+    """What the page sends for a part."""
+    try:
+        left, top, side = map(float, text.split(","))
+    except ValueError:
+        return None
+    return (left, top, side) if all(map(math.isfinite, (left, top, side))) else None
+
+
+def _within(size: tuple[int, int], part: tuple[float, float, float]) -> tuple[float, float, float]:
+    """The nearest part that is no smaller than it may be and shows as much of the picture as it can."""
+    side = min(max(part[2], SMALLEST), 1.0)
+    spare = [length / max(size) - side for length in size]
+    return *(min(max(at, min(0.0, room)), max(0.0, room)) for at, room in zip(part, spare)), side
+
+
+def _usual(image: Image.Image) -> tuple[float, float, float]:
+    """A photo fills the square. A logo with a see-through background stays whole, without its margin. branding.js does the same."""
+    see_through = image.getchannel("A").getextrema()[0] < 250
+    left, top, right, bottom = image.getchannel("A").point(lambda a: 255 * (a > 8)).getbbox() or (0, 0, *image.size)
+    side = (max if see_through else min)(right - left, bottom - top)
+    return tuple(length / max(image.size) for length in ((left + right - side) / 2, (top + bottom - side) / 2, side))
+
+
+def _square(image: Image.Image, part: tuple[float, float, float]) -> bytes:
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+    left, top, side = (round(share * max(image.size)) for share in part)
+    square, made, note = image.crop((left, top, left + side, top + side)).resize((SIDE, SIDE), Image.Resampling.LANCZOS), io.BytesIO(), PngInfo()
+    note.add_text("part", ",".join(f"{share + 0:.4f}" for share in part))
+    square.save(made, "PNG", optimize=True, pnginfo=note)
     return made.getvalue()
 
 
-def keep(data: bytes | None) -> None:
-    """``data`` comes from ``fitted``. None brings the eye back."""
-    if data is None:
+def _write(place: Path, data: bytes) -> None:
+    place.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".picture-", dir=place.parent)
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+        os.replace(temporary, place)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def _whole() -> Path:
+    """Kept next to the square, so that another part can be chosen later."""
+    return PLACE.with_name("whole.webp")
+
+
+def keep(image: Image.Image | None, part: tuple[float, float, float] | None = None) -> None:
+    """``image`` comes from ``opened``. It is drawn anew, so nothing else from the file is left. None brings the eye back."""
+    if image is None:
         PLACE.unlink(missing_ok=True)
+        _whole().unlink(missing_ok=True)
     else:
-        PLACE.parent.mkdir(parents=True, exist_ok=True)
-        fd, temporary = tempfile.mkstemp(prefix=".picture-", dir=PLACE.parent)
-        try:
-            with os.fdopen(fd, "wb") as file:
-                file.write(data)
-            os.replace(temporary, PLACE)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        image.save(made := io.BytesIO(), "WEBP", quality=90)
+        _write(_whole(), made.getvalue())
+        _write(PLACE, _square(image, _within(image.size, part or _usual(image))))
     forget()
+
+
+def whole() -> tuple[bytes, str] | None:
+    """The whole picture and its type. The first version kept only the square."""
+    if _whole().exists():
+        return _whole().read_bytes(), "image/webp"
+    return (picture(), "image/png") if picture() else None
+
+
+def show_part(part: tuple[float, float, float]) -> None:
+    """Another part of the picture that is there."""
+    from PIL import Image
+    if not (kept := whole()):
+        return
+    with Image.open(io.BytesIO(kept[0])) as image:
+        image = image.convert("RGBA")
+    if _whole().exists():
+        _write(PLACE, _square(image, _within(image.size, part)))
+        forget()
+    else:
+        keep(image, part)
+
+
+def part() -> str:
+    """Which part is shown, as the page sends it."""
+    from PIL import Image
+    if not picture():
+        return ""
+    with Image.open(io.BytesIO(picture())) as image:
+        return str(getattr(image, "text", {}).get("part", ""))
 
 
 def answer(wanted: str = "", headers: dict | None = None):

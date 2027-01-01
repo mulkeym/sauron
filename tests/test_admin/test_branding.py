@@ -88,7 +88,7 @@ def test_a_picture_takes_the_place_of_the_eye_everywhere(panel):
     assert answer.headers["content-type"] == "image/png" and "immutable" in answer.headers["cache-control"]
     made = Image.open(io.BytesIO(answer.content))
     assert made.size == (512, 512) and made.mode == "RGBA"
-    assert made.getpixel((256, 256)) == (200, 30, 30, 255) and made.getpixel((256, 5))[3] == 0, "fitted into a see-through square"
+    assert made.getextrema() == ((200, 200), (30, 30), (30, 30), (255, 255)), "a photo fills the square"
     assert panel.get("/favicon.ico").content == answer.content
     assert shown[0] in panel.get("/admin/login").text
 
@@ -112,11 +112,129 @@ SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
 
 @pytest.mark.parametrize("name, data, said", [
     ("logo.svg", SVG, "PNG, JPEG or WebP"), ("logo.png", SVG, "PNG, JPEG or WebP"), ("logo.png", drawing()[:200], "PNG, JPEG or WebP"),
-    ("large.png", b"\x89PNG" + b"0" * (branding.LARGEST + 1), "5 MB"), ("huge.png", drawing((9000, 4)), "8,000")])
+    ("large.png", b"\x89PNG" + b"0" * (branding.LARGEST + 1), "20 MB"), ("huge.png", drawing((9000, 4)), "8,000")])
 def test_what_is_no_usable_picture_is_refused_and_nothing_changes(panel, name, data, said):
     answer = save(panel, files={"picture": (name, data, "image/png")}, brand_name="Acme")
     assert answer.status_code == 422 and said in answer.text and 'value="Acme"' in answer.text
     assert branding.version() is None and settings.brand_name == "Sauron"
+
+
+# Which part of the picture is used
+
+def halves(kind="PNG", size=(600, 300), **more):
+    """Red on the left, blue on the right."""
+    image, made = Image.new("RGB", size, "red"), io.BytesIO()
+    image.paste("blue", (size[0] // 2, 0, *size))
+    image.save(made, kind, **({"quality": 95} if kind == "JPEG" else {}), **more)
+    return {"picture": ("a", made.getvalue(), "image/png")}
+
+
+def shown():
+    return Image.open(io.BytesIO(branding.picture())).convert("RGBA")
+
+
+def solid(image):
+    """Where something is drawn, without the faint edge that scaling leaves."""
+    return image.getchannel("A").point(lambda a: 255 * (a > 128)).getbbox()
+
+
+def colors(image):
+    return {name for name, color in (("red", (255, 0, 0)), ("blue", (0, 0, 255))) for _, pixel in image.getcolors(maxcolors=2 ** 20)
+            if pixel[3] > 200 and max(abs(a - b) for a, b in zip(pixel, color)) < 40}
+
+
+def test_a_logo_with_a_see_through_background_stays_whole_without_its_margin(panel):
+    logo, made = Image.new("RGBA", (800, 400), (0, 0, 0, 0)), io.BytesIO()
+    logo.paste("navy", (150, 150, 650, 250))  # 500 x 100
+    logo.save(made, "PNG")
+    save(panel, files={"picture": ("logo.png", made.getvalue(), "image/png")})
+    left, top, right, bottom = solid(shown())
+    assert (left, right) == (0, 512) and abs(bottom - top - 102) <= 3 and abs(top - 205) <= 2
+
+
+def test_the_chosen_part_is_used(panel):
+    save(panel, files=halves(), part="0.5,0,0.5")
+    assert colors(shown()) == {"blue"} and shown().getextrema()[3] == (255, 255)
+    save(panel, files=halves(), part="0,0,0.5")
+    assert colors(shown()) == {"red"}
+    save(panel, files=halves(), part="0,-0.25,1")
+    assert colors(shown()) == {"red", "blue"} and solid(shown()) == (0, 128, 512, 384), "all of it, with room above and below"
+
+
+def test_another_part_can_be_chosen_later_without_the_file(panel):
+    save(panel, files=halves(), part="0,0,0.5")
+    first = branding.version()
+    save(panel, brand_name="Acme")
+    assert branding.version() == first, "saving the name leaves the picture alone"
+    page = panel.get(PAGE).text
+    assert 'data-part="0.0000,0.0000,0.5000"' in page
+    whole = panel.get(re.search(r'data-whole="([^"]+)"', page)[1])
+    assert whole.headers["content-type"] == "image/webp" and Image.open(io.BytesIO(whole.content)).size == (600, 300)
+    for _ in range(3):
+        save(panel, part="0.5,0,0.5")
+        assert colors(shown()) == {"blue"} and branding.version() != first
+    branding.forget()
+    assert 'data-part="0.5000,0.0000,0.5000"' in panel.get(PAGE).text
+    assert panel.get(re.search(r'data-whole="([^"]+)"', page)[1]).content == whole.content, "the whole picture stays as it was"
+
+
+def test_a_picture_from_the_first_version_can_be_cut_too(panel):
+    old, made = Image.new("RGBA", (512, 512), (0, 0, 0, 0)), io.BytesIO()
+    old.paste("red", (0, 128, 256, 384)), old.paste("blue", (256, 128, 512, 384))
+    old.save(made, "PNG")
+    branding.PLACE.parent.mkdir(parents=True)
+    branding.PLACE.write_bytes(made.getvalue())
+    branding.forget()
+    page = panel.get(PAGE).text
+    assert 'data-part=""' in page and panel.get(re.search(r'data-whole="([^"]+)"', page)[1]).content == made.getvalue()
+    save(panel, part="0.5,0.25,0.5")
+    assert colors(shown()) == {"blue"} and shown().getextrema()[3] == (255, 255)
+    save(panel, part="0,0.25,0.5")
+    assert colors(shown()) == {"red"}
+
+
+@pytest.mark.parametrize("part", ["nan,0,1", "0,inf,1", "a", "1,2", "0,0,0.5,1", "5,5,0.5", "-3,-3,0.00001", "0,0,0", "0,0,99", "9,9,1"])
+def test_a_part_outside_of_the_picture_still_shows_some_of_it(panel, part):
+    assert save(panel, files=halves(), part=part).status_code == 303
+    assert colors(shown()) and solid(shown())[2] - solid(shown())[0] == 512
+
+
+def test_photos_from_a_camera_are_made_smaller_and_turned_upright(panel):
+    turned = Image.Exif()
+    turned[0x0112] = 6  # The camera was held upright: left is top.
+    assert save(panel, files=halves("JPEG", (12000, 1200), exif=turned), part="0,0,0.1").status_code == 303
+    whole = Image.open(io.BytesIO(panel.get(re.search(r'data-whole="([^"]+)"', panel.get(PAGE).text)[1]).content))
+    assert whole.size == (205, 2048) and not whole.getexif() and colors(shown()) == {"red"}
+    save(panel, part="0,0.88,0.1")
+    assert colors(shown()) == {"blue"}
+
+
+@pytest.mark.parametrize("mode", ["P", "L", "LA", "1", "RGB"])
+def test_every_kind_of_png_works(panel, mode):
+    image, made = Image.new("L", (300, 300), 0), io.BytesIO()
+    image.paste(255, (0, 0, 150, 300))
+    image.convert(mode).save(made, "PNG", **({"transparency": (0, 0, 0)} if mode == "RGB" else {}))
+    save(panel, files={"picture": ("a.png", made.getvalue(), "image/png")})
+    see_through = shown().getpixel((400, 256))[3] == 0 if mode != "RGB" else True
+    assert shown().getpixel((100, 256)) == (255, 255, 255, 255) and see_through == (mode == "RGB")
+    assert mode != "RGB" or solid(shown())[2] - solid(shown())[0] == 256, "a see-through color stays see-through"
+
+
+def test_the_eye_leaves_nothing_of_the_picture_behind(panel):
+    save(panel, files=halves())
+    assert len(list(branding.PLACE.parent.iterdir())) == 2
+    save(panel, picture_back="true", part="0,0,0.5")
+    assert list(branding.PLACE.parent.iterdir()) == [] and "data-whole" not in panel.get(PAGE).text
+    assert panel.get("/admin/api/settings/branding/whole").status_code == 404
+
+
+def test_a_part_without_a_picture_changes_nothing(panel):
+    assert save(panel, part="0,0,0.5").status_code == 303 and branding.version() is None
+
+
+def test_after_a_mistake_in_the_name_the_picture_has_to_be_chosen_again(panel):
+    answer = save(panel, files=halves(), brand_name="<b>")
+    assert answer.status_code == 422 and "Choose the picture again" in answer.text and branding.version() is None
 
 
 def test_nothing_hidden_in_the_file_is_kept(panel):
@@ -125,12 +243,14 @@ def test_nothing_hidden_in_the_file_is_kept(panel):
     told.add_text("Author", "Dana Example")
     Image.new("RGBA", (40, 40), "blue").save(made, "PNG", pnginfo=told)
     save(panel, files={"picture": ("logo.png", made.getvalue(), "image/png")})
-    assert b"Dana Example" not in branding.picture()
+    assert all(b"Dana Example" not in file.read_bytes() for file in branding.PLACE.parent.iterdir())
 
 
 def test_only_administrators_change_it(panel):
     assert panel.post(FORM, data={"brand_name": "x"}, headers={"origin": "https://elsewhere.example"}).status_code == 403
+    save(panel, files=halves())
     panel.cookies.clear()
+    assert panel.get("/admin/api/settings/branding/whole").status_code == 401, "only its square is for everybody"
     assert save(panel, brand_name="x").status_code == 401 and settings.brand_name == "Sauron"
 
 
@@ -158,7 +278,7 @@ def test_an_empty_variable_means_sauron(monkeypatch):
 def test_pages_for_others_have_the_same_name_and_picture(named, file):
     page = (SRC / file).read_text()
     assert "eye.svg" in branding.dressed(page)
-    branding.keep(branding.fitted(drawing()))
+    branding.keep(branding.opened(drawing()))
     page = branding.dressed(page)
     assert "eye." not in page and "Sauron" not in page and "image/svg+xml" not in page
     assert page.count(f"static/brand.png?v={branding.version()}\"") >= 2
@@ -175,7 +295,7 @@ def outside(monkeypatch):
 def test_their_picture_needs_no_sign_in(panel, outside, place):
     panel.cookies.clear()
     assert panel.get(f"{place}/static/brand.png").status_code == 404
-    branding.keep(branding.fitted(drawing()))
+    branding.keep(branding.opened(drawing()))
     answer = panel.get(f"{place}/static/brand.png?v={branding.version()}")
     assert answer.status_code == 200 and answer.content == branding.picture()
     if place == "/widgets":
@@ -184,7 +304,7 @@ def test_their_picture_needs_no_sign_in(panel, outside, place):
 
 
 def test_the_preview_of_a_widget_shows_it(panel):
-    branding.keep(branding.fitted(drawing()))
+    branding.keep(branding.opened(drawing()))
     (address,) = set(re.findall(r'src="([^"]*brand\.png[^"]*)"', panel.get("/admin/widgets/preview").text))
     answer = panel.get(address)
     assert answer.content == branding.picture() and "immutable" in answer.headers["cache-control"]
