@@ -115,7 +115,11 @@ async def read(store, token: str) -> Asking:
     if service is None or known.until <= time.time():
         _known.pop(name, None)
         service = await _service_of(services, token)
-        known = await _ask(store, service, token)
+        try:
+            known = await _ask(store, service, token)
+        except oidc.OtherProgram as other:
+            other.service_id = service.id
+            raise
         while len(_known) >= MOST:
             del _known[next(iter(_known))]
         _known[name] = known
@@ -141,7 +145,8 @@ def count(store, name: str, token: str = "", came: Asking | Problem | None = Non
             if isinstance(told, Asking):
                 await sso.saw_question(store, name, told.programs, problem=told.no_access)
             else:
-                await sso.saw_question(store, name, None, getattr(told, "programs", ()), f"{told} {told.fix}".strip() if told else "")
+                await sso.saw_question(store, name, None, getattr(told, "programs", ()), f"{told} {told.fix}".strip() if told else "",
+                                       getattr(told, "service_id", None))
         except Exception:
             logger.exception("Couldn't note who came with their own sign-in")
     task = asyncio.create_task(note())

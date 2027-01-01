@@ -246,6 +246,12 @@ class MetadataStore:
             await session.commit()
             return changed.rowcount == 1
 
+    async def end_page_access(self) -> None:
+        """All links and sessions of "My documents" that came from a chat."""
+        async with self.session_factory() as session:
+            await session.execute(delete(PageAccess))
+            await session.commit()
+
     async def get_figure_link(self, token_hash):
         async with self.session_factory() as session:
             return await session.get(FigureLinkRecord, token_hash)

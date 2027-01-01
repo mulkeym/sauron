@@ -81,7 +81,7 @@ async def test_a_refused_token_breaks_nothing(chat, claims, word):
     dana = (await chat.people())["dana"]
     assert not dana.with_own and word in dana.problem
     if word == "wiki":
-        assert "wiki" in dana.programs
+        assert dana.programs == ["wiki"] and dana.service_id == chat.id
 
 
 @pytest.mark.asyncio

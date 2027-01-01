@@ -20,13 +20,38 @@
         {% if s.state == "new" %}<a class="btn small" href="{{ at }}/{{ row.step }}">Continue</a>
         {% elif s.draft %}<a class="btn small" href="{{ at }}/{{ row.step }}">Continue the change</a>{{ act(s.id ~ "/discard", "Discard it") }}
         {% else %}{% if s.state == "off" %}<a class="btn small" href="{{ at }}/switch">Switch on</a>{% else %}<a class="btn small" href="{{ at }}/map">Groups</a>{% endif %}<a class="btn small" href="{{ at }}/connect">Change</a>{% endif %}
-        {% if s.state == "on" %}{{ act(s.id ~ "/off", "Switch off", "Switch off signing in with " ~ s.name ~ "? Everybody who came with it is signed out" ~ (", you too" if request.state.person.service_id == s.id else "") ~ ". The groups stay mapped.", "Switch off") }}
+        {% if s.state == "on" %}{{ act(s.id ~ "/off", "Switch off", "Switch off signing in with " ~ s.name ~ "? Everybody who came with it is signed out" ~ (", you too" if request.state.person.service_id == s.id else "") ~ ". The groups stay mapped." ~ (" Until it is on again, nobody can ask with it in Open WebUI." if settings.require_own_sign_in else ""), "Switch off") }}
         {% else %}{{ act(s.id ~ "/remove", "Remove", "Remove " ~ s.name ~ " with everything that was set up for it, also what its groups give? This can't be undone.", "Remove", " bad") }}{% endif %}</div></td></tr>
   {% endfor %}</tbody></table></div>
   {% for row in services if row.trouble %}<div class="note"><strong>The last problem with {{ row.service.name }}, {{ ui.when(row.trouble[0], "lower") }}</strong>{{ row.trouble[1] }} {{ row.trouble[1].fix }}</div>{% endfor %}
 {% else %}<p>Any service that speaks OpenID Connect will do, such as Keycloak, PingFederate, Microsoft Entra ID or Okta. Setting it up takes four steps, and nothing changes for anybody until the last one.</p>
   <a class="btn main" href="{{ page }}/new">Set it up</a>{% endif %}
 </section>
+{% if asking %}<section class="part" id="open-webui"><h2>Open WebUI {% if asking.required %}{{ ui.badge(true, "Own sign-in required") }}{% else %}<span class="badge warn"><i></i>Groups not checked</span>{% endif %}</h2>
+  {% if asking.required %}<p>Each question has to come with the person's own sign-in. Sauron checks it and uses the groups mapped here. Group names from Open WebUI don't count.</p>
+    {% if not asking.service %}<div class="note bad"><strong>Nobody can ask at the moment</strong>No sign-in service is switched on, so every question is refused.</div>{% endif %}
+  {% else %}<p>Open WebUI tells Sauron which groups a person is in, and Sauron can't check that. If it hands on each person's own sign-in, Sauron checks it and uses the groups mapped here.</p>
+  <details{% if not asking.own %} open{% endif %}><summary>Switch it over</summary><ol class="todo">
+    {% for client in asking.microsoft %}<li>Open WebUI has to ask Microsoft for a token made for Sauron. In Microsoft's settings of the app for Sauron, add a scope named <b>ask</b> under <b>Expose an API</b>, and set <code>requestedAccessTokenVersion</code> to 2 in the manifest. Then start Open WebUI with this line, and have people sign in there again:<br><code>MICROSOFT_OAUTH_SCOPE=openid email profile offline_access api://{{ client }}/ask</code></li>{% endfor %}
+    <li>In Open WebUI, open <b>Admin Panel, Settings, Connections</b> and the connection to Sauron. Set <b>Auth</b> to <b>OAuth</b>. The key for Sauron stays where it is, in the headers. If Sauron is also there as a tool, do the same with that.</li>
+    <li>Let people ask for a few days. Nothing changes for them, and Sauron counts here who comes with a sign-in.</li>
+    <li>Accept Open WebUI below when its first sign-in has arrived.</li>
+    <li>Then require the person's own sign-in. From that moment on, questions without one are refused.</li></ol></details>{% endif %}
+  {% for id, name, service in asking.new %}<div class="box box-head"><div><b>{{ name }}</b> hands on sign-ins from {{ service }}.<p class="muted">Accept them if this is your Open WebUI. Sauron refuses sign-ins that were made for other programs.</p></div>
+    <form method="post" action="{{ api }}/{{ id }}/programs"><button type="submit" class="btn" name="add" value="{{ name }}">Accept it</button></form></div>{% endfor %}
+  {% for id, name, service in asking.accepted %}<div class="box box-head"><div><b>{{ name }}</b> may hand on sign-ins from {{ service }}.</div>
+    <form method="post" action="{{ api }}/{{ id }}/programs"><button type="submit" class="btn small" name="remove" value="{{ name }}" data-sure="Stop accepting sign-ins that {{ name }} hands on?{% if asking.required %} Nobody can ask with it any more.{% endif %}" data-yes="Stop accepting them">Stop accepting them</button></form></div>{% endfor %}
+  {% if asking.all %}<h3>{{ asking.own }} of {{ asking.all }} {{ "person" if asking.all == 1 else "people" }} came with their own sign-in</h3><p class="muted">In the last {{ asking.days }} days. Each person's last question counts.</p>
+    {% if asking.stuck %}{% if asking.stuck | length > 10 %}{{ ui.find("askers", "Find a person", "Find a person") }}{% endif %}
+    <div class="scroll"><table id="askers"><thead><tr><th>Person</th><th>Last question</th><th>{{ "Why they can't ask" if asking.required else "Why they couldn't ask after the switch" }}</th></tr></thead><tbody>
+      {% for p in asking.stuck %}<tr data-find="{{ p.name }} {{ p.why }}"><td class="t">{{ p.name }}</td><td class="nowrap">{{ ui.when(p.last) }}</td><td>{{ p.why }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+  {% elif asking.service %}<p class="muted">Nobody has asked since a service was switched on.</p>{% endif %}
+  {{ said("open-webui") }}
+  <form method="post" action="{{ api }}/own-sign-in" class="stack"><input type="hidden" name="on" value="{{ "false" if asking.required else "true" }}">
+  {% if asking.required %}<button type="submit" class="btn" data-sure="Use the names from Open WebUI again? Sauron can't check them, and questions without a sign-in are answered again." data-yes="Use them again">Use the names from Open WebUI again</button>
+  {% else %}{% set lost = asking.stuck | length %}<button type="submit" class="btn main"{% if asking.why_not %} disabled{% endif %} data-sure="Require the person's own sign-in? {% if lost %}{{ lost }} {{ "person" if lost == 1 else "people" }} can't ask any more: {{ asking.stuck[:10] | map(attribute="name") | join(", ") }}{% if lost > 10 %} and {{ lost - 10 }} more{% endif %}.{% else %}Questions without one are refused from now on.{% endif %} Neither can anybody else who has no company account. Pages of My documents that were opened with a link from a chat are closed." data-yes="Require it">Require the person's own sign-in</button>
+    {% if asking.why_not and not problem %}<p class="muted">{{ asking.why_not }}</p>{% endif %}{% endif %}</form>
+</section>{% endif %}
 <section class="part" id="emergency"><h2>Emergency account {{ ui.badge(emergency) }}</h2><p>For the case that no service can be reached. {% if emergency %}It has <a href="/admin/emergency">a page of its own</a>, and each use is in the <a href="/admin/audit">audit log</a>.{% else %}A command on the server also brings it back: <code>python -m src.auth.emergency on</code>{% endif %}</p>
   {% if emergency %}<p><b>{{ settings.admin_username }}</b>, {% if last_used %}last used {{ ui.when(last_used, "lower") }}{% else %}not used yet{% endif %}</p>{% endif %}
   {% if known_password %}<div class="note"><strong>Everybody can read its password</strong>It is part of Sauron's public program code. Choose another one now.</div>{% endif %}

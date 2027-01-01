@@ -123,11 +123,11 @@ async def test_events_latest_first(store):
 async def test_who_asks_with_a_sign_in(store):
     await sso.saw_question(store, "dana", ["open-webui"])
     await sso.saw_question(store, "lee", None)
-    await sso.saw_question(store, "sam", None, ["other"], "made for other")
+    await sso.saw_question(store, "sam", None, ["other"], "made for other", service_id=7)
     await sso.saw_question(store, "lee", ["open-webui"])
     people = {p.name: p for p in await sso.question_people(store, days=30)}
     assert people["dana"].with_own and people["lee"].with_own and not people["sam"].with_own
-    assert people["sam"].problem == "made for other" and people["sam"].programs == ["other"]
+    assert people["sam"].problem == "made for other" and people["sam"].programs == ["other"] and people["sam"].service_id == 7
     await sso.saw_question(store, "dana", None)
     assert not {p.name: p for p in await sso.question_people(store, days=30)}["dana"].with_own
 

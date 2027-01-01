@@ -78,6 +78,43 @@ def _limits(name: str) -> tuple[int, int]:
     return found["ge"], found["le"]
 
 
+DAYS = 30  # for which the page tells who came with their own sign-in
+
+
+async def why_not_required(store) -> str:
+    """The person's own sign-in can be required when somebody has shown that it works."""
+    came = [p for p in await sso.question_people(store, DAYS) if p.with_own]
+    if not came:
+        return "Nobody has come with their own sign-in yet, so nobody could ask any more. Switch the connection in Open WebUI over first."
+    return "" if any(not p.problem for p in came) else "None of the people who came with their own sign-in would have access. Map their groups first."
+
+
+async def _asking(store, services: list[sso.Service]) -> dict | None:
+    """Who asks through Open WebUI, and which programs hand on sign-ins."""
+    on = [s for s in services if s.state == "on"]
+    if not on and not settings.require_own_sign_in:
+        return None
+    people = await sso.question_people(store, DAYS)
+    seen = {(p.service_id, name) for p in people if not p.with_own for name in p.programs}
+    accepted = {(s.id, name) for s in on for name in s.connection.programs}
+    names = {s.id: s.name for s in on}
+
+    def why(person: sso.Asker) -> str:
+        """Why somebody can't ask, or couldn't after the switch."""
+        if person.with_own:
+            return f"Their groups give no access. {person.problem}"
+        if person.programs:
+            made_for = " and ".join(person.programs)
+            return (f"Their last question came before {made_for} was accepted." if {(person.service_id, name) for name in person.programs} & accepted
+                    else f"Their sign-in was made for {made_for}, which isn't accepted yet.")
+        return person.problem or "They came without a sign-in. They probably use a password of their own in Open WebUI."
+    return {"required": settings.require_own_sign_in, "days": DAYS, "all": len(people), "own": sum(p.with_own for p in people),
+            "stuck": [{"name": p.name, "last": p.last, "why": why(p)} for p in people if p.problem or not p.with_own], "why_not": await why_not_required(store), "service": bool(on),
+            "new": [(i, name, names[i]) for i, name in sorted(seen - accepted, key=str) if i in names],
+            "accepted": [(i, name, names[i]) for i, name in sorted(accepted, key=str)],
+            "microsoft": [s.connection.client_id for s in on if _kind(s.connection.address) == "microsoft"]}
+
+
 async def context(store, request: Request, typed: dict | None = None, problem: Wrong | None = None) -> dict:
     """What the page shows. ``typed`` is what was entered, if it couldn't be saved."""
     services, groups = await sso.services(store), {}
@@ -88,6 +125,7 @@ async def context(store, request: Request, typed: dict | None = None, problem: W
                "map" if _tried_out(s) else "try" if s.current else "connect", "trouble": sign_in.troubles.get(s.id)} for s in services]
     just = request.query_params.get("on", "")
     return {"active": "sign-on", "page": PAGE, "api": API, "services": listed, "on": any(s.state == "on" for s in services),
+            "asking": await _asking(store, services),
             "just_on": next((s for s in services if s.state == "on" and str(s.id) == just), None), "saved": request.query_params.get("saved", ""), "problem": problem,
             "numbers": {name: {"value": (typed or {}).get(name, getattr(settings, name)), "least": _limits(name)[0], "most": _limits(name)[1]} for name in NUMBERS},
             "emergency": settings.emergency_account, "account": (typed or {}).get("username", settings.admin_username), "known_password": built_in_password(),
@@ -124,6 +162,36 @@ async def change_password(request: Request):
         return await _again(request, problem, {"username": name})
     await change_settings(request, admin_username=name, admin_password=password)
     return _to(f"{PAGE}?saved=password#emergency")
+
+
+@router.post("/api/sign-on/own-sign-in")
+async def require_own(request: Request):
+    """Whether questions through Open WebUI have to come with the person's own sign-in."""
+    on, store = (await request.form()).get("on") == "true", _store()
+    if on and not settings.require_own_sign_in:
+        if why := await why_not_required(store):
+            return await _again(request, Wrong(why, "open-webui"))
+    if on != settings.require_own_sign_in:
+        await change_settings(request, require_own_sign_in=str(on).lower())
+        await store.end_page_access()
+    return _to(f"{PAGE}#open-webui")
+
+
+@router.post("/api/sign-on/{service_id}/programs")
+async def programs(request: Request, service_id: int):
+    """Accept the sign-ins that another program hands on, or don't any more."""
+    form, store = await request.form(), _store()
+    add, remove, service = str(form.get("add") or ""), str(form.get("remove") or ""), await sso.service(store, service_id)
+    came = {name for p in await sso.question_people(store, DAYS) if p.service_id == service_id for name in p.programs}
+
+    def changed(connection: Connection | None) -> Connection | None:
+        return connection and replace(connection, programs=tuple(name for name in connection.programs if name not in (add, remove)) + ((add,) if add else ()))
+    if service and service.connection and (add in came - set(service.connection.programs) or remove in service.connection.programs):
+        add, remove = (add, "") if add in came else ("", remove)
+        await sso.change_service(store, service_id, connection=changed(service.connection), draft=changed(service.draft))
+        await _admin()._record(request, f"Accepted questions with sign-ins from {service.name} that were made for {add}" if add else
+                               f"Stopped accepting questions with sign-ins from {service.name} that were made for {remove}")
+    return _to(f"{PAGE}#open-webui")
 
 
 async def _still_a_way_in(store, without: int) -> bool:

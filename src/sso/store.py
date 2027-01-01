@@ -268,13 +268,15 @@ class Asker:
     with_own: bool  # the last question came with their own sign-in
     last: datetime
     programs: list[str]
+    service_id: int | None
     problem: str
 
 
-async def saw_question(store, name: str, accepted_for: list[str] | None, programs=(), problem: str = "") -> None:
-    """``accepted_for`` names the programs of a sign-in that is fine. Without one, ``problem`` says why, if there was any."""
+async def saw_question(store, name: str, accepted_for: list[str] | None, programs=(), problem: str = "", service_id: int | None = None) -> None:
+    """``accepted_for`` names the programs of a sign-in that is fine. Without one, ``problem`` says why, if there was any.
+    With one, it says why the person has no access yet."""
     async with store.session_factory() as db:
-        await db.merge(QuestionPerson(name=name[:200], programs=list(accepted_for if accepted_for is not None else programs), problem=problem[:500],
+        await db.merge(QuestionPerson(name=name[:200], programs=list(accepted_for if accepted_for is not None else programs), problem=problem[:500], service_id=service_id,
                                       **{"with_own_at" if accepted_for is not None else "without_at": _now()}))
         try:
             await db.commit()
@@ -293,5 +295,5 @@ async def question_people(store, days: int) -> list[Asker]:
             own, without = aware(row.with_own_at), aware(row.without_at)
             last = max(at for at in (own, without) if at)
             if last >= since:
-                found.append(Asker(row.name, last == own, last, list(row.programs or []), row.problem))
+                found.append(Asker(row.name, last == own, last, list(row.programs or []), row.service_id, row.problem))
         return found

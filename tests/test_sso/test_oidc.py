@@ -399,6 +399,14 @@ async def test_other_names_for_the_program(service, name):
 
 
 @pytest.mark.asyncio
+async def test_what_every_token_is_meant_for_is_no_program(service):
+    """Keycloak writes "account" into the tokens of all programs. Whoever accepts that would accept each of them."""
+    with pytest.raises(oidc.OtherProgram) as error:
+        await oidc.read_token(connection(programs=("account",)), service.access_token(azp="wiki", aud="account"))
+    assert error.value.programs == ["wiki"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("claims, word", [
     ({}, "open-webui"), ({"azp": None, "aud": "graph"}, "graph"), ({"aud": "sauron", "typ": "ID"}, "ID token"), ({"aud": "sauron", "typ": None, "nonce": "n"}, "ID token"),
     ({"aud": "sauron", "exp": int(time.time()) - 600}, "expired"), ({"aud": "sauron", "iss": "https://other.example.org"}, "another service"),

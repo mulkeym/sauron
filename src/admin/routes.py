@@ -1563,12 +1563,18 @@ async def save_settings(request: Request):
         return HTMLResponse(_said(str(exc), False), status_code=422)
     if settings.emergency_account and not values["emergency_account"] and (problem := await _why_not_without(request)):
         return HTMLResponse(_said(problem, False), status_code=422)
+    from src.admin import sso_routes
+    required = values["require_own_sign_in"] != settings.require_own_sign_in
+    if required and values["require_own_sign_in"] and (problem := await sso_routes.why_not_required(get_metadata_store())):
+        return HTMLResponse(_said(problem, False), status_code=422)
     pending = [k for k in RESTART_FIELDS if values[k] != getattr(settings, k)]
     changed = _access_changes(values)
     persist_settings(values)
     apply_live(values)
     for what in changed:
         await _record(request, what)
+    if required:
+        await get_metadata_store().end_page_access()  # these links name groups in the way that no longer counts
     if not settings.ssl_verify:
         from src.main import apply_ssl_verify_setting
         apply_ssl_verify_setting()

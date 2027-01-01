@@ -55,6 +55,8 @@ class Untrusted(Problem):
 class OtherProgram(Problem):
     """The token is fine, but was made for a program that isn't accepted."""
 
+    service_id: int | None = None  # where it can be accepted
+
     def __init__(self, programs: list[str]):
         super().__init__(f"This sign-in was made for {' and '.join(programs) or 'an unnamed program'}, which Sauron doesn't accept.",
                          "An administrator can accept it in Sauron, under Settings → Single sign-on.")
@@ -395,8 +397,10 @@ async def userinfo(connection: Connection, token: str, subject: str) -> dict:
 # A person's token that another program hands on
 
 def programs_of(fields: dict) -> list[str]:
-    """For whom a token was made: the program that asked for it, and those it is meant for."""
-    return list(dict.fromkeys(text for name in ("azp", "client_id", "appid", "aud") for text in _texts(fields.get(name))))
+    """The program that asked for a token. Only without that the ones it is meant for, because some services
+    write the same there for all programs: whoever accepts one of them would accept them all."""
+    asked = dict.fromkeys(text for name in ("azp", "client_id", "appid") for text in _texts(fields.get(name)))
+    return list(asked or dict.fromkeys(_texts(fields.get("aud"))))
 
 
 async def read_token(connection: Connection, token: str) -> Arrived:

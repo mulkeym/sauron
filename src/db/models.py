@@ -158,6 +158,7 @@ class QuestionPerson(Base):
     with_own_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     without_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     programs: Mapped[list] = mapped_column(JSON, default=list)  # for which the sign-in was made
+    service_id: Mapped[int | None] = mapped_column(nullable=True)  # where these programs can be accepted
     problem: Mapped[str] = mapped_column(String, default="")
 
 
