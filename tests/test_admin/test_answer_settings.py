@@ -470,3 +470,12 @@ def test_dotenv_counts_until_the_panel_or_the_process_says_otherwise(client, mon
     reloaded = _load_persisted_settings(Settings())
     assert reloaded.figure_public_base_url == ''
     assert reloaded.figure_link_ttl_seconds == 360
+
+
+def test_limits_of_the_knowledge_graph_are_where_reading_is_set_up(client):
+    login(client)
+    page = client.get("/admin/settings/retrieval").text
+    for name, label in (("kg_chunk_token_size", "Size of a piece (tokens)"), ("kg_llm_max_output_tokens", "Longest list from one piece (tokens)"),
+                        ("kg_llm_timeout_seconds", "Time for one piece (seconds)")):
+        assert f'name="{name}" value="{getattr(settings, name)}"' in page and label in page
+        assert label in client.get("/admin/settings/advanced").text, "the same words everywhere"

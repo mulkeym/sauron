@@ -139,28 +139,36 @@ The status panel shows the latest rebuild attempt for each document.
 
 ### Slow or failing individual chunks
 
-Graph model calls default to a **4,096-token output cap** and a **180-second total
-model-call deadline**, including the OpenAI adapter's retries. The shorter of the
-graph deadline and general model timeout applies. These controls are available in
-**Settings → All Settings → Document processing** (`kg_llm_max_output_tokens`,
-`kg_llm_timeout_seconds`, and `kg_llm_disable_thinking`). They are independent of
-final-answer thinking. Thinking is disabled using the configured reasoning
-adapter: select **vLLM template** for a compatible local Gemma server. Unsupported
-providers log a warning rather than receiving unsupported request parameters.
-Model servers that require reasoning cannot guarantee thinking is off.
+The model gets a file in pieces of 1,200 tokens. By default, its list about a piece
+may have **4,096 tokens** and take **180 seconds**, including the OpenAI adapter's
+retries. The shorter of this time and the general model timeout applies. Change them
+in **Settings → Search and reading → Building the knowledge graph**
+(`kg_chunk_token_size`, `kg_llm_max_output_tokens`, `kg_llm_timeout_seconds`).
+They count from the next piece or file on, without a restart.
 
-Sauron's adapter schedules chunks independently through LightRAG 1.5.7. A failed
-model call does not cancel the remaining chunks. Successful chunks are merged;
-the document is marked **failed/incomplete**, with failed chunk IDs and errors in
-its LightRAG status metadata (`sauron_failed_chunks`). The queue displays the
-incomplete warning and retained entity/relationship counts. Truncated model
-outputs are failures, not complete cached extractions.
+**If a list gets too long**, as with text that names many companies, places and
+numbers, Sauron reads the piece in two halves, and halves of these if necessary. Both
+belong to the same piece, so the stored text and its sources stay as they are. Only if
+a list about a text of less than 2,000 characters doesn't end, Sauron gives up on the
+piece: then the model is usually repeating itself.
 
-Retry using **Rebuild from uploaded documents**. For an incomplete document, the
-retry resets its graph/status anchors but retains successful extraction caches;
-only uncached extraction calls need the model again. Merge work may call the
-model again. A rebuild of an already complete document still clears its old
-extraction cache. Original uploads and the search index are unaffected.
+Thinking is turned off for these calls (`kg_llm_disable_thinking`, under **All
+settings**), independently of final answers and with the configured reasoning adapter:
+select **vLLM template** for a compatible local Gemma server. Unsupported providers
+log a warning rather than receiving unsupported request parameters. Model servers that
+require reasoning cannot guarantee thinking is off.
+
+Sauron's adapter schedules pieces independently through LightRAG 1.5.7. A failed
+model call does not cancel the others, and what they found is kept. The document is
+marked as incomplete, with the failed pieces and errors in its LightRAG status
+metadata (`sauron_failed_chunks`). The reading queue says so, and the page **Knowledge
+graph** lists **Incomplete documents** with what is missing and why. A shortened list
+is a failure, never a complete result.
+
+**Complete them** on that page reads only these documents for the graph again. Lists
+that are still stored are used again if the text is cut into the same pieces. Joining
+the results may call the model too. Building the whole graph again clears the stored
+lists first. Original uploads and the search index are unaffected.
 
 The overall document deadline still applies. User cancellation and storage
 failures stop processing and drain active workers; the continuation behavior is

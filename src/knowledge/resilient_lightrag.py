@@ -2,9 +2,13 @@
 
 Use the upstream parser, cache and merge; only change chunk scheduling. Never
 return an empty successful extraction for a failed model call.
+
+Some text names more than the model may list in one reply. Such a piece is read in
+halves. Both count as the same piece, so the stored text and its sources stay as they are.
 """
 import asyncio
 import logging
+import re
 
 from lightrag import LightRAG
 from lightrag.base import DocStatus
@@ -12,13 +16,56 @@ from lightrag.exceptions import PipelineCancelledException, IndexFlushError
 
 logger = logging.getLogger(__name__)
 FAILURES_KEY = "sauron_failed_chunks"
+SMALLEST = 1000  # characters. If a list about so little text doesn't end, the model is going round in circles
 
 
 class PartialGraphError(RuntimeError):
     """At least one chunk failed; the document must not appear complete."""
 
 
+class GraphOutputLimit(RuntimeError):
+    """The model's list about a piece was longer than it may be."""
+
+
+def _halves(text: str) -> tuple[str, str]:
+    """Cut a text near its middle, where a paragraph, a line, a sentence or at least a word ends."""
+    middle, quarter = len(text) // 2, len(text) // 4
+    for mark in ("\n\n", "\n", ". ", " "):
+        found = text.rfind(mark, quarter, middle), text.find(mark, middle, len(text) - quarter)
+        if cuts := [at + len(mark) for at in found if at >= 0]:
+            middle = min(cuts, key=lambda at: abs(at - middle))
+            break
+    return text[:middle], text[middle:]
+
+
+def _fatal(error: BaseException) -> bool:
+    """Whether the other pieces must stop too. Going on after a failed write could leave a graph that can't be recovered."""
+    return (isinstance(error, (asyncio.CancelledError, PipelineCancelledException, IndexFlushError))
+            or isinstance(error, OSError) and not isinstance(error, TimeoutError))
+
+
+def plain_reason(error: str) -> str:
+    """An error for people: without the names of LightRAG's pieces and of Python's classes, and with the words of the model server."""
+    if refused := re.search(r"Error code: (\d+) - .*?'message': (['\"])(.*?)\2[,}]", error):
+        return f"The model server refused it ({refused[1]}): {refused[3]}"
+    return re.sub(r"^\w+: (?:C\[\d+/\d+\]: \S+: )?", "", error)
+
+
 class ResilientLightRAG(LightRAG):
+    async def _read_piece(self, chunk_id, value, *args, **kwargs) -> list:
+        """What one piece names. If that is too much for one reply, its halves are read."""
+        try:
+            return await super()._process_extract_entities({chunk_id: value}, *args, **kwargs)
+        except GraphOutputLimit:
+            if len(value["content"]) < 2 * SMALLEST:
+                raise
+        logger.info("Piece %s names more than fits in one reply, reading its halves", chunk_id)
+        read = await asyncio.gather(*(self._read_piece(chunk_id, {**value, "content": half}, *args, **kwargs)
+                                      for half in _halves(value["content"]) if half.strip()), return_exceptions=True)
+        if errors := [e for e in read if isinstance(e, BaseException)]:
+            raise next((e for e in errors if _fatal(e)), errors[0])
+        return [result for half in read for result in half]
+
     async def _process_extract_entities(self, chunk, pipeline_status=None,
                                         pipeline_status_lock=None, truncation_tally=None):
         # A bounded worker pool avoids creating one task per document chunk.
@@ -31,16 +78,10 @@ class ResilientLightRAG(LightRAG):
         async def worker():
             for chunk_id, value in pending:
                 try:
-                    results[chunk_id] = await super(ResilientLightRAG, self)._process_extract_entities(
-                        {chunk_id: value}, pipeline_status, pipeline_status_lock,
-                        truncation_tally=truncation_tally,
-                    )
-                except (asyncio.CancelledError, PipelineCancelledException, IndexFlushError):
-                    raise
-                except Exception as exc:
-                    # Storage errors must abort: continuing after a failed cache
-                    # write could create graph state that cannot be recovered.
-                    if isinstance(exc, OSError) and not isinstance(exc, TimeoutError):
+                    results[chunk_id] = await self._read_piece(
+                        chunk_id, value, pipeline_status, pipeline_status_lock, truncation_tally=truncation_tally)
+                except (asyncio.CancelledError, Exception) as exc:
+                    if _fatal(exc):
                         raise
                     failures[chunk_id] = f"{type(exc).__name__}: {exc}"[:500]
                     logger.warning("KG chunk %s failed; continuing other chunks: %s",
@@ -69,7 +110,7 @@ class ResilientLightRAG(LightRAG):
         if failures and not results:
             raise PartialGraphError(
                 f"All {len(chunk)} knowledge graph chunks failed; "
-                f"first error: {next(iter(failures.values()))}")
+                f"first error: {plain_reason(next(iter(failures.values())))}")
         return [result for chunk_id in chunk for result in results.get(chunk_id, [])]
 
     async def ainsert(self, *args, **kwargs):
@@ -84,12 +125,12 @@ class ResilientLightRAG(LightRAG):
                     messages.append(f"Knowledge graph incomplete: missing status for {doc_id}")
                     continue
                 total = row.get("chunks_count", len(row.get("chunks_list") or []))
-                outcome = ("Successful chunk results are retained; retry to finish. "
-                           if row.get("status") == DocStatus.PROCESSED else
-                           f"Graph processing did not finish: {row.get('error_msg') or 'unknown error'}. ")
-                message = (f"Knowledge graph incomplete: {len(failures)} of {total} chunks failed. "
-                           + outcome +
-                           f"First failure: {next(iter(failures))}: {next(iter(failures.values()))}")
+                reason = plain_reason(next(iter(failures.values())))
+                missing = (f"{len(failures)} of {total} parts of this file are" if row.get("status") == DocStatus.PROCESSED else "this file is")
+                message = (f"Knowledge graph incomplete: {missing} missing in it. Search still finds the text of the file. "
+                           f"An administrator can complete the graph on the page Knowledge graph. Reason: {reason}")
+                if row.get("status") != DocStatus.PROCESSED and (other := row.get("error_msg")) and reason not in other:
+                    message += f". Then: {other}"
                 messages.append(message)
                 row.update(status=DocStatus.FAILED, error_msg=message)
                 row["metadata"] = {**(row.get("metadata") or {}), FAILURES_KEY: failures}

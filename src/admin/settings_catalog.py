@@ -97,7 +97,7 @@ def prepare_update(form):
     if validated.chunk_overlap >= validated.chunk_size:
         raise ValueError("Chunk overlap must be smaller than chunk size.")
     if validated.kg_chunk_overlap_token_size >= validated.kg_chunk_token_size:
-        raise ValueError("Graph chunk overlap must be smaller than graph chunk size.")
+        raise ValueError("Not saved. The overlap of pieces for the knowledge graph must be smaller than a piece.")
     if validated.mcp_path != before["mcp_path"] and not re.fullmatch(r"(/[\w.~-]+)+", validated.mcp_path):
         raise ValueError("Not saved. The path of the interface for agents has to look like /mcp.")
     if validated.entity_merge_review_threshold > validated.entity_merge_auto_threshold:

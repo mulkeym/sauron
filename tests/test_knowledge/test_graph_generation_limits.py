@@ -26,7 +26,7 @@ async def test_graph_limits_and_no_thinking_are_independent_of_answers(monkeypat
 @pytest.mark.asyncio
 async def test_truncated_output_is_not_cached_as_complete(monkeypatch):
     monkeypatch.setattr(graph_rag, 'openai_complete_if_cache', AsyncMock(return_value=TruncatedResponse('entity partial')))
-    with pytest.raises(RuntimeError, match='token limit'):
+    with pytest.raises(RuntimeError, match='longer than 4,096 tokens'):
         await graph_rag._llm_func('Extract')
 
 

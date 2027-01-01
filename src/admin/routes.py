@@ -7,7 +7,7 @@ import tempfile
 import time
 from contextlib import AsyncExitStack, ExitStack
 from pathlib import Path
-from typing import List
+from typing import List, Literal
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request, Form, UploadFile, File, HTTPException, Depends
@@ -1189,6 +1189,19 @@ async def queue_status():
     return HTMLResponse(_part("queue_status.html", **_queue_context()))
 
 
+async def _lacking_in_graph(docs) -> list[tuple]:
+    """Documents that the graph lacks, or parts of them, and what is missing. Without those that are being worked on."""
+    from src.ingestion.queue import TERMINAL
+    from src.knowledge.graph_rag import incomplete_documents
+    try:
+        found = await incomplete_documents()
+    except Exception as error:
+        logger.warning("What the knowledge graph lacks can't be read: %s", error)
+        raise HTTPException(status_code=503, detail="Which documents are incomplete can't be checked right now. Try again in a minute.")
+    busy = {job.doc_id for job in ingest_queue.list_jobs() if job.step not in TERMINAL}
+    return [(doc, found[doc.doc_id]) for doc in docs if doc.doc_id in found and doc.doc_id not in busy]
+
+
 @router.get("/knowledge-graph", response_class=HTMLResponse)
 async def knowledge_graph_page(request: Request):
     redirect = _require_login(request)
@@ -1197,17 +1210,24 @@ async def knowledge_graph_page(request: Request):
     store = get_metadata_store()
     from src.knowledge.graph_rag import load_graph_for_ui
     entities, relationships = await load_graph_for_ui()
+    try:
+        lacking = await _lacking_in_graph(await store.list_documents())
+    except HTTPException:
+        lacking = None
     return templates.TemplateResponse(request, "knowledge_graph.html", {
+        "lacking": lacking,
         "entities": entities, "relationships": relationships, "datasets": await store.list_datasets(),
         "personas": await store.list_personas(active_only=True), "same": await store.list_merge_proposals()})
 
 
 @router.post("/api/knowledge-graph/rebuild")
-async def rebuild_knowledge_graph(request: Request):
-    """Queue graph-only recovery for the current catalog; source/index data are retained."""
+async def rebuild_knowledge_graph(request: Request, only: Literal["", "incomplete"] = ""):
+    """Queue graph-only recovery for the current catalog, or for what is incomplete; source/index data are retained."""
     if ingest_queue.has_active_jobs():
         raise HTTPException(status_code=409, detail="Wait for current ingestion or graph rebuild jobs to finish")
     docs = await get_metadata_store().list_documents()
+    if only:
+        docs = [doc for doc, _ in await _lacking_in_graph(docs)]
     # Recheck after the database await so simultaneous requests cannot enqueue
     # two batches. Enqueue itself is synchronous and deduplicates active doc IDs.
     if ingest_queue.has_active_jobs():

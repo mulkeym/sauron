@@ -29,5 +29,5 @@ async def delete_document(store, vectors, registry, doc_id: str, who: str) -> st
     except Exception as error:
         logger.exception("Graph cleanup after deleting %s failed", doc_id)
         raise GraphNotCleaned("The document was removed from search, but knowledge graph cleanup failed. "
-                              "Retry deletion or use Rebuild from uploaded documents after correcting the model connection.") from error
+                              "Delete it again, or build the graph again on the page Knowledge graph, once the model can be reached.") from error
     return doc.filename if doc is not None else ""

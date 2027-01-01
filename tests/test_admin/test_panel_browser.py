@@ -143,6 +143,21 @@ def test_a_browser_without_3d_graphics_still_gets_the_names(open_page):
     assert "can't draw" in page.locator("#graph-status").inner_text() and errors == []
 
 
+def test_only_incomplete_documents_are_built_again(open_page):
+    asked = []
+    lacking = [({"filename": HOSTILE}, {"missing": 2, "parts": 6, "reason": HOSTILE}), ({"filename": "b.pdf"}, {"missing": 4, "parts": 4, "reason": ""})]
+    page, _, errors = open_page(
+        "knowledge_graph.html", entities=[], relationships=[], personas=[], datasets=[], lacking=lacking,
+        answers={"/admin/api/knowledge-graph/rebuild?only=incomplete": lambda: asked.append("incomplete") or {"json": {"queued": 2, "job_ids": ["1", "2"]}},
+                 "/admin/api/knowledge-graph/rebuild": lambda: {"json": {"running": bool(asked), "jobs": [
+                     {"filename": "b.pdf", "status": "queued", "error": "", "progress": "", "warnings": []}] if asked else []}}})
+    assert page.locator("tbody tr", has_text="2 of 6 parts").count() == 1 and page.locator("tbody tr", has_text="All of it").count() == 1
+    page.get_by_role("button", name="Complete them").click()
+    page.locator("#kg-complete-message", has_text="0 of 1 documents are done.").wait_for()
+    assert asked == ["incomplete"]
+    assert page.locator("#kg-rebuild-button").is_disabled() and page.locator("#kg-complete-button").is_disabled() and errors == []
+
+
 def _backups(open_page, asked, **answers):
     row = '<table><tr><td>sauron-backup-1.tar.gz <button type="button" hx-post="/admin/api/backup/delete/1" hx-target="#backup-list" hx-confirm="Delete it?">Delete</button></td></tr></table>'
     return open_page("settings_maintenance.html", answers={

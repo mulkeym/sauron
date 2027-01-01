@@ -174,14 +174,16 @@ class Settings(BaseSettings):
     # Knowledge graph (LightRAG) extract tuning
     # Smaller chunks = more extract LLM calls (slower, sometimes better for tiny models).
     # 1200 tokens ≈ half the calls of the old 500 default for large PDFs.
-    kg_chunk_token_size: int = 1200
-    kg_chunk_overlap_token_size: int = 100
+    kg_chunk_token_size: int = Field(default=1200, title="Size of a piece (tokens)",
+        description="For the knowledge graph, the model gets the text of a file in pieces. Smaller ones find more and take longer. Counts for files read from now on.")
+    kg_chunk_overlap_token_size: int = Field(default=100, title="Overlap of these pieces (tokens)",
+        description="So much of a piece is repeated in the next one, so that a connection across the border isn't lost.")
     kg_llm_max_output_tokens: int = Field(
-        default=4096, ge=256, le=32768, title="Knowledge graph output token limit",
-        description="Maximum generated tokens per graph model call. Truncated chunks are marked incomplete and can be retried.")
+        default=4096, ge=256, le=32768, title="Longest list from one piece (tokens)",
+        description="What the model may write about a piece for the knowledge graph. If it has more to list, Sauron reads the piece in halves, so nothing is lost.")
     kg_llm_timeout_seconds: int = Field(
-        default=180, ge=10, le=600, title="Knowledge graph model deadline (seconds)",
-        description="Total deadline per graph model call, including adapter retries. Failed chunks do not cancel other chunks; the whole-document budget still applies.")
+        default=180, ge=10, le=600, title="Time for one piece (seconds)",
+        description="How long the model may take for a piece for the knowledge graph. One that takes longer is missing in it, and the page Knowledge graph says so. The others go on.")
     kg_llm_disable_thinking: bool = Field(
         default=True, title="Disable thinking for knowledge graph",
         description="Use the configured reasoning adapter to disable thinking for graph extraction and summaries, independently of final answers. Select vLLM template for compatible local servers; unsupported providers log a warning.")

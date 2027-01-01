@@ -9,6 +9,11 @@
   <div class="set"><label for="metadata_extraction_enabled">Find dates, names and subjects</label><p class="help">The model reads the beginning of each new file for them. They help to find the right documents.</p>{{ ui.on_off("metadata_extraction_enabled", settings.metadata_extraction_enabled) }}</div>
   {{ ui.number("metadata_max_doc_length", "Text for this (characters)", "How much of a file the model gets to find them.", settings.metadata_max_doc_length, 1000, 500000) }}
 </section>
+<section class="part"><h2>Building the knowledge graph</h2><p>For each file, the model lists the things that the text names and how they are connected. It gets the text in pieces.</p>
+  {{ ui.number("kg_chunk_token_size", "Size of a piece (tokens)", "Smaller pieces find more and take longer. Counts for files read from now on.", settings.kg_chunk_token_size, 200, 8000) }}
+  {{ ui.number("kg_llm_max_output_tokens", "Longest list from one piece (tokens)", "If the model has more to list, Sauron reads the piece in halves, so nothing is lost.", settings.kg_llm_max_output_tokens, 256, 32768) }}
+  {{ ui.number("kg_llm_timeout_seconds", "Time for one piece (seconds)", "How long the model may take. A piece that takes longer is missing in the graph, and the page Knowledge graph says so.", settings.kg_llm_timeout_seconds, 10, 600) }}
+</section>
 <section class="part"><h2>Learning from questions</h2>
   <div class="set"><label for="feedback_enabled">Prefer documents that helped before</label><p class="help">Documents that similar questions used rank higher.</p>{{ ui.on_off("feedback_enabled", settings.feedback_enabled) }}</div>
   {{ ui.number("feedback_similarity_threshold", "How similar a question must be", "From 0.5 to 1. The higher, the more alike.", settings.feedback_similarity_threshold, 0.5, 1.0, 0.05) }}

@@ -44,8 +44,7 @@ def open_page():
                     route.fulfill(path=str(ADMIN / "static" / url.path.removeprefix("/admin/static/")))
                 elif url.path == "/admin/page":
                     route.fulfill(body=body, content_type="text/html")
-                elif url.path in (answers or {}):
-                    answer = answers[url.path]
+                elif answer := (answers or {}).get(f"{url.path}?{url.query}") or (answers or {}).get(url.path):
                     route.fulfill(**(answer() if callable(answer) else answer))
                 else:
                     route.fulfill(body="", content_type="text/html")

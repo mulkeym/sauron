@@ -10,7 +10,7 @@ import numpy as np
 from openai import APIStatusError, Omit
 
 from lightrag import QueryParam
-from src.knowledge.resilient_lightrag import ResilientLightRAG as LightRAG, FAILURES_KEY
+from src.knowledge.resilient_lightrag import FAILURES_KEY, GraphOutputLimit, ResilientLightRAG as LightRAG, plain_reason
 from lightrag.base import DocStatus
 from lightrag.llm.openai import openai_complete_if_cache
 from lightrag.utils import EmbeddingFunc, TruncatedResponse
@@ -75,7 +75,8 @@ async def _llm_func(
     token_key = "max_completion_tokens" if _is_reasoning_model(settings.vllm_model_name) else "max_tokens"
     requested_limit = kwargs.pop("max_tokens", kwargs.pop("max_completion_tokens", settings.kg_llm_max_output_tokens))
     # Kept apart from kwargs so that one the model refuses can be left out.
-    adjustable = {token_key: min(int(requested_limit), settings.kg_llm_max_output_tokens)}
+    limit = min(int(requested_limit), settings.kg_llm_max_output_tokens)
+    adjustable = {token_key: limit}
     kwargs["enable_cot"] = False  # Never index reasoning as source evidence.
     if settings.llm_reasoning_effort != "default":
         kwargs["reasoning_effort"] = settings.llm_reasoning_effort
@@ -121,7 +122,9 @@ async def _llm_func(
     except asyncio.TimeoutError as exc:
         raise RuntimeError(f"Knowledge graph model call exceeded {deadline}s deadline") from exc
     if isinstance(result, TruncatedResponse):
-        raise RuntimeError("Knowledge graph output reached its token limit; increase the graph output limit or reduce graph chunk size")
+        # A longer text is then read in halves, see resilient_lightrag. Only for a short one people get to read this.
+        raise GraphOutputLimit(f"The model's list about a short text was longer than {limit:,} tokens. Another model may help, or a "
+                               "higher limit under Settings, Search and reading, Longest list from one piece")
     if not isinstance(result, str) or not result.strip():
         raise RuntimeError(
             "Knowledge graph model returned no text; check the model server's "
@@ -497,6 +500,28 @@ async def list_lightrag_doc_ids() -> dict[str, str]:
     return await _list_lightrag_doc_statuses(rag)
 
 
+async def incomplete_documents() -> dict[str, dict]:
+    """The documents that the graph lacks, as a whole or in part: how many parts, and the first reason."""
+    if not (LIGHTRAG_DIR / "kv_store_doc_status.json").exists() and _rag_instance is None:
+        return {}
+    rag = await get_lightrag()
+    found = {}
+    for doc_id, row in (await rag.doc_status.get_docs_by_statuses([s for s in DocStatus if s != DocStatus.PROCESSED])).items():
+        row = row if isinstance(row, dict) else vars(row)
+        failures = (row.get("metadata") or {}).get(FAILURES_KEY) or {}
+        found[doc_id] = {"missing": len(failures), "parts": row.get("chunks_count") or 0,
+                         "reason": plain_reason(next(iter(failures.values()), "") or row.get("error_msg") or "")[:300]}
+    return found
+
+
+async def _forget_replies(rag: LightRAG, doc_id: str) -> None:
+    """LightRAG itself forgets only replies about pieces that were read to the end. The others name what the document does too."""
+    cache = rag.llm_response_cache
+    if left := [key for key, entry in cache._data.items() if str(entry.get("chunk_id") or "").startswith(f"{doc_id}-chunk-")]:
+        await cache.delete(left)
+        await cache.index_done_callback()
+
+
 async def _delete_lightrag_doc(rag: LightRAG, doc_id: str, *, clear_cache: bool = True) -> bool:
     """Check LightRAG's result and persisted status; a returned failure is not success."""
     try:
@@ -507,6 +532,8 @@ async def _delete_lightrag_doc(rag: LightRAG, doc_id: str, *, clear_cache: bool 
             raise RuntimeError(f"LightRAG deletion returned {status or 'no status'}: {result}")
         if await rag.doc_status.get_by_id(doc_id) is not None:
             raise RuntimeError("LightRAG document status still exists after deletion")
+        if clear_cache:
+            await _forget_replies(rag, doc_id)
         return True
     except asyncio.TimeoutError:
         logger.warning(f"LightRAG delete timed out for {doc_id}")
