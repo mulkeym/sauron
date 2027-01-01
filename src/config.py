@@ -155,8 +155,6 @@ class Settings(BaseSettings):
     mcp_openwebui_allow_all_group: bool = False
     # Deprecated compatibility fields for older settings.json/.env files. The
     # production MCP endpoint no longer listens on separate ports.
-    mcp_port: int = 8090
-    mcp_alt_port: int = 8091
     # Concurrency
     max_parallel_ingestion: int = 3  # concurrent file ingestion jobs
     # Native file parsers run serially in disposable child processes. These

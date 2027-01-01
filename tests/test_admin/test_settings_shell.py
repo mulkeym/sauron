@@ -128,11 +128,11 @@ def test_apply_settings_update_partial_other_direction():
     # Symmetric to the Models test: posting SECURITY fields must leave Models/System untouched.
     settings.admin_username = "OLD_ADMIN"
     settings.vllm_model_name = "MODEL_KEEP"
-    settings.mcp_port = 9999
+    settings.chunk_size = 999
     _apply_settings_update({"admin_username": "NEW_ADMIN"})
     assert settings.admin_username == "NEW_ADMIN"     # submitted -> updated
     assert settings.vllm_model_name == "MODEL_KEEP"    # absent -> untouched
-    assert settings.mcp_port == 9999                   # absent -> untouched
+    assert settings.chunk_size == 999                  # absent -> untouched
 
 
 def test_categories_page_renders_in_shell():

@@ -14,6 +14,7 @@ from src.agent import profile_store
 from src.agent.profiles import AnswerProfile, snapshot
 from src.config import settings
 from src.datasets.everyone import with_open
+from src.retrieval.services import NotAvailable
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -96,6 +97,7 @@ async def run_preview(profile_id: str, request: PreviewRequest):
     from src.agent.graph import create_agent_graph
     from src.agent.synthesizer import get_system_prompt
     from src.api.routes_ingest import get_metadata_store, get_vector_store, get_schema_registry
+    from src.retrieval import index_model
 
     profile = snapshot(profile_id, None, request.config)
     groups = await with_open(get_metadata_store(), request.user_groups)
@@ -104,13 +106,14 @@ async def run_preview(profile_id: str, request: PreviewRequest):
     started = time.monotonic()
     # Runs the production graph with this request's draft snapshot. It does not
     # enter the cache/metrics/strategy-learning wrappers or change global settings.
-    result = await graph.ainvoke({
-        "question": request.question, "original_question": request.question,
-        "user_groups": groups, "dataset_ids": [request.dataset_id] if request.dataset_id else None,
-        "answer_profile": profile, "preview": True,
-        "retrieved_chunks": [], "sql_results": [], "retrieval_attempts": 0,
-        "progress": lambda name, detail=None: progress.append(name),
-    })
+    with index_model.question():
+        result = await graph.ainvoke({
+            "question": request.question, "original_question": request.question,
+            "user_groups": groups, "dataset_ids": [request.dataset_id] if request.dataset_id else None,
+            "answer_profile": profile, "preview": True,
+            "retrieved_chunks": [], "sql_results": [], "retrieval_attempts": 0,
+            "progress": lambda name, detail=None: progress.append(name),
+        })
     from src.figures.service import answer_images
     images = await answer_images(request.question, result.get("citations", []), groups, get_metadata_store(), profile)
     return {"images": images, "answer": result.get("answer", ""), "warnings": result.get("warnings", []),
@@ -134,6 +137,8 @@ async def preview_profile(profile_id: str, request: PreviewRequest):
             return await run_preview(profile_id, request)
     except TimeoutError as exc:
         raise HTTPException(504, "Preview timed out. Try focused retrieval or a narrower question.") from exc
+    except NotAvailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except Exception as exc:
         logger.exception("Answer profile preview failed")
         raise HTTPException(502, "Preview failed. Check the configured model and data connections in Sauron's logs.") from exc

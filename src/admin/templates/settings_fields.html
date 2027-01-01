@@ -1,6 +1,7 @@
 {% for f in fields %}
-<div class="set{% if f.name == 'answer_domain_instructions' %} tall{% endif %}"><label for="{{ f.name }}">{{ f.label }}</label>
-  <p id="{{ f.name }}_help" class="help">{{ f.description }}{% if f.restart %} Needs a restart.{% endif %}{% if f.pending %} <strong>A change pending: restart Sauron.</strong>{% endif %}{% if f.in_environment %}
+{% if f.fixed %}<div class="set"><b>{{ f.label }}</b><p class="help">{{ f.description }} Decided where Sauron is installed, with {{ f.name|upper }}. In another place, it would start without its data.</p>{% if f.secret %}<span>{{ "Set" if f.configured else "Not set" }}</span>{% else %}<div><code>{{ f.value }}</code></div>{% endif %}</div>
+{% else %}<div class="set{% if f.name == 'answer_domain_instructions' %} tall{% endif %}"><label for="{{ f.name }}">{{ f.label }}</label>
+  <p id="{{ f.name }}_help" class="help">{{ f.description }}{% if f.pending %} <strong>Sauron is still changing to this.</strong>{% endif %}{% if f.in_environment %}
     <strong>{{ f.name|upper }} is also set in the environment</strong>{% if not f.secret %}: <code>{{ f.environment_value }}</code>{% endif %}. What you save here wins.{% if f.secret %} Remove the saved value to use that one again.{% elif f.kind == "text" %} Leave it empty to use that one again.{% endif %}{% endif %}</p>
   {% if f.choices %}<select id="{{ f.name }}" name="{{ f.name }}" aria-describedby="{{ f.name }}_help">{% for choice in f.choices %}<option value="{{ choice }}"{% if f.value == choice %} selected{% endif %}>{{ choice }}</option>{% endfor %}</select>
   {% elif f.kind == "boolean" %}<select id="{{ f.name }}" name="{{ f.name }}" aria-describedby="{{ f.name }}_help"><option value="true"{% if f.value %} selected{% endif %}>On</option><option value="false"{% if not f.value %} selected{% endif %}>Off</option></select>
@@ -8,5 +9,5 @@
     {% if f.name not in ["admin_password", "jwt_secret_key", "database_url"] %}<label class="tick" for="clear_{{ f.name }}"><input type="checkbox" id="clear_{{ f.name }}" name="clear_{{ f.name }}" value="true">Remove the saved value</label>{% endif %}</div>
   {% elif f.name == "answer_domain_instructions" %}<textarea id="{{ f.name }}" name="{{ f.name }}" rows="6" maxlength="20000" aria-describedby="{{ f.name }}_help">{{ f.value }}</textarea>
   {% else %}<input id="{{ f.name }}" name="{{ f.name }}" type="{{ f.kind }}" value="{{ f.value }}" aria-describedby="{{ f.name }}_help"{% if f.kind == "number" %} step="{{ f.step }}"{% endif %}{% if f.minimum is not none %} min="{{ f.minimum }}"{% endif %}{% if f.maximum is not none %} max="{{ f.maximum }}"{% endif %}>{% endif %}
-</div>
+</div>{% endif %}
 {% endfor %}

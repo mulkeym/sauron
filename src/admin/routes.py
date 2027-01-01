@@ -5,7 +5,7 @@ import json
 import logging
 import tempfile
 import time
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, ExitStack
 from pathlib import Path
 from typing import List
 from datetime import datetime, timezone
@@ -671,6 +671,8 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
     async def run_query():
         from src.generation.llm_client import llm_session
+        from src.retrieval import index_model
+        from src.retrieval.services import NotAvailable
         from src.audit import answers
         from src.audit.activity import query_activity_span
         recording = AsyncExitStack()
@@ -679,9 +681,10 @@ async def playground_start(request: Request, question: str = Form(""), play_user
             username=play_user, user_groups=user_groups,
             query_text=question,
         ))
-        _session_cm = llm_session(session_id=_llm_sid, agent_id=_llm_aid)
-        _session_cm.__enter__()
+        _session_cm = ExitStack()
+        _session_cm.enter_context(llm_session(session_id=_llm_sid, agent_id=_llm_aid))
         try:
+            _session_cm.enter_context(index_model.question())
             asked = time.time()
 
             # Check query cache first (unless skip_cache is set) — shared decision
@@ -988,13 +991,13 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
         except Exception as e:
             import traceback
-            _playground_jobs[query_id] = {"step": "error", "result_html": "", "error": f"{e}\n{traceback.format_exc()}"}
+            _playground_jobs[query_id] = {"step": "error", "result_html": "", "error": str(e) if isinstance(e, NotAvailable) else f"{e}\n{traceback.format_exc()}"}
             span.failed(e)
         except asyncio.CancelledError:  # Only the overall deadline ends it early.
             span.failed(TimeoutError(f"Stopped after {settings.answer_time_limit} seconds"))
             raise
         finally:
-            _session_cm.__exit__(None, None, None)
+            _session_cm.close()
             await recording.aclose()
 
     asyncio.create_task(_run_playground_with_deadline(query_id, run_query(), settings.answer_time_limit))
@@ -1094,13 +1097,15 @@ async def playground_query(question: str = Form(""), play_user: str = Form("mike
     ) as span:
         try:
             from src.agent.graph import run_agent_with_trace
-            result, trace = await run_agent_with_trace(
-                question=question,
-                user_groups=user_groups,
-                vector_store=get_vector_store(),
-                schema_registry=get_schema_registry(),
-                metadata_store=get_metadata_store(),
-            )
+            from src.retrieval import index_model
+            with index_model.question():
+                result, trace = await run_agent_with_trace(
+                    question=question,
+                    user_groups=user_groups,
+                    vector_store=get_vector_store(),
+                    schema_registry=get_schema_registry(),
+                    metadata_store=get_metadata_store(),
+                )
             span.strategy = trace.query_type or result.query_type or ""
 
             shown, _ = await _play_result(store, question, result.answer, result.citations, user_groups, [
@@ -1492,7 +1497,7 @@ async def settings_section_page(request: Request, section: str):
         raise HTTPException(status_code=404)
     ctx = {"settings": settings, "active": section}
     if section == "models":
-        # What was saved, also if it only counts after a restart. The keys stay out of the page.
+        # What was saved, also if Sauron is still changing to it. The keys stay out of the page.
         from src.admin.settings_catalog import SECRET_FIELDS, configured_values
         values = configured_values()
         ctx["settings"] = {name: value for name, value in values.items() if name not in SECRET_FIELDS}
@@ -1562,7 +1567,8 @@ async def _why_not_without(request: Request) -> str:
 
 @router.post("/api/settings")
 async def save_settings(request: Request):
-    from src.admin.settings_catalog import prepare_update, persist_settings, apply_live, RESTART_FIELDS
+    from src.admin.at_once import follow
+    from src.admin.settings_catalog import EMBEDDING_FIELDS, apply_live, configured_values, persist_settings, prepare_update
     from pydantic import ValidationError
     try:
         values = prepare_update(await request.form())
@@ -1578,7 +1584,15 @@ async def save_settings(request: Request):
     required = values["require_own_sign_in"] != settings.require_own_sign_in
     if required and values["require_own_sign_in"] and (problem := await sso_routes.why_not_required(get_metadata_store())):
         return HTMLResponse(_said(problem, False), status_code=422)
-    pending = [k for k in RESTART_FIELDS if values[k] != getattr(settings, k)]
+    agents = getattr(request.app.state, "agents", None)
+    if agents and values["mcp_path"] != settings.mcp_path and agents.taken(values["mcp_path"]):
+        return HTMLResponse(_said(f"Not saved. Sauron needs {values['mcp_path']} itself. Choose another path for the interface for agents.", False), status_code=422)
+    before = configured_values()
+    if values["embedding_mode"] == "api" and any(values[name] != before[name] for name in EMBEDDING_FIELDS):
+        try:
+            await _ask_embedding_service(values)
+        except Exception as error:
+            return HTMLResponse(_said(f"Not saved. The embedding model {values['embedding_model_name']} doesn't work: {error}", False), status_code=422)
     changed = _access_changes(values)
     persist_settings(values)
     apply_live(values)
@@ -1589,10 +1603,11 @@ async def save_settings(request: Request):
     if not settings.ssl_verify:
         from src.main import apply_ssl_verify_setting
         apply_ssl_verify_setting()
-    note = " Restart Sauron to apply: " + ", ".join(sorted(pending)) + "." if pending else " Changes are active."
-    if {"embedding_mode", "embedding_model_name", "embedding_passage_prefix"} & set(pending):
-        note += (" After that, Sauron computes the numbers of all passages again. No document has to be uploaded again, but "
-                 "no questions can be answered until it is done. This page shows how far it is.")
+    note = " Changes are active."
+    if await follow(request.app):
+        note = (f" Sauron is changing to the embedding model {values['embedding_model_name']}. If the stored passages come from another "
+                "one, it computes their numbers again. No document has to be uploaded again, but no questions can be answered until "
+                "it is done. The page Models shows how far it is.")
     return HTMLResponse(_said("Settings saved." + note))
 
 
@@ -1607,7 +1622,8 @@ async def embedding_status():
 async def index_status():
     """Which model the stored vectors belong to, and how far it is if they are computed again."""
     from src.retrieval import index_model
-    return HTMLResponse(_part("index_status.html", now=index_model.progress(), made=index_model.made_with()))
+    return HTMLResponse(_part("index_status.html", now=index_model.progress(), made=index_model.made_with(), chosen=_saved("embedding_model_name"),
+                              files=index_model.users("files"), questions=index_model.users("questions")))
 
 
 async def _model_choice(field: str, url: str, key: str, chosen: str, *, replace: str = "") -> HTMLResponse:
@@ -1635,7 +1651,7 @@ async def list_llm_models(vllm_base_url: str = Form(""), vllm_api_key: str = For
 
 
 def _saved(name: str) -> str:
-    """A setting as it was saved, also if it only counts after a restart."""
+    """A setting as it was saved, also if Sauron is still changing to it."""
     from src.admin.settings_catalog import configured_values
     return configured_values()[name]
 
@@ -1699,20 +1715,32 @@ TRIAL = ("How do I restart the router?", ["The router was bought last year. Its 
                                           "Hold the power button for ten seconds. The device then starts again."])
 
 
+async def _ask_embedding_service(values: dict) -> int:
+    """How many numbers the model on another server gives for a text. Raises if it doesn't work."""
+    import requests
+    from src.ingestion.embedder import MODEL_PREFIXES, ask_service, model_family
+    url, model = values["embedding_api_url"], values["embedding_model_name"]
+    prefix = values["embedding_query_prefix"] or MODEL_PREFIXES[model_family(model)]["query"]
+    try:
+        [vector] = await asyncio.to_thread(ask_service, [prefix + TRIAL[0]], url=url, model=model, key=values["embedding_api_key"], patience=15)
+    except requests.exceptions.SSLError:
+        raise  # says what is wrong with the certificate
+    except requests.ConnectionError:
+        raise ValueError(f"{url} can't be reached.") from None
+    return len(vector)
+
+
 @router.post("/api/settings/test-embedding")
 async def test_embedding_connection(
     embedding_mode: str = Form(""), embedding_api_url: str = Form(""), embedding_model_name: str = Form(""),
     embedding_api_key: str = Form(""), embedding_query_prefix: str = Form(""),
 ):
-    from src.ingestion.embedder import MODEL_PREFIXES, ask_service, model_family
     model_name = embedding_model_name or _saved("embedding_model_name")
     try:
         if (embedding_mode or _saved("embedding_mode")) == "api":
-            prefix = embedding_query_prefix or MODEL_PREFIXES[model_family(model_name)]["query"]
-            [vector] = await asyncio.to_thread(
-                ask_service, [prefix + TRIAL[0]], url=embedding_api_url or _saved("embedding_api_url"), model=model_name,
-                key=embedding_api_key or _saved("embedding_api_key"), patience=15)
-            dim = len(vector)
+            dim = await _ask_embedding_service({
+                "embedding_model_name": model_name, "embedding_query_prefix": embedding_query_prefix,
+                "embedding_api_url": embedding_api_url or _saved("embedding_api_url"), "embedding_api_key": embedding_api_key or _saved("embedding_api_key")})
         else:
             from src.ingestion.embedding_model import load_embedding_model
             model = await asyncio.to_thread(load_embedding_model, model_name)
@@ -1851,6 +1879,7 @@ async def backfill_metadata():
         from src.ingestion.metadata_extractor import extract_metadata
         from src.ingestion.embedder import embed_texts
         vs = get_vector_store()
+        from src.retrieval import index_model
         from src.retrieval.models import ChunkMetadata
         from src.datasets.service import align_passages
 
@@ -1872,13 +1901,14 @@ async def backfill_metadata():
                 # Embed and store summary vector
                 if summary:
                     doc_context = f"Document: {doc.filename} (type: {doc.doc_type}, category: {doc.category})\nSummary: {summary}"
-                    vectors = await asyncio.to_thread(embed_texts, [doc_context])
-                    if vectors:
-                        meta = ChunkMetadata(
-                            doc_id=doc.doc_id, filename=doc.filename, doc_type=doc.doc_type,
-                            chunk_index=-1, start_char=0, acl_groups=doc.acl_groups,
-                            category=doc.category, chunk_size_tier="summary",
-                        )
+                    meta = ChunkMetadata(
+                        doc_id=doc.doc_id, filename=doc.filename, doc_type=doc.doc_type,
+                        chunk_index=-1, start_char=0, acl_groups=doc.acl_groups,
+                        category=doc.category, chunk_size_tier="summary",
+                    )
+                    await index_model.until_ready()
+                    with index_model.used_by("files"):
+                        vectors = await asyncio.to_thread(embed_texts, [doc_context])
                         await asyncio.to_thread(vs.upsert, texts=[doc_context], vectors=vectors, metadatas=[meta])
                         await align_passages(store, vs, doc.doc_id)
             except Exception as e:

@@ -91,11 +91,10 @@ async def agent_query_streamed(
     """
     from src.agent.followup import Asked, resolve
     from src.generation.llm_client import llm_session
-    from src.retrieval.index_model import require_ready
-    require_ready()
+    from src.retrieval import index_model
     from src.agent.profiles import active_snapshot
-    answer_profile = active_snapshot()
-    with llm_session(headers=session_headers, agent_id=agent_id, session_id=session_id):
+    with index_model.question(), llm_session(headers=session_headers, agent_id=agent_id, session_id=session_id):
+        answer_profile = active_snapshot()
         asked = Asked(question, typed_question is not None)
         if conversation and typed_question is None:
             typed_question = question

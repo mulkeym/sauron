@@ -180,7 +180,7 @@ async def job_done(question="q", timeout=5, **answer):
             await asyncio.sleep(0.02)
             if queue.get_job(token).status in (QueryStatus.COMPLETE, QueryStatus.FAILED):
                 break
-        await asyncio.wait_for(queue._queue.join(), 5)
+        await asyncio.wait_for(queue._workers.queue.join(), 5)
         for worker in asyncio.all_tasks() - before:
             worker.cancel()
     return queue.get_job(token)

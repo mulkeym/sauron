@@ -231,10 +231,17 @@ def test_websocket_routes_also_require_application_keys(client):
         assert socket.receive_json() == {"ok": True}
 
 
-def test_mcp_still_requires_user_identity_after_api_key(client):
-    payload = {"jsonrpc": "2.0", "method": "tools/list", "id": 1}
-    assert client.post("/mcp", json=payload).status_code == 403
-    assert client.post("/mcp", json=payload, headers={"X-API-Key": "test-key-1"}).status_code == 401
+@pytest.mark.asyncio
+async def test_mcp_still_requires_user_identity_after_api_key(client):
+    import httpx
+    agents, payload = client.app.state.agents, {"jsonrpc": "2.0", "method": "tools/list", "id": 1}
+    await agents.fit()  # as when Sauron starts
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(client.app), base_url="http://testserver") as caller:
+            assert (await caller.post("/mcp", json=payload)).status_code == 403
+            assert (await caller.post("/mcp", json=payload, headers={"X-API-Key": "test-key-1"})).status_code == 401
+    finally:
+        await agents.stop()
 
 
 def test_rest_still_requires_user_jwt_after_api_key(client):

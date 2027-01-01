@@ -9,6 +9,8 @@ from starlette.types import Receive, Scope, Send
 
 from src.mcp.auth import MCPAuthenticationError, identify
 
+ROUTE = "mcp"
+
 
 class MCPAuthenticationMiddleware:
     """Authenticate every MCP protocol request before FastMCP handles it."""
@@ -92,7 +94,7 @@ def add_mcp_http_route(app: Any, mcp_http_app: Any) -> None:
         Route(
             settings.mcp_path.strip(),
             endpoint=mcp_http_app,
-            name="mcp",
+            name=ROUTE,
             include_in_schema=False,
         )
     )

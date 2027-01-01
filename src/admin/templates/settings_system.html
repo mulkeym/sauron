@@ -7,8 +7,10 @@
 <section class="part"><h2>Recorded questions</h2>
   {{ ui.number("question_history_days", "Keep questions for (days)", "Older questions and the names of the people who asked are deleted, checked every hour. 0 keeps them for ever. What Sauron learned from questions, with their wording, and backups stay until you delete them under Maintenance.", settings.question_history_days, 0, 3650) }}
 </section>
-<section class="part"><h2>Interface for agents (MCP)</h2><p>Set when Sauron is started, in its environment.</p>
-  <dl class="facts"><dt>State</dt><dd>{{ "On" if settings.mcp_enabled else "Off" }}</dd><dt>Path</dt><dd><code>{{ settings.mcp_path }}</code>, on the same port as this page</dd><dt>Users of Open WebUI</dt><dd>{{ "Recognized" if settings.mcp_openwebui_jwt_secret else "Not set up" }}</dd></dl>
+<section class="part"><h2>Interface for agents (MCP)</h2><p>Programs such as Open WebUI ask Sauron through it. Enter the same address there after a change.</p>
+  <div class="set"><label for="mcp_enabled">State</label><p class="help">Calls that have begun are still answered.</p>{{ ui.on_off("mcp_enabled", settings.mcp_enabled) }}</div>
+  <div class="set"><label for="mcp_path">Path</label><p class="help" id="mcp-path-help">On the same address as this page.</p><input type="text" id="mcp_path" name="mcp_path" value="{{ settings.mcp_path }}" placeholder="/mcp" spellcheck="false" required aria-describedby="mcp-path-help"></div>
+  <dl class="facts"><dt>Users of Open WebUI</dt><dd>{{ "Recognized" if settings.mcp_openwebui_jwt_secret else "Not set up" }}</dd></dl>
 </section>
 <section class="part"><h2>Passages of the documents</h2><p>Kept in a LanceDB database inside Sauron.</p>
   <dl class="facts"><dt>Folder</dt><dd><code>{{ settings.lancedb_path }}</code></dd><dt>Table</dt><dd><code>{{ settings.lancedb_table_name }}</code></dd></dl>

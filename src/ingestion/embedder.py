@@ -178,7 +178,9 @@ def embed_queries(queries: list[str]) -> list[list[float]]:
     vectors = embed_texts(queries, mode="query")
     for vector in vectors:
         if settings.embedding_mode == "api" and settings.embedding_dimension not in (0, len(vector)):
+            from src.retrieval import index_opening
+            index_opening.check_again()
             raise services.NotAvailable(
                 f"The embedding service now returns {len(vector)} numbers for a text, but the documents were stored with "
-                f"{settings.embedding_dimension}. The administrator has to restart Sauron, so that it can adapt.")
+                f"{settings.embedding_dimension}. Sauron is adapting to that. Please ask again later.")
     return vectors

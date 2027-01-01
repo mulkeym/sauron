@@ -58,9 +58,11 @@ async def admin_search(query: str = Query(min_length=1, max_length=5000), top_k:
 async def admin_backfill(doc_id: str, file: UploadFile = File(...)):
     from src.ingestion.uploads import save_upload
     from src.figures.backfill import backfill_figures
+    from src.retrieval import index_model
     path = await save_upload(file)
     try:
-        return await backfill_figures(doc_id, path, get_metadata_store(), get_vector_store())
+        with index_model.file():
+            return await backfill_figures(doc_id, path, get_metadata_store(), get_vector_store())
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
     finally:

@@ -17,6 +17,7 @@ from lightrag.utils import EmbeddingFunc, TruncatedResponse
 
 from src.config import settings
 from src.generation.accepted_settings import THINKING_HINT, AcceptedSettings
+from src.ingestion.embedder import API_AT_ONCE, API_BATCH
 from src.knowledge.kg_format import repair_extraction_format, should_skip_graph
 
 logger = logging.getLogger(__name__)
@@ -210,34 +211,33 @@ async def get_lightrag() -> LightRAG:
         return await _open_lightrag()
 
 
+def _from_settings() -> dict:
+    """What the settings say about the graph now, as far as it can change while the graph is open."""
+    at_once = _safe_concurrency(settings.llm_concurrency)
+    return {
+        "llm_model_name": settings.vllm_model_name,
+        "llm_model_max_async": at_once,
+        # Documents and chunks side by side. Embedding in Sauron is serial, so more wouldn't help there.
+        "max_parallel_insert": max(1, at_once // 2 if settings.embedding_mode == "local" else at_once),
+        # Align LightRAG's per-call LLM timeout with our configured request
+        # timeout (worker execution cap is ~2x this) so slow prose chunks have
+        # room to finish instead of being killed at the 360s default.
+        "default_llm_timeout": max(settings.vllm_request_timeout, settings.kg_llm_timeout_seconds),
+        # Larger chunks ⇒ fewer extract LLM calls (main KG speed lever for big PDFs).
+        "chunk_token_size": max(200, int(settings.kg_chunk_token_size)),
+        "chunk_overlap_token_size": max(0, int(settings.kg_chunk_overlap_token_size)),
+    }
+
+
 async def _open_lightrag() -> LightRAG:
     global _rag_instance, _initialized
-    embed_dim = _detect_embed_dim()
-    llm_async = _safe_concurrency(settings.llm_concurrency)
-    # Parallel insert tracks concurrent docs/chunks in the pipeline. With API
-    # embeddings we can match LLM concurrency; local embedding stays serial so
-    # keep insert parallelism modest.
-    if settings.embedding_mode == "local":
-        parallel_insert = max(1, llm_async // 2)
-        embed_async = 1
-        embed_batch = 4
-    else:
-        parallel_insert = max(1, llm_async)
-        embed_async = max(1, llm_async)
-        embed_batch = 16
-
-    logger.info(
-        f"Initializing LightRAG (embedding dim: {embed_dim}, "
-        f"llm_async={llm_async}, parallel_insert={parallel_insert}, "
-        f"chunk_tokens={settings.kg_chunk_token_size})"
-    )
+    embed_dim, local, wanted = _detect_embed_dim(), settings.embedding_mode == "local", _from_settings()
+    logger.info("Initializing LightRAG (embedding dim: %s, %s)", embed_dim, wanted)
 
     _rag_instance = LightRAG(
         working_dir="data/lightrag",
         llm_model_func=_llm_func,
-        llm_model_name=settings.vllm_model_name,
-        llm_model_max_async=llm_async,
-        max_parallel_insert=parallel_insert,
+        **wanted,
 
         embedding_func=EmbeddingFunc(
             embedding_dim=embed_dim,
@@ -246,17 +246,9 @@ async def _open_lightrag() -> LightRAG:
         ),
         # Local CPU embedding is not thread-safe (nomic-bert rotary cache corruption).
         # Serialize with max_async=1 for local mode; API servers handle concurrency internally.
-        embedding_func_max_async=embed_async,
-        embedding_batch_num=embed_batch,
+        embedding_func_max_async=1 if local else API_AT_ONCE,
+        embedding_batch_num=4 if local else API_BATCH,
         default_embedding_timeout=120,
-        # Align LightRAG's per-call LLM timeout with our configured request
-        # timeout (worker execution cap is ~2x this) so slow prose chunks have
-        # room to finish instead of being killed at the 360s default.
-        default_llm_timeout=max(settings.vllm_request_timeout, settings.kg_llm_timeout_seconds),
-
-        # Larger chunks ⇒ fewer extract LLM calls (main KG speed lever for big PDFs).
-        chunk_token_size=max(200, int(settings.kg_chunk_token_size)),
-        chunk_overlap_token_size=max(0, int(settings.kg_chunk_overlap_token_size)),
 
         # Storage — file-based, zero infrastructure
         kv_storage="JsonKVStorage",
@@ -274,6 +266,35 @@ async def _open_lightrag() -> LightRAG:
     _initialized = True
     logger.info("LightRAG initialized successfully")
     return _rag_instance
+
+
+async def fit() -> None:
+    """Take over changed settings. A document that is being added is finished with the earlier ones first."""
+    async with _insert_lock:
+        rag, wanted = _rag_instance, _from_settings()
+        if rag is None or not _initialized or all(getattr(rag, name) == value for name, value in wanted.items()):
+            return
+        for name, value in wanted.items():
+            setattr(rag, name, value)
+        pieces = rag.addon_params["chunker"]
+        pieces["chunk_token_size"] = wanted["chunk_token_size"]
+        pieces["fixed_token"]["chunk_overlap_token_size"] = wanted["chunk_overlap_token_size"]
+        for role in list(rag.role_llm_funcs):  # each has a queue of its own. Calls in the earlier ones are finished.
+            rag.update_llm_role_config(role, model_func=_llm_func, model=wanted["llm_model_name"],
+                                       max_async=wanted["llm_model_max_async"], timeout=wanted["default_llm_timeout"])
+        logger.info("The knowledge graph follows changed settings: %s", wanted)
+
+
+async def close_lightrag() -> None:
+    """Close the graph, once nothing is being added to it. The next use opens it again from its files."""
+    async with _insert_lock:
+        rag = _rag_instance
+        if rag is None or not _initialized:
+            return
+        _reset_singleton()
+        await rag.finalize_storages()
+        for queue in (*rag.role_llm_funcs.values(), rag.embedding_func.func):
+            await queue.shutdown(graceful=True, timeout=10)
 
 
 async def get_graph_counts() -> tuple[int, int]:

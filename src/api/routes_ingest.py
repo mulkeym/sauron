@@ -87,19 +87,21 @@ async def ingest_file(
     dataset_id: int = Form(default=0),
     user: UserContext = Depends(require_auth),
 ):
+    from src.retrieval import index_model
     groups, inherited = await _resolve_ingest_groups(acl_groups, dataset_id, user)
     tmp_path = await save_upload(file)
     try:
-        result = await ingest_document(
-            file_path=tmp_path,
-            acl_groups=groups,
-            uploaded_by=user.username,
-            vector_store=get_vector_store(),
-            metadata_store=get_metadata_store(),
-            category=category,
-            original_filename=file.filename,
-            dataset_id=dataset_id or None, inherited_groups=inherited,
-        )
+        with index_model.file():
+            result = await ingest_document(
+                file_path=tmp_path,
+                acl_groups=groups,
+                uploaded_by=user.username,
+                vector_store=get_vector_store(),
+                metadata_store=get_metadata_store(),
+                category=category,
+                original_filename=file.filename,
+                dataset_id=dataset_id or None, inherited_groups=inherited,
+            )
     except ExtractionWorkerError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     finally:

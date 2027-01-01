@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
 from src.config import settings
+from src.workers import Workers
 
 logger = logging.getLogger(__name__)
 
@@ -74,9 +75,7 @@ class IngestJob:
 class IngestQueue:
     def __init__(self):
         self._jobs: dict[str, IngestJob] = {}
-        self._queue: asyncio.Queue | None = None
-        self._worker_running = False
-        self._workers: list[asyncio.Task] = []
+        self._workers: Workers | None = None
         self._graph_rebuild_lock = asyncio.Lock()
 
     def enqueue(self, filename: str, file_path: str, acl_groups: list[str],
@@ -94,8 +93,8 @@ class IngestQueue:
         return self._start(job)
 
     def _start(self, job) -> str:
-        if self._queue:
-            self._queue.put_nowait(job.job_id)
+        if self._workers:
+            self._workers.queue.put_nowait(job.job_id)
         return job.job_id
 
     async def submit(self, store, *, action: str = "add", doc=None, **fields) -> str:
@@ -156,9 +155,7 @@ class IngestQueue:
             dataset_id=doc.dataset_id, graph_only=True, chunk_count=doc.chunk_count,
         )
         self._jobs[job_id] = job
-        if self._queue:
-            self._queue.put_nowait(job_id)
-        return job_id
+        return self._start(job)
 
     def enqueue_read_again(self, doc, uploaded_by: str = "admin") -> str:
         """Read a document's kept original again. It stays the same document, with new content."""
@@ -205,47 +202,38 @@ class IngestQueue:
             job.error = error
             job.completed_at = time.time()
 
-    max_parallel: int = 3  # max concurrent ingestion jobs
-
     async def start_worker(self, vector_store, metadata_store):
-        """Start the background worker that processes the queue."""
-        if self._worker_running:
+        """Start the workers that process the queue (idempotent)."""
+        if self._workers:
             return
-        self._queue = asyncio.Queue()
-        self._worker_running = True
-
-        # Re-queue any jobs that were queued before worker started
+        self._workers = Workers(asyncio.Queue(), lambda job_id: self._work(job_id, vector_store, metadata_store))
+        # Re-queue any jobs that were queued before the workers started
         for job in self._jobs.values():
             if job.step == IngestStep.QUEUED:
-                self._queue.put_nowait(job.job_id)
+                self._workers.queue.put_nowait(job.job_id)
+        self.fit()
 
-        # Start multiple worker tasks for parallel processing
-        from src.config import settings
-        self.max_parallel = settings.max_parallel_ingestion
-        for i in range(self.max_parallel):
-            self._workers.append(asyncio.create_task(self._worker_loop(vector_store, metadata_store)))
+    def fit(self):
+        """Read as many files side by side as the settings say now."""
+        if self._workers:
+            self._workers.fit(settings.max_parallel_ingestion)
 
     async def stop_worker(self):
         """Cancel indexing tasks and reap any active extraction subprocess."""
-        for task in self._workers:
-            task.cancel()
-        await asyncio.gather(*self._workers, return_exceptions=True)
-        self._workers.clear()
-        self._worker_running = False
+        if self._workers:
+            await self._workers.stop()
+            self._workers = None
 
-    async def _worker_loop(self, vector_store, metadata_store):
+    async def _work(self, job_id, vector_store, metadata_store):
         import traceback
-        while True:
-            job_id = await self._queue.get()
-            job = self._jobs.get(job_id)
-            if not job or job.taken:
-                self._queue.task_done()
-                continue
+        from src.retrieval import index_model
+        await index_model.until_ready()
+        job = self._jobs.get(job_id)
+        if job and not job.taken:
             job.taken, stopped = True, False
             try:
-                from src.retrieval import index_model
-                await index_model.until_ready()
-                await self._process_job(job, vector_store, metadata_store)
+                with index_model.used_by("files"):
+                    await self._process_job(job, vector_store, metadata_store)
             except asyncio.CancelledError:
                 stopped = True  # its upload stays open, and is called interrupted at the next start
                 self.fail_job(job_id, "Ingestion interrupted by application shutdown")
@@ -268,7 +256,6 @@ class IngestQueue:
                         await self._note(metadata_store, "fail_upload", job, job.problem["why"], job.problem["fix"])
                     else:
                         await self._note(metadata_store, "close_upload", job)
-                self._queue.task_done()
                 # Worker failures must not leak uploaded source files.
                 if job.file_path and job.step in (IngestStep.COMPLETE, IngestStep.FAILED):
                     try:

@@ -205,7 +205,7 @@ async def test_queue_reports_parser_death_and_health_remains_available(tmp_path,
                 response = await asyncio.wait_for(client.get("/api/health", headers={"X-API-Key": "test-key-1"}), 0.5)
                 assert response.json() == {"status": "ok"}
                 await asyncio.sleep(0.1)
-        await asyncio.wait_for(queue._queue.join(), 20)
+        await asyncio.wait_for(queue._workers.queue.join(), 20)
         assert queue.get_job(bad_id).step == IngestStep.FAILED
         assert "SIGKILL" in queue.get_job(bad_id).error
         assert queue.get_job(good_id).step == IngestStep.COMPLETE
@@ -261,7 +261,7 @@ async def test_early_parser_failure_does_not_initialize_vector_storage(tmp_path,
     job_id = queue.enqueue("bad.pdf", str(source), [], "tester")
     await queue.start_worker(vectors, metadata)
     try:
-        await asyncio.wait_for(queue._queue.join(), 5)
+        await asyncio.wait_for(queue._workers.queue.join(), 5)
         assert queue.get_job(job_id).step == IngestStep.FAILED
         assert not vectors.mock_calls
         metadata.add_document.assert_not_awaited()

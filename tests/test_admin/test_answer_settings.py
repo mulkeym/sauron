@@ -50,7 +50,7 @@ def test_all_settings_render_labeled_controls_without_secrets(client):
     response = client.get("/admin/settings/advanced")
     assert response.status_code == 200
     assert "do-not-display-this-value" not in response.text
-    for name in set(Settings.model_fields) - catalog.MEASURED:
+    for name in set(Settings.model_fields) - catalog.MEASURED - catalog.PLACES:
         assert f'name="{name}"' in response.text, name
         assert f'for="{name}"' in response.text, name
 
@@ -85,19 +85,6 @@ def test_invalid_partial_update_changes_nothing(client):
     assert response.status_code == 422
     assert settings.model_dump() == before
     assert not catalog.SETTINGS_PATH.exists()
-
-
-def test_restart_fields_are_saved_without_switching_live_datastores(client):
-    login(client)
-    old = settings.lancedb_path
-    response = client.post("/admin/api/settings", data={"lancedb_path": "/new/data/location"})
-    assert response.status_code == 200 and "Restart" in response.text
-    assert settings.lancedb_path == old
-    assert json.loads(catalog.SETTINGS_PATH.read_text())["lancedb_path"] == "/new/data/location"
-    response = client.get("/admin/settings/advanced")
-    assert "change pending" in response.text and "/new/data/location" in response.text
-    client.post("/admin/api/settings", data={"query_cache_mode": "off"})
-    assert json.loads(catalog.SETTINGS_PATH.read_text())["lancedb_path"] == "/new/data/location"
 
 
 def test_blank_secrets_preserve_existing_values(client):

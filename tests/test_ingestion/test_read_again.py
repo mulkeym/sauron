@@ -121,12 +121,9 @@ async def shelf(tmp_path, monkeypatch):
     async def read_again(doc):
         """As the worker does it."""
         job = lib.queue.get_job(lib.queue.enqueue_read_again(doc))
-        lib.queue._queue = asyncio.Queue()
-        lib.queue._queue.put_nowait(job.job_id)
-        worker = asyncio.create_task(lib.queue._worker_loop(lib.vectors, store))
-        await asyncio.wait_for(lib.queue._queue.join(), 60)
-        worker.cancel()
-        await asyncio.gather(worker, return_exceptions=True)
+        await lib.queue.start_worker(lib.vectors, store)
+        await asyncio.wait_for(lib.queue._workers.queue.join(), 60)
+        await lib.queue.stop_worker()
         return job
     lib.read_again = read_again
 
@@ -404,9 +401,7 @@ async def test_a_shutdown_while_the_graph_is_rebuilt_leaves_the_document(shelf, 
     await asyncio.wait_for(started.wait(), 30)
     ready = shelf.rows()
     assert "keeps two uplinks" in str(ready)
-    worker = next(t for t in asyncio.all_tasks() if "_worker_loop" in str(t.get_coro()))
-    worker.cancel()
-    await asyncio.gather(worker, return_exceptions=True)
+    await shelf.queue.stop_worker()
     reading.cancel()
     await asyncio.gather(reading, return_exceptions=True)
     assert shelf.rows() == ready and await shelf.store.get_document(doc.doc_id)

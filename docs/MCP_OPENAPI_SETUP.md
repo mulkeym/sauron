@@ -164,8 +164,9 @@ The same Sauron application-key management used by the REST API applies here.
 A DB-backed, dedicated OpenWebUI application key is preferred because it can be
 revoked and its use is recorded.
 
-Changing `MCP_ENABLED` or `MCP_PATH` requires a Sauron restart because the MCP
-ASGI application is mounted during process startup.
+The interface can be switched off and moved to another path under **Settings → System**
+while Sauron runs. Calls that have begun are still answered. Enter the new address in
+OpenWebUI afterwards.
 
 ## 2. Configure OpenWebUI identity forwarding
 

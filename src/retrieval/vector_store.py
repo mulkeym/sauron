@@ -24,6 +24,7 @@ def _detect_vector_size() -> int:
 class VectorStore:
     _cross_encoder = None  # class-level cache for CrossEncoder model
     _cross_encoder_model = None  # class-level cache for the raw CrossEncoder
+    _cross_encoder_name = ""  # and which one it is
 
     def __init__(self):
         self.db = lancedb.connect(settings.lancedb_path)
@@ -44,8 +45,7 @@ class VectorStore:
         """Lazy-load and cache a raw sentence_transformers CrossEncoder for
         scoring explicit (query, text) pairs (the lancedb reranker only drives
         Lance query pipelines)."""
-        # NOTE: cached for the process lifetime; changing settings.rerank_model needs a restart.
-        if cls._cross_encoder_model is None:
+        if cls._cross_encoder_model is None or cls._cross_encoder_name != settings.rerank_model:
             import os
             from sentence_transformers import CrossEncoder
             offline = os.environ.get("HF_HUB_OFFLINE", "").strip() in ("1", "true", "True")
@@ -53,9 +53,10 @@ class VectorStore:
                 "1", "true", "True"
             )
             cls._cross_encoder_model = CrossEncoder(
-                settings.rerank_model,
+                name := settings.rerank_model,
                 local_files_only=offline,
             )
+            cls._cross_encoder_name = name
         return cls._cross_encoder_model
 
     @property

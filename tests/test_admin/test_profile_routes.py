@@ -102,6 +102,15 @@ def test_failed_preview_does_not_publish(client, monkeypatch):
     assert profile_store.read_book() == before
 
 
+def test_a_preview_says_when_the_documents_are_not_ready(client, monkeypatch):
+    from src.retrieval.services import NotAvailable
+    login(client)
+    monkeypatch.setattr(profile_routes, "run_preview", AsyncMock(side_effect=NotAvailable("Please ask again in a minute.")))
+    config = profile_store.read_book()["profiles"]["general"]["draft"]
+    response = client.post("/admin/api/answer-profiles/general/preview", json={"config": config, "question": "deploy"})
+    assert response.status_code == 503 and response.json()["detail"] == "Please ask again in a minute."
+
+
 def test_profile_copy_does_not_activate_or_copy_publication_history(client):
     login(client)
     before = profile_store.read_book()
