@@ -8,7 +8,7 @@ Use this instead of the [MCP tool connection](MCP_OPENAPI_SETUP.md) when people 
 
 - Open WebUI's **server** must be able to reach Sauron. People's browsers don't need to.
 - In Sauron, **Trust OpenWebUI user headers** must be on (**Settings → All Settings**). It is on by default.
-- Group names in Open WebUI must match the groups on your Sauron documents exactly, including capitals. They can contain accents but not commas.
+- Group names in Open WebUI must match the groups on your Sauron documents exactly, including capitals. They can contain accents but not commas. This doesn't apply once you require the [person's own sign-in](single-sign-on.md#chats-in-open-webui): then the mapping in Sauron counts.
 
 ## 1. Create a key in Sauron
 
@@ -46,7 +46,7 @@ Copy the parts in double braces exactly. Open WebUI fills them in for each quest
 | `X-Sauron-Task` | Turns on progress, sources, diagrams and follow-up questions. It also stops chat titles from searching your documents |
 | `X-OpenWebUI-Chat-Id` | Keeps the questions of one chat together in model server logs |
 
-Auth must be **None**. Any other choice sends an `Authorization` header, and Sauron then ignores the user and group headers and refuses the request.
+Leave Auth at **None** for now. **OAuth** hands on each person's own sign-in, which Sauron can check, while it can't check the names in these headers. Choose it after you have set up [single sign-on](single-sign-on.md#chats-in-open-webui) in Sauron. **Bearer** and **Session** don't work.
 
 ## 3. Give people access
 

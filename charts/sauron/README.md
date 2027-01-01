@@ -106,7 +106,7 @@ helm upgrade --install sauron ./charts/sauron \
   --set image.tag=1.0.0 \
   --set config.vllmBaseUrl=http://vllm:8000/v1 \
   --set secrets.jwtSecretKey="$(openssl rand -hex 32)" \
-  --set secrets.adminPassword='change-me'
+  --set secrets.adminPassword='<a strong password for the emergency account>'
 ```
 
 ### Air-gapped production-style
@@ -155,7 +155,7 @@ helm upgrade --install sauron ./charts/sauron \
 | `config.embeddingMode` | `local` (default, offline) or `api` |
 | `config.mcpEnabled` / `mcpPath` / `mcpStatelessHttp` | Native MCP mount configuration |
 | `persistence.*` | PVC for LanceDB + SQLite + DuckDB |
-| `secrets.*` / `secrets.existingSecret` | JWT, API keys, admin password, OpenWebUI identity secret |
+| `secrets.*` / `secrets.existingSecret` | JWT, API keys, password of the emergency account, OpenWebUI identity secret |
 | `api.enabled` / `config.mcpEnabled` | Toggle the API container or its mounted MCP endpoint |
 | `ingress.*` | Optional external access |
 
@@ -175,6 +175,28 @@ kubectl exec -n sauron deploy/sauron -c api -- python -c "import urllib.request;
 `/api/health` also remains available with an `X-API-Key` header. Update custom
 HTTP probes that still call it anonymously. API keys are empty by default;
 configure a unique bootstrap key or create application keys after admin login.
+
+## Signing in
+
+Without `secrets.adminPassword`, a new installation makes a password for the emergency account `admin` and writes it to its log once:
+
+```bash
+kubectl logs -n sauron deploy/sauron -c api | grep "new installation"
+```
+
+To have people sign in with their company account, set it up in the control panel, or with variables: `SSO_CLIENT_SECRET` in `secrets.extra` or your own Secret, the others in `config.extraEnv`. See [single sign-on](../../docs/single-sign-on.md#set-it-up-with-variables).
+
+```yaml
+config:
+  extraEnv:
+    SSO_ON: "true"
+    SSO_ADDRESS: https://login.example.org/realms/company
+    SSO_CLIENT_ID: sauron
+    SSO_NAME: Keycloak
+    SSO_GROUPS: '{"/network": ["network"]}'
+    SSO_PANEL_GROUPS: '["/sauron-admins"]'
+    CONTROL_PANEL_ADDRESS: https://sauron.example.org
+```
 
 ## Run:ai notes
 
