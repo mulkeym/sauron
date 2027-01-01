@@ -59,20 +59,11 @@ def is_own(token: str) -> bool:
         return False
 
 
-def _issuer(token: str) -> str | None:
-    """Who a token says that it is from, or nothing if it can't be read. Nothing is checked here."""
-    try:
-        said = jwt.decode(token, options={"verify_signature": False}).get("iss")
-    except (jwt.PyJWTError, UnicodeError, ValueError):
-        return None
-    return said if isinstance(said, str) else ""
-
-
 async def _service_of(services: list[sso.Service], token: str) -> sso.Service:
     """The service that a token belongs to. No other one gets to see it."""
     if not services:
         raise Problem("No sign-in service is switched on.", "An administrator can do that in Sauron, under Settings → Single sign-on.")
-    issuer = _issuer(token)
+    issuer = oidc.issuer_of(token)
     if issuer and issuer.startswith("https://sts.windows.net/"):
         raise Problem("Microsoft sent a token of its older kind.", "In Microsoft's settings of the app for Sauron, requestedAccessTokenVersion has to be 2.")
     if len(services) == 1:

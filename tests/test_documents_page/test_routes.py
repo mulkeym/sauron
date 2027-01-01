@@ -131,9 +131,18 @@ async def every_route(client, dataset, doc="guide"):
         yield method, path, await client.request(method, path, headers={"X-File-Name": "a.pdf"} if method == "POST" else {})
 
 
+def all_routes(router=routes.router, before=""):
+    """Newer versions of FastAPI keep a router inside another one as a branch of its own."""
+    for route in router.routes:
+        if hasattr(route, "original_router"):
+            yield from all_routes(route.original_router, before + route.include_context.prefix)
+        else:
+            yield before + route.path, route.methods
+
+
 async def test_this_list_has_every_route(desk):
     listed = {(m, re.sub(r"/(\d+|guide|p|u)(?=/|$)", "/{}", p)) for m, p, _ in [r async for r in every_route(desk.browser(), 1)]}
-    known = {(m, re.sub(r"\{[^}]+\}", "{}", r.path).removeprefix("/my-documents/")) for r in routes.router.routes for m in r.methods}
+    known = {(m, re.sub(r"\{[^}]+\}", "{}", path).removeprefix("/my-documents/")) for path, methods in all_routes() for m in methods}
     assert {(m, p) for m, p in known if p.startswith("api/")} == listed
 
 
@@ -148,7 +157,7 @@ async def test_without_a_session_there_is_nothing(desk):
 
 async def test_security_filters_let_every_request_through(desk):
     """Filters in front of web sites commonly allow only GET and POST, and a body only as a form, in text or as JSON."""
-    methods = {m for r in routes.router.routes for m in r.methods}
+    methods = {m for _, these in all_routes() for m in these}
     assert methods <= {"GET", "HEAD", "POST"}
     bare = await desk.client.post(f"api/datasets/{desk.guides.id}/files", content=b"%PDF-1.7", headers={"X-File-Name": "a.pdf"})
     assert bare.status_code == 400 and "Reload" in bare.json()["fix"]

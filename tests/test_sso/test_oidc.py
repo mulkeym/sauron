@@ -1,5 +1,6 @@
 """The protocol: what Sauron asks a sign-in service, and what it believes."""
 import base64
+import contextlib
 import datetime
 import hashlib
 import http.server
@@ -308,7 +309,8 @@ async def test_the_description_is_kept_and_an_old_one_helps_out(service, monkeyp
 
 # Certificates
 
-def certificate(name, by=None, authority=False):
+def certificate(name, by=None, authority=False, old=False):
+    """``old`` leaves out what newer rules ask for, as many organizations' own authorities do."""
     own = key("tls-" + name)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -316,6 +318,8 @@ def certificate(name, by=None, authority=False):
             .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=30))
             .add_extension(x509.BasicConstraints(ca=authority, path_length=None), critical=True)
             .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False))
+    if old:
+        return made.sign(by[1] if by else own, hashes.SHA256()), own
     if authority:
         made = made.add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False), critical=True)
     made = (made.add_extension(x509.SubjectKeyIdentifier.from_public_key(own.public_key()), critical=False)
@@ -324,12 +328,10 @@ def certificate(name, by=None, authority=False):
     return made, own
 
 
-@pytest.fixture(scope="module")
-def https_server(tmp_path_factory):
-    """A real server on this computer, with a certificate that only a made-up authority vouches for."""
-    folder = tmp_path_factory.mktemp("tls")
-    root = certificate("Example Organization Root CA", authority=True)
-    own, private = certificate("localhost", by=root)
+@contextlib.contextmanager
+def serving(folder, old=False):
+    root = certificate("Example Organization Root CA", authority=True, old=old)
+    own, private = certificate("localhost", by=root, old=old)
     pem = own.public_bytes(serialization.Encoding.PEM) + private.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
     (folder / "server.pem").write_bytes(pem)
@@ -354,12 +356,36 @@ def https_server(tmp_path_factory):
     server.shutdown()
 
 
+@pytest.fixture(scope="module")
+def https_server(tmp_path_factory):
+    """A real server on this computer, with a certificate that only a made-up authority vouches for."""
+    with serving(tmp_path_factory.mktemp("tls")) as there:
+        yield there
+
+
 @pytest.mark.asyncio
 async def test_own_certificate(https_server):
     address, root = https_server
     oidc.forget()
     await refused(oidc.describe(connection(address=address)), "certificate")
     assert (await oidc.describe(connection(address=address, certificate=root))).issuer == address
+
+
+@pytest.mark.asyncio
+async def test_certificates_of_an_older_authority(tmp_path, monkeypatch):
+    """Python 3.13 and later refuse them for their form alone, although browsers don't."""
+    def strict(*args, before=ssl.create_default_context, **more):
+        context = before(*args, **more)
+        context.verify_flags |= ssl.VERIFY_X509_STRICT
+        return context
+    monkeypatch.setattr(ssl, "create_default_context", strict)
+    oidc.forget()
+    with serving(tmp_path, old=True) as (address, root):
+        assert (await oidc.describe(connection(address=address, certificate=root))).issuer == address
+        oidc.forget()
+        other = certificate("Another Root CA", authority=True)[0].public_bytes(serialization.Encoding.PEM).decode()
+        await refused(oidc.describe(connection(address=address, certificate=other)), "certificate")
+        await refused(oidc.describe(connection(address=address.replace("localhost", "127.0.0.1"), certificate=root)), "certificate")
 
 
 @pytest.mark.asyncio
@@ -414,6 +440,14 @@ async def test_what_every_token_is_meant_for_is_no_program(service):
 ])
 async def test_tokens_that_dont_count(service, claims, word):
     await refused(oidc.read_token(connection(), service.access_token(**claims)), word)
+
+
+@pytest.mark.asyncio
+async def test_a_token_of_another_service_is_shown_to_nobody(service):
+    """Whoever gets a token could use it, so this service must not see those of others."""
+    foreign = service.token({"iss": "https://other.example.org", "sub": "p-1", "aud": "sauron", "exp": int(time.time()) + 300}, key_name="foreign")
+    await refused(oidc.read_token(connection(), foreign), "another service")
+    assert "/introspect" not in service.asked
 
 
 @pytest.mark.asyncio

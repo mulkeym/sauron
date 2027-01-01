@@ -127,6 +127,9 @@ def client(connection: Connection) -> httpx.AsyncClient:
     context = ssl.create_default_context(cafile=bundle or None)
     if connection.certificate:
         context.load_verify_locations(cadata=connection.certificate)
+        # Since 3.13, Python also refuses certificates whose form is older than today's rules, as those of many
+        # organizations' own authorities are. Who signed them, their dates and the name of the host are still checked.
+        context.verify_flags &= ~ssl.VERIFY_X509_STRICT
     # Given explicitly, so that "ignore certificate errors" for model servers doesn't count here.
     return httpx.AsyncClient(verify=context, timeout=SECONDS, follow_redirects=False)
 
@@ -428,6 +431,15 @@ def programs_of(fields: dict) -> list[str]:
     return list(asked or dict.fromkeys(_texts(fields.get("aud"))))
 
 
+def issuer_of(token: str) -> str | None:
+    """Who a token says that it is from, or nothing if it can't be read. Nothing is checked here."""
+    try:
+        said = jwt.decode(token, options={"verify_signature": False}).get("iss")
+    except (jwt.PyJWTError, UnicodeError, ValueError):
+        return None
+    return said if isinstance(said, str) else ""
+
+
 async def read_token(connection: Connection, token: str) -> Arrived:
     description = await describe(connection)
     try:
@@ -436,6 +448,8 @@ async def read_token(connection: Connection, token: str) -> Arrived:
     except (jwt.PyJWTError, UnicodeError, binascii.Error):
         claims = await _ask_about(connection, description, token)
     except UnknownKey:
+        if (issuer_of(token) or description.issuer) != description.issuer:
+            raise Problem("The sign-in comes from another service.") from None  # which this one shouldn't get to see
         if not description.introspect:
             raise
         claims = await _ask_about(connection, description, token)
