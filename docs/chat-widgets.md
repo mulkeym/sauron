@@ -73,7 +73,7 @@ Tables of outside databases belong to no dataset, so widgets don't use them.
 
 ## Signing in
 
-**Sign in to ask** opens a small window with your sign-in service, because these services refuse to be shown in a frame. Afterwards the chat goes on where it was. A sign-in lasts 60 minutes and ends with the browser tab.
+**Sign in to ask** opens a small window with your sign-in service, because these services refuse to be shown in a frame. Afterwards the chat goes on where it was. A sign-in lasts [as long as one to My documents](single-sign-on.md#how-long-a-sign-in-lasts), 60 minutes at the start, and ends with the browser tab.
 
 If the browser or the service cuts the connection between the two windows, the chat goes on in the small window.
 
