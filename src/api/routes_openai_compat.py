@@ -8,7 +8,7 @@ import time
 import uuid
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from src.api import openwebui, openwebui_stream
@@ -87,11 +87,12 @@ async def chat_completions(
 ):
     # Application credentials never grant document access on their own. Use
     # the same user identity and configured forwarding rules as the MCP endpoint.
-    from src.mcp.auth import extract_mcp_context, MCPAuthenticationError
+    from src.mcp.auth import identify, MCPAuthenticationError
     try:
-        identity = extract_mcp_context(dict(http.headers))
+        identity = await identify(dict(http.headers))
     except MCPAuthenticationError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        # Chat programs show the message of an "error", as OpenAI sends it.
+        return JSONResponse({"detail": str(exc), "error": {"message": str(exc), "type": "authentication_error"}}, status_code=exc.status_code)
     user_groups = identity.groups
     agent_id = identity.agent_id or identity.username
 
@@ -109,6 +110,11 @@ async def chat_completions(
         if payload.stream:
             return _event_stream(openwebui_stream.stream_text(payload.model, reply))
         return _completion(payload.model, reply)
+
+    if identity.no_access:
+        if payload.stream:
+            return _event_stream(openwebui_stream.stream_text(payload.model, identity.no_access))
+        return _completion(payload.model, identity.no_access)
 
     # Extract the last user message as the question
     question = ""

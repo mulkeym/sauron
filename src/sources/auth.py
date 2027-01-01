@@ -33,6 +33,9 @@ async def require_download_identity(request: Request, doc_id: str, revision: str
 
     if not validate_api_key(request.headers.get("x-api-key", "")):
         raise reject(403, "Invalid or missing application key")
+    if settings.require_own_sign_in:  # the groups of these downloads are named by Open WebUI
+        raise reject(403, "Sauron requires each person's own sign-in, which downloads through Open WebUI don't have. "
+                          "People who manage a dataset can download its files in My documents.")
     secret = settings.source_download_jwt_secret
     token = request.headers.get("x-sauron-download-identity", "")
     if len(secret) < 32 or not token:

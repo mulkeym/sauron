@@ -2,8 +2,18 @@
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
 
+from src.mcp.auth import current_mcp_context
+
 ANSWER_TOOL = "tool_answer_from_documents"
 LEGACY_ANSWER_TOOL = "tool_ask"
+
+
+def _no_access() -> str:
+    """Somebody whose groups give nothing should hear that, and not that no document was found."""
+    try:
+        return current_mcp_context().no_access
+    except ValueError:
+        return ""  # called without HTTP; each tool checks for itself who asks
 
 
 class AnswerToolContract(Middleware):
@@ -14,6 +24,8 @@ class AnswerToolContract(Middleware):
         return [tool for tool in tools if tool.name != LEGACY_ANSWER_TOOL]
 
     async def on_call_tool(self, context, call_next):
+        if told := _no_access():
+            raise ToolError(told)
         if context.message.name in {ANSWER_TOOL, LEGACY_ANSWER_TOOL}:
             arguments = context.message.arguments or {}
             question = arguments.get("question")

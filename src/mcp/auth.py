@@ -1,6 +1,7 @@
 # src/mcp/auth.py
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from urllib.parse import unquote
 
@@ -26,6 +27,7 @@ class MCPContext:
     api_key: str
     agent_id: str = ""
     identity_source: str = "sauron-jwt"
+    no_access: str = ""  # what to tell somebody whose company groups give nothing
 
 
 def _normalise_headers(headers: dict) -> dict[str, str]:
@@ -134,6 +136,68 @@ def extract_mcp_context(headers: dict) -> MCPContext:
         api_key=api_key,
         identity_source="sauron-jwt",
     )
+
+
+NO_SIGN_IN = ("Sauron needs your own sign-in with each question, and none came with this one. "
+              "Sign out of the program that you ask with, and sign in there again with your company account.")
+
+
+def _forwarded_name(headers: dict[str, str]) -> str:
+    """What the program calls the person. Only good for a list, because nobody has checked it."""
+    names = (settings.mcp_openwebui_username_header, "x-sauron-username", "x-openwebui-user-email", "x-openwebui-user-name")
+    return next((name for name in (headers.get(n.lower(), "").strip() for n in names) if name), "")
+
+
+def _as_header(subject: str) -> str:
+    """The ID of a person, in a form that every header can carry."""
+    good = subject.isascii() and subject.isprintable() and len(subject) <= 200
+    return subject if good else hashlib.sha256(subject.encode()).hexdigest()
+
+
+async def identify(headers: dict) -> MCPContext:
+    """Who asks, like extract_mcp_context, and also by the sign-in of a company account that a program hands on.
+
+    Until an administrator requires these, they are only counted, and what Open WebUI says about people is what counts.
+    Afterwards nothing else does, except Sauron's own signed tokens.
+    """
+    from src.api.routes_ingest import get_metadata_store
+    from src.sso import store as sso, tokens
+    from src.sso.oidc import Problem
+    headers = _normalise_headers(headers)
+    api_key = headers.get("x-api-key", "")
+    if not api_key or not validate_api_key(api_key):
+        raise MCPAuthenticationError("Invalid or missing API key", status_code=403)
+    kind, _, token = headers.get("authorization", "").partition(" ")
+    token = token.strip() if kind.lower() == "bearer" else ""
+    if token and tokens.is_own(token):
+        # Alone, because names from Open WebUI would otherwise go first.
+        return extract_mcp_context({k: v for k, v in headers.items() if k != "x-openwebui-user-jwt"} if settings.require_own_sign_in else headers)
+    store, name = get_metadata_store(), _forwarded_name(headers)
+
+    if not settings.require_own_sign_in:
+        if "authorization" not in headers:
+            context = extract_mcp_context(headers)
+        else:
+            others = {k: v for k, v in headers.items() if k != "authorization"}
+            named = "x-openwebui-user-jwt" in headers or settings.mcp_openwebui_trust_headers
+            context = extract_mcp_context(others if named and await sso.services(store) else headers)
+        tokens.count(store, context.username, token)
+        return context
+
+    if not token:
+        tokens.count(store, name)
+        raise MCPAuthenticationError(NO_SIGN_IN)
+    try:
+        asking = await tokens.read(store, token)
+    except Problem as problem:
+        tokens.count(store, name, came=problem)
+        raise MCPAuthenticationError(f"Sauron can't use your sign-in. {problem} {problem.fix}".strip()) from None
+    tokens.count(store, name or asking.name, came=asking)
+    told = (f"You're signed in as {asking.name}, but none of your groups gives you access to documents in Sauron yet. "
+            # Indented, so that chat programs show the names of the groups letter by letter.
+            f"Send this to your administrator:\n\n    {' '.join(asking.no_access.split())}") if asking.no_access else ""
+    return MCPContext(username=asking.name, groups=asking.groups, api_key=api_key, agent_id=_as_header(asking.subject),
+                      identity_source="sign-in", no_access=told)
 
 
 def mcp_llm_session_kwargs() -> dict:
