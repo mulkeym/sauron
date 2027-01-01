@@ -4,6 +4,7 @@ Needs Playwright, like tests/test_admin/test_playground_markdown_browser.py; ski
 """
 import asyncio
 import contextlib
+import io
 import os
 import re
 import socket
@@ -13,6 +14,7 @@ from urllib.parse import unquote, urlencode, urlsplit
 
 import pytest
 import pytest_asyncio
+from PIL import Image
 
 from src.config import settings
 from src.db.models import SignedIn
@@ -172,6 +174,26 @@ async def test_the_bubble_stands_in_until_the_eye_is_there(web):
     await expect(button.locator("img")).to_be_visible()
     await expect(button).to_have_class("eye")
     assert web.errors == []
+
+
+async def test_a_picture_of_your_own_takes_the_place_of_the_eye(web, monkeypatch, tmp_path):
+    from src import branding
+    monkeypatch.setattr(branding, "PLACE", tmp_path / "picture.png")
+    monkeypatch.setattr(settings, "brand_name", "Northwind")
+    Image.new("RGB", (300, 200), "navy").save(made := io.BytesIO(), "PNG")
+    branding.keep(branding.fitted(made.getvalue()))
+    try:
+        await anyone(web, picture="eye")
+        page = await web.visit()
+        picture = page.locator("button img")
+        await expect(picture).to_be_visible()
+        assert re.search(r"/sauron/widgets/static/brand\.png\?v=\w+$", await picture.get_attribute("src"))
+        assert await picture.evaluate("e => [e.naturalWidth, getComputedStyle(e).marginTop]") == [branding.SIDE, "0px"]
+        chat = await web.chat(page)
+        await expect(chat.locator("header img")).to_be_visible()
+        assert await chat.locator("header img").evaluate("e => e.naturalWidth") == branding.SIDE
+    finally:
+        branding.keep(None)
 
 
 async def test_opening_a_slow_chat_says_nothing_in_the_console(web):
