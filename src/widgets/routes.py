@@ -38,6 +38,7 @@ async def _guard(request: Request):
 
 
 router = APIRouter(prefix=address.PATH, include_in_schema=False, dependencies=[Depends(_guard)])
+checking = APIRouter(prefix=address.PATH, include_in_schema=False)  # also before an address is saved
 
 
 def _no(refused: Refused) -> JSONResponse:
@@ -76,14 +77,6 @@ async def static(name: str):
     folder, kind = FILES[name]
     # Websites show the eye on their button.
     return FileResponse(folder / name, media_type=kind, headers={"Cache-Control": "no-cache", **(ANY_SITE if name == "eye.svg" else {})})
-
-
-@router.get("/check")
-async def check(request: Request, key: str = ""):
-    """For the button "Check" in the control panel: whether its browser reaches this Sauron here, and whom Sauron takes it for."""
-    if not address.checks(key):
-        raise HTTPException(404)
-    return JSONResponse({"sauron": True, "you": visitors.address_of(request), "proxy": visitors.unlisted_proxy(request)}, headers=ANY_SITE)
 
 
 router.include_router(sign_in_routes.back)  # before the pages with the name of a widget
@@ -147,3 +140,11 @@ async def ask(slug: str, request: Request):
 
 
 router.include_router(sign_in_routes.router)
+
+
+@checking.get("/check")
+async def check(request: Request, key: str = ""):
+    """For the button "Check" in the control panel: whether its browser reaches this Sauron here, and whom Sauron takes it for."""
+    if not address.checks(key):
+        raise HTTPException(404)
+    return JSONResponse({"sauron": True, "you": visitors.address_of(request), "proxy": visitors.unlisted_proxy(request)}, headers=ANY_SITE)

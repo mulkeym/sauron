@@ -14,6 +14,7 @@ from src.audit.answers import ANSWERED, ASKED_BACK, FAILED, GAPS, NO_ANSWER, STO
 from src.auth.emergency import built_in_password
 from src.config import settings
 from src.db.models import QueryActivity
+from src.widgets import store as widgets
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -118,14 +119,18 @@ async def question_rows(request: Request):
 
 @router.get("/api/questions/{number}", response_class=HTMLResponse)
 async def question_details(request: Request, number: int):
-    async with _admin().get_metadata_store().session_factory() as session:
+    store, widget = _admin().get_metadata_store(), ""
+    async with store.session_factory() as session:
         row = await session.get(QueryActivity, number)
     if row is None:
         raise HTTPException(status_code=404, detail="This question is no longer stored")
+    if row.source == "widget":  # Of one that was deleted, only the name in its address is left.
+        found = await widgets.by_slug(store, row.tool)
+        widget = found.name if found else row.tool
     asked = statistics.question(row)
     steps, begun, whole = [], 0.0, sum(asked.steps.values())
     for name, seconds in asked.steps.items():
         steps.append({"step": name, "seconds": seconds, "from": round(100 * begun / whole, 2), "share": round(100 * seconds / whole, 2)})
         begun += seconds
-    return _page(request, "question_details.html", asked=asked, steps=steps, groups=row.user_groups or [], sources=row.sources or [],
+    return _page(request, "question_details.html", asked=asked, widget=widget, steps=steps, groups=row.user_groups or [], sources=row.sources or [],
                  notes=row.notes or [], error=row.error, pictures=row.pictures or 0, why=statistics.REASONS.get(asked.reason))

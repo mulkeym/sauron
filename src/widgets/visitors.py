@@ -40,8 +40,8 @@ def _peer(request) -> str:
 
 def address_of(request) -> str:
     """Empty if it isn't known. Each listed proxy is believed about the one before it, from the last one on."""
-    here, trusted = _peer(request), _trusted()
-    for said in reversed(",".join(request.headers.getlist("x-forwarded-for")).split(",")) if request.headers.getlist("x-forwarded-for") else ():
+    here, trusted, forwarded = _peer(request), _trusted(), request.headers.getlist("x-forwarded-for")
+    for said in reversed(",".join(forwarded).split(",") if forwarded else []):
         if not inside(here, trusted):
             break
         here = str(_ip(said) or "")
@@ -50,5 +50,6 @@ def address_of(request) -> str:
 
 def unlisted_proxy(request) -> str:
     """The address of a proxy that Sauron doesn't believe yet, if the visitor comes through one."""
-    here = _peer(request)
-    return here if "x-forwarded-for" in request.headers and not inside(here, _trusted()) else ""
+    here, said = _peer(request), ",".join(request.headers.getlist("x-forwarded-for"))
+    # Uvicorn itself believes a proxy on the same computer. Then the visitor is already in the proxy's place.
+    return here if said and not inside(here, _trusted()) and here not in {str(_ip(one) or "") for one in said.split(",")} else ""

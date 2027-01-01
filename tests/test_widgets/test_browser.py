@@ -31,12 +31,12 @@ HEAD = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="v
 
 @pytest_asyncio.fixture
 async def web(desk, monkeypatch):
-    """Sauron behind a proxy that passes on /sauron, two websites, and a browser."""
+    """Sauron behind a proxy that passes on /sauron, its control panel without one, two websites, and a browser."""
     import uvicorn
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
-    sauron, portal, other, login = (f"http://{name}.localhost:{port}" for name in ("sauron", "portal", "other", "login"))
+    sauron, portal, other, login, panel = (f"http://{name}.localhost:{port}" for name in ("sauron", "portal", "other", "login", "panel"))
     monkeypatch.setattr(settings, "figure_public_base_url", sauron + "/sauron")
     pages, login_headers = {}, {}
 
@@ -54,6 +54,8 @@ async def web(desk, monkeypatch):
         host = dict(scope["headers"]).get(b"host", b"").decode().split(".")[0]
         if host == "sauron" and scope["path"].startswith("/sauron/"):
             return await desk.app({**scope, "path": scope["path"][7:], "raw_path": scope["raw_path"][7:]}, receive, to_the_login(send))
+        if host == "panel":
+            return await desk.app(scope, receive, send)
         html, headers = pages.get(scope["path"], ("", {})) if host in ("portal", "other") else ("", {})
         if host == "login" and scope["path"] == "/authorize":
             asked = scope["query_string"].decode()
@@ -62,7 +64,7 @@ async def web(desk, monkeypatch):
         await send({"type": "http.response.start", "status": 200 if html else 404,
                     "headers": [(b"content-type", b"text/html; charset=utf-8"), *((k.lower().encode(), v.encode()) for k, v in headers.items())]})
         await send({"type": "http.response.body", "body": html.encode()})
-    server = uvicorn.Server(uvicorn.Config(everything, host="127.0.0.1", port=port, log_level="warning", lifespan="off"))
+    server = uvicorn.Server(uvicorn.Config(everything, host="127.0.0.1", port=port, log_level="warning", lifespan="off", proxy_headers=False))
     running = asyncio.create_task(server.serve())
     code = f'<script src="{sauron}/sauron/widgets/chat.js" data-widget="field-help" async></script>'
     frame = f'<iframe src="{sauron}/sauron/widgets/field-help" title="Help" width="400" height="640"></iframe>'
@@ -79,15 +81,16 @@ async def web(desk, monkeypatch):
         browser = await pw.chromium.launch(executable_path=executable, headless=True)
         outside, errors = [], []
 
-        async def visit(url=None, script="", **options):
+        async def visit(url=None, script="", cookies=(), **options):
             context = await browser.new_context(**{"viewport": {"width": 1200, "height": 900}, **options})
             context.set_default_timeout(PATIENCE)
+            await context.add_cookies(list(cookies))
             if script:
                 await context.add_init_script(script)
 
             async def go(route):
                 address = route.request.url
-                if urlsplit(address).netloc in (urlsplit(a).netloc for a in (sauron, portal, other, login)) or address.startswith(("data:", "blob:")):
+                if urlsplit(address).netloc in (urlsplit(a).netloc for a in (sauron, portal, other, login, panel)) or address.startswith(("data:", "blob:")):
                     return await route.continue_()
                 outside.append(address)
                 await route.abort()
@@ -103,7 +106,7 @@ async def web(desk, monkeypatch):
             if kind == "button":
                 await page.get_by_role("button", name="Field help", exact=True).click()
             return page.frame_locator("iframe")
-        yield SimpleNamespace(desk=desk, sauron=sauron, portal=portal, other=other, website=website, visit=visit, chat=chat, code=code, frame=frame, outside=outside, errors=errors, login_headers=login_headers)
+        yield SimpleNamespace(desk=desk, sauron=sauron, portal=portal, other=other, panel=panel, website=website, visit=visit, chat=chat, code=code, frame=frame, outside=outside, errors=errors, login_headers=login_headers)
         await browser.close()
     server.should_exit = True
     await running

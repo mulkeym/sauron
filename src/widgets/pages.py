@@ -16,8 +16,8 @@ from src.widgets.store import text_on
 STATIC = Path(__file__).parent / "static"
 
 
-def _page(name: str, status: int = 200, sites: list[str] | None = None, **values) -> HTMLResponse:
-    page = Template((STATIC / name).read_text()).substitute(base=html.escape(urlsplit(address.address()).path), **values)
+def _page(name: str, status: int = 200, sites: list[str] | None = None, base: str | None = None, **values) -> HTMLResponse:
+    page = Template((STATIC / name).read_text()).substitute(base=html.escape(urlsplit(address.address()).path if base is None else base), **values)
     return HTMLResponse(page, status, headers={} if sites is None else {"Content-Security-Policy": address.policy(sites)})
 
 
@@ -27,9 +27,10 @@ def facts(widget) -> dict:
             "color": widget.color, "on_color": text_on(widget.color), "theme": widget.theme, "days": settings.question_history_days, "longest": settings.widget_longest_question}
 
 
-def chat(widget, preview: bool = False) -> HTMLResponse:
+def chat(widget, preview: str | None = None) -> HTMLResponse:
+    """``preview`` is the address of the one in the control panel."""
     shown = facts(widget)
-    return _page("page.html", sites=widget.sites, title=html.escape(widget.title), widget=html.escape(json.dumps(shown)), preview=" data-preview" if preview else "",
+    return _page("page.html", sites=widget.sites if preview is None else ["'self'"], base=preview, title=html.escape(widget.title), widget=html.escape(json.dumps(shown)), preview=" data-preview" if preview else "",
                  **{name: shown[name] for name in ("theme", "color", "on_color")})
 
 

@@ -8,7 +8,7 @@ from tests.test_admin.test_overview import panel  # noqa: F401  (a fixture)
 MENU = {
     "/admin/": "Overview", "/admin/questions": "Questions", "/admin/playground": "Playground", "/admin/datasets": "Datasets",
     "/admin/documents": "Documents", "/admin/queue": "Reading queue", "/admin/diagrams": "Diagrams", "/admin/knowledge-graph": "Knowledge graph",
-    "/admin/settings": "Settings", "/admin/connectors": "Connectors", "/admin/audit": "Audit log"}
+    "/admin/settings": "Settings", "/admin/widgets": "Widgets", "/admin/connectors": "Connectors", "/admin/audit": "Audit log"}
 SETTINGS = ["/admin/settings/" + name for name in ("sign-on", "security", "my-documents", "models", "answers", "profiles", "retrieval", "system", "maintenance", "advanced")]
 UNDER_SETTINGS = SETTINGS + ["/admin/categories", "/admin/proposals", "/admin/hints"]
 

@@ -251,6 +251,17 @@ dialog h2 { font-size: 18px; font-weight: 650; letter-spacing: -.01em; margin-bo
   .now { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .now > div { border-left: 0; border-top: 1px solid var(--line); } .now > div:nth-child(-n+2) { border-top: 0; } .now > div:nth-child(even) { border-left: 1px solid var(--line); }
   .head { flex-direction: column; gap: 12px; } .head .end { margin: 0; flex-wrap: wrap; } .hero { font-size: 48px; } .tabs { overflow-x: auto; max-width: 100%; }
 }
+/* Widgets */
+.code { position: relative; max-width: 760px; } .code pre { padding-right: 92px; } .code .btn { position: absolute; top: 8px; right: 8px; } .for-code { margin-top: 12px; } .for-code > .muted { margin-top: 10px; max-width: 76ch; }
+.pick { display: grid; gap: 10px; } .pick .under .fine { margin-top: 6px; }
+.numbers { display: grid; gap: 12px; } .numbers label { display: flex; align-items: center; gap: 10px; } .set .numbers input[type="number"] { width: 104px; flex: none; }
+.swatch { display: flex; gap: 10px; align-items: center; } .set .swatch input[type="color"] { width: 52px; padding: 4px; cursor: pointer; } .set .swatch input[type="text"] { width: 110px; }
+.savebar form { display: contents; } .set:has(+ .savebar) { border: 0; } .st.ok svg.i { color: var(--accent); } #checked:empty { display: none; } #checked > * + * { margin-top: 10px; }
+.chat-frame { flex: 1; width: 100%; min-height: 420px; max-height: 620px; border: 1px solid var(--line); border-radius: 16px; background: var(--ground); }
+.launch { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; background: var(--cw, var(--accent)); color: var(--on-cw, var(--on-accent)); box-shadow: var(--lift); flex: none; align-self: flex-end; } .left > .launch { align-self: flex-start; }
+.launch svg.i { width: 27px; height: 27px; } .launch.with-eye { background: var(--raised); box-shadow: var(--lift), inset 0 0 0 2px var(--cw, var(--accent)); } .launch img { margin-top: -6px; }
+@media (min-width: 1241px) { .show-it, .show header .square { display: none; } }
+
 @media (max-width: 1240px) {
   .app:has(> .details:not([hidden], :empty)) { grid-template-columns: 232px minmax(0, 1fr); }
   .details { position: fixed; inset: 0 0 0 auto; width: min(400px, 100vw); background: var(--ground); box-shadow: var(--lift); z-index: 10; }

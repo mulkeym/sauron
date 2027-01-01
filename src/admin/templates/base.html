@@ -1,12 +1,12 @@
 {% import "macros.html" as ui %}
 {% set here = request.url.path if request else "" %}
 {# What a form got wrong is shown at the address of the form, so the page has to say itself where it belongs. #}
-{% if here.startswith("/admin/api/") and active %}{% set here = "/admin/" ~ active if active in ("connectors", "audit") else "/admin/settings" %}{% endif %}
+{% if here.startswith("/admin/api/") and active %}{% set here = "/admin/" ~ active if active in ("connectors", "audit", "widgets") else "/admin/settings" %}{% endif %}
 {% set menu = [
   ("", [("/admin/", "Overview", "over"), ("/admin/questions", "Questions", "ask"), ("/admin/playground", "Playground", "play")]),
   ("Library", [("/admin/datasets", "Datasets", "set"), ("/admin/documents", "Documents", "file"), ("/admin/queue", "Reading queue", "queue"),
                ("/admin/diagrams", "Diagrams", "pic"), ("/admin/knowledge-graph", "Knowledge graph", "graph")]),
-  ("Administration", [("/admin/settings", "Settings", "gear"), ("/admin/connectors", "Connectors", "plug"), ("/admin/audit", "Audit log", "log")]),
+  ("Administration", [("/admin/settings", "Settings", "gear"), ("/admin/widgets", "Widgets", "chat"), ("/admin/connectors", "Connectors", "plug"), ("/admin/audit", "Audit log", "log")]),
 ] %}
 {% set under_settings = ["/admin/categories", "/admin/proposals", "/admin/hints"] %}
 {% macro is_here(href) %}{% if here == href or (href != "/admin/" and here.startswith(href ~ "/")) or (href == "/admin/settings" and here in under_settings) %}yes{% endif %}{% endmacro %}

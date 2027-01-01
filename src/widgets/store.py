@@ -117,11 +117,14 @@ def _clean(typed: dict, known: dict) -> dict:
         "sites": sites(typed["sites"]), "networks": networks(typed["networks"]), "datasets": _datasets(typed["datasets"], known, values["who"])}
 
 
+DARK_TEXT, LIGHT_TEXT = "#0b0b0b", "#ffffff"
+
+
 def text_on(color: str) -> str:
-    """Black or white, whichever can be read better on it."""
+    """Black or white, whichever can be read better on it. static/widgets.js does the same for the preview."""
     parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
     red, green, blue = (c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4 for c in parts)
-    return "#0b0b0b" if .2126 * red + .7152 * green + .0722 * blue > .18 else "#ffffff"
+    return DARK_TEXT if .2126 * red + .7152 * green + .0722 * blue > .18 else LIGHT_TEXT
 
 
 # In the database

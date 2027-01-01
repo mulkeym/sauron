@@ -240,6 +240,8 @@ async def test_only_the_control_panel_learns_what_sauron_sees(desk, monkeypatch)
     assert came.json() == {"sauron": True, "you": "192.0.2.50", "proxy": ""} and came.headers["access-control-allow-origin"] == "*"
     behind = {"X-Forwarded-For": "203.0.113.9"}
     assert (await desk.client.get("check", params={"key": key}, headers=behind)).json() == {"sauron": True, "you": "192.0.2.50", "proxy": "192.0.2.50"}
+    already = {"X-Forwarded-For": "192.0.2.50"}  # Uvicorn has put the visitor in the place of a proxy on this computer
+    assert (await desk.client.get("check", params={"key": key}, headers=already)).json() == {"sauron": True, "you": "192.0.2.50", "proxy": ""}
     monkeypatch.setattr(settings, "trusted_proxies", "192.0.2.0/24")
     assert (await desk.client.get("check", params={"key": key}, headers=behind)).json() == {"sauron": True, "you": "203.0.113.9", "proxy": ""}
 
@@ -247,7 +249,7 @@ async def test_only_the_control_panel_learns_what_sauron_sees(desk, monkeypatch)
 async def test_security_filters_let_every_request_through(desk):
     """Filters in front of websites commonly allow only GET and POST, and a body only as a form."""
     from tests.test_documents_page.test_routes import all_routes
-    found = dict(all_routes(routes.router))
+    found = dict([*all_routes(routes.checking), *all_routes(routes.router)])
     assert {m for methods in found.values() for m in methods} <= {"GET", "HEAD", "POST"}
     # A new one needs a look at who may use it.
     assert set(found) == {"/widgets" + path for path in ("/chat.js", "/static/{name}", "/check", "/signed-in", "/{slug}", "/{slug}/look", "/{slug}/me", "/{slug}/ask", "/{slug}/session",

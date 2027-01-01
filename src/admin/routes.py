@@ -2065,6 +2065,8 @@ from src.admin.group_routes import router as group_router
 router.include_router(group_router)
 from src.admin.overview_routes import router as overview_router
 router.include_router(overview_router)
+from src.admin.widget_routes import router as widget_router
+router.include_router(widget_router)
 
 
 @router.get("/diagrams", response_class=HTMLResponse)
