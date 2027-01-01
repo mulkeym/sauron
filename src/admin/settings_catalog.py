@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import get_args, get_origin, Literal
 
-from src.config import (DIAGRAM_LINK_FIELDS, ONLY_CHOSEN, Settings, chosen_in_panel, diagram_environment_values,
+from src.config import (DIAGRAM_LINK_FIELDS, FOLLOW_ENVIRONMENT, ONLY_CHOSEN, Settings, chosen_in_panel, diagram_environment_values,
                         link_settings_without_panel, settings)
 
 SETTINGS_PATH = Path("data/settings.json")
@@ -47,7 +47,7 @@ def _saved() -> dict:
 def configured_values():
     """What is saved, also if it only counts after a restart, and what is in force for everything else."""
     saved = _saved()
-    return settings.model_dump() | {name: saved[name] for name in RESTART_FIELDS | DIAGRAM_LINK_FIELDS if name in saved}
+    return settings.model_dump() | {name: saved[name] for name in RESTART_FIELDS | FOLLOW_ENVIRONMENT if name in saved}
 
 
 def prepare_update(form):
@@ -108,7 +108,7 @@ def persist_settings(values):
     Everything else follows the environment, and secrets from there never get into the file."""
     chosen, before = _saved(), configured_values()
     values = {name: value for name, value in values.items()
-              if (name in chosen or value != before[name]) and (value or name not in DIAGRAM_LINK_FIELDS)} | {ONLY_CHOSEN: True}
+              if (name in chosen or value != before[name]) and (value or name not in FOLLOW_ENVIRONMENT)} | {ONLY_CHOSEN: True}
     SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=SETTINGS_PATH.parent)
     try:
@@ -131,6 +131,7 @@ def settings_catalog():
         if name in MEASURED:
             continue
         group = ("Inline diagrams" if name in DIAGRAM_LINK_FIELDS
+                 else "Chat widgets" if name.startswith("widget") or name == "trusted_proxies"
                  else "Original document downloads" if name.startswith("source_")
                  else "Technical answers" if name.startswith(("revision_selection_", "technical_", "procedure_retrieval_", "troubleshooting_retrieval_"))
                  else "Models and embeddings" if name.startswith(("vllm_", "embedding_", "llm_", "rerank_"))

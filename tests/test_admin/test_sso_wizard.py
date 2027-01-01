@@ -72,6 +72,7 @@ async def test_the_first_step_shows_what_to_register(desk):
     page = await desk.page("/new")
     text = words(page)
     assert f"{HERE}/admin/signed-in" in page and "https://chat.example.org/sauron/my-documents/signed-in" in page
+    assert "https://chat.example.org/sauron/widgets/signed-in" in page
     assert all(name in text for name in ("Keycloak", "PingFederate", "Microsoft", "Any other")) and "SAML" not in text
     assert "Nothing changes for anybody until the last step" in text
 
@@ -192,6 +193,7 @@ async def test_my_documents_may_be_off(desk, monkeypatch):
     monkeypatch.setattr(settings, "figure_public_base_url", "")
     page = words(await desk.page("/new"))
     assert "my-documents/signed-in" not in page and "My documents is off" in page
+    assert "widgets/signed-in" not in page and "Chat widgets have no address yet" in page
 
 
 async def test_two_services_need_two_names(desk):

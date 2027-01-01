@@ -63,6 +63,7 @@ class MetadataStore:
                 ("sources", "query_activity", "TEXT"),
                 ("notes", "query_activity", "TEXT"),
                 ("pictures", "query_activity", "INTEGER"),
+                ("state", "signed_in", "TEXT DEFAULT 'ok'"),
             ]
             for col, table, col_type in migrations:
                 try:

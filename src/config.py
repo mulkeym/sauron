@@ -5,23 +5,25 @@ from pydantic import Field, field_validator
 from typing import Literal
 
 DIAGRAM_LINK_FIELDS = frozenset({"figure_public_base_url", "figure_link_ttl_seconds", "figure_link_signing_secret"})
+# Emptied in the control panel, they follow the environment again.
+FOLLOW_ENVIRONMENT = DIAGRAM_LINK_FIELDS | {"widgets_address", "trusted_proxies"}
 ONLY_CHOSEN = "link_settings_only_if_chosen"  # in the settings file: see chosen_in_panel
 
 
 def diagram_environment_values():
-    """The diagram-link settings that .env or the process environment (which wins) sets."""
+    """Those of FOLLOW_ENVIRONMENT that .env or the process environment (which wins) sets."""
     import os
     from dotenv import dotenv_values
     values = {key.lower(): value for key, value in dotenv_values(".env").items()}
     values.update({key.lower(): value for key, value in os.environ.items()})
     return {key: value for key, value in values.items()
-            if key in DIAGRAM_LINK_FIELDS and value is not None and value.strip()}
+            if key in FOLLOW_ENVIRONMENT and value is not None and value.strip()}
 
 
 def link_settings_without_panel() -> dict:
-    """The diagram-link settings as they are while nobody sets them in the control panel."""
+    """Those of FOLLOW_ENVIRONMENT as they are while nobody sets them in the control panel."""
     started = Settings()
-    return {name: getattr(started, name) for name in DIAGRAM_LINK_FIELDS}
+    return {name: getattr(started, name) for name in FOLLOW_ENVIRONMENT}
 
 
 def chosen_in_panel(saved: dict) -> dict:
@@ -331,7 +333,7 @@ class Settings(BaseSettings):
     figure_link_ttl_seconds: int = Field(default=900, ge=30, le=86400, title="Diagram link lifetime (seconds)", description="Lifetime of a newly issued diagram link (30 seconds to 24 hours). Old chat images cannot be fetched after expiry; previously downloaded copies cannot be revoked.")
     figure_link_signing_secret: str = Field(default="", title="Diagram link signing secret", description="Dedicated random secret of at least 32 characters, shared by all Sauron replicas. Rotating or clearing it revokes existing links. Leave blank when editing to keep the saved value.")
 
-    @field_validator(*DIAGRAM_LINK_FIELDS, "admin_username", "admin_password", mode="before")
+    @field_validator(*FOLLOW_ENVIRONMENT, "admin_username", "admin_password", mode="before")
     @classmethod
     def blank_diagram_environment_uses_default(cls, value, info):
         # Compose forwards unset values as empty strings, including the TTL.
@@ -340,7 +342,26 @@ class Settings(BaseSettings):
             return cls.model_fields[info.field_name].default
         return value
 
-    @field_validator("figure_public_base_url", "control_panel_address")
+    # Chat widgets on other websites
+    widgets_address: str = Field(default="", title="Address for chat widgets", description="Where the browsers of people on your websites reach Sauron, without /widgets. Empty: the public address of Sauron.")
+    trusted_proxies: str = Field(default="", title="Proxies in front of Sauron", description="IP addresses or networks of your own proxies, separated by commas. Only from them does Sauron believe which address a visitor has. It is needed for widgets that open only from certain networks.")
+    widget_longest_question: int = Field(default=4000, ge=100, le=100_000, title="Longest question in a chat widget (letters)", description="A longer one is refused, and the person is told.")
+    widget_longest_line: int = Field(default=20, ge=0, le=1000, title="People who can wait at a chat widget", description="Counted for each widget, when more people ask than are answered at the same time. Others are asked to come back later. 0: nobody waits.")
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def validate_trusted_proxies(cls, value):
+        import ipaddress
+        found = []
+        for text in value.replace(",", " ").split():
+            try:
+                network = ipaddress.ip_network(text, strict=False)
+            except ValueError:
+                raise ValueError(f"{text} is not an IP address or a network") from None
+            found.append(str(network.network_address) if network.num_addresses == 1 else str(network))
+        return ", ".join(found)
+
+    @field_validator("figure_public_base_url", "control_panel_address", "widgets_address")
     @classmethod
     def validate_figure_public_base_url(cls, value):
         from urllib.parse import urlsplit

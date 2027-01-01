@@ -18,6 +18,8 @@ from src.sso import store as sso
 from src.sso.groups import gives
 
 PANEL, DOCUMENTS = "panel", "documents"
+WIDGETS, CHAT = "widgets", "chat"  # the code that a sign-in window hands over once, and the session it becomes
+CODE_SECONDS = 120
 EMERGENCY = 0  # stands for the emergency account where others have a service
 KEY = Path("data/session.key")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -32,6 +34,7 @@ class Person:
     panel: bool
     expires_at: int
     company_groups: tuple[str, ...] = ()
+    state: str = "ok"  # why there are none: missing, too_many
 
 
 def _key() -> bytes:
@@ -56,10 +59,11 @@ def _hash(place: str, token: str) -> str:
     return hmac.new(_key(), f"sauron-session-v1:{place}:{token}".encode(), hashlib.sha256).hexdigest()
 
 
-async def start(store, place: str, *, name: str, service_id: int, subject: str, company_groups: list[str], seconds: int) -> str:
+async def start(store, place: str, *, name: str, service_id: int, subject: str, company_groups: list[str], seconds: int,
+                state: str = "ok") -> str:
     token = secrets.token_urlsafe(32)
     await sso.add_signed_in(store, token_hash=_hash(place, token), place=place, name=name, service_id=service_id, subject=subject,
-                            company_groups=company_groups, expires_at=int(time.time()) + seconds)
+                            company_groups=company_groups, state=state, expires_at=int(time.time()) + seconds)
     return token
 
 
@@ -76,7 +80,17 @@ async def person(store, place: str, token: str) -> Person | None:
         return None
     mine = list(row.company_groups or [])
     rights = gives(await sso.matching(store, row.service_id, mine), mine)
-    return Person(row.name, row.service_id, row.subject, rights.groups, rights.panel, row.expires_at, tuple(mine))
+    return Person(row.name, row.service_id, row.subject, rights.groups, rights.panel, row.expires_at, tuple(mine), row.state or "ok")
+
+
+async def exchange(store, code: str) -> str | None:
+    """The session of a chat for the code that its sign-in window got. A second time there is none."""
+    if not _TOKEN.fullmatch(code):
+        return None
+    token = secrets.token_urlsafe(32)
+    done = await sso.exchange_signed_in(store, _hash(WIDGETS, code), place=WIDGETS, new_hash=_hash(CHAT, token), new_place=CHAT,
+                                        expires_at=int(time.time()) + 60 * settings.session_minutes)
+    return token if done else None
 
 
 async def end(store, place: str, token: str) -> None:

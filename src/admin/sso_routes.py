@@ -24,6 +24,7 @@ from src.documents_page import links
 from src.sso import environment, oidc, sign_in, store as sso
 from src.sso.groups import EVERYONE, fields_of, groups_in, is_id, short, suggestion
 from src.sso.oidc import Connection, Problem
+from src.widgets import address as widgets
 
 router = APIRouter()
 PAGE, API = "/admin/settings/sign-on", "/admin/api/sign-on"
@@ -354,7 +355,8 @@ async def _connect(request: Request, service: sso.Service | None = None, typed: 
     return _page(request, "sso_connect.html", status, step="connect", service=service, typed=typed, problem=problem, checked="checked" in request.query_params and not problem,
                  kind=typed.get("help") or _kind(typed["address"]), certificates=_certificates(current.certificate), secret_saved=bool(current.secret),
                  unsaved=not settings.control_panel_address and not problem, panel_return=typed["panel_address"].rstrip("/") + "/admin/signed-in",
-                 documents_return=links.address() + "/signed-in" if links.enabled() else "", ready=bool(service) and _tried_out(service))
+                 documents_return=links.address() + "/signed-in" if links.enabled() else "",
+                 widgets_return=widgets.address() + "/signed-in" if widgets.address() else "", ready=bool(service) and _tried_out(service))
 
 
 @router.get("/settings/sign-on/new", response_class=HTMLResponse)

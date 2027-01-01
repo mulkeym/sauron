@@ -17,11 +17,11 @@ from src.config import settings
 from src.sso import oidc, sessions, store as sso
 from src.sso.groups import gives, groups_in
 from src.sso.oidc import Connection, Problem
-from src.sso.sessions import DOCUMENTS, PANEL
+from src.sso.sessions import CODE_SECONDS, DOCUMENTS, PANEL, WIDGETS
 
 logger = logging.getLogger(__name__)
 MINUTES = 10  # to sign in at the service
-NAMES = {PANEL: "the control panel", DOCUMENTS: "My documents"}
+NAMES = {PANEL: "the control panel", DOCUMENTS: "My documents", WIDGETS: "a chat widget"}
 _PAGE = re.compile(r"/admin(/[A-Za-z0-9._~%-]+)*/?(\?[A-Za-z0-9._~%&=+-]*)?")
 _NOT_A_PAGE = re.compile(r"/admin/(login|logout|emergency|sign-in|signed-in|api|static)(/|\?|$)")
 SAID = {"access_denied": "The service didn't let you in.", "login_required": "You have to sign in there first.",
@@ -74,6 +74,11 @@ def return_address(place: str) -> str:
     if place == DOCUMENTS:
         from src.documents_page import links
         return links.address() + "/signed-in"
+    if place == WIDGETS:
+        from src.widgets import address
+        if not address.address():
+            raise Problem("The address of chat widgets isn't set.", "An administrator can enter it under Widgets.")
+        return address.address() + "/signed-in"
     if not settings.control_panel_address:
         raise Problem("The address of the control panel isn't set.", "An administrator can enter it under Settings → Single sign-on.")
     return settings.control_panel_address.rstrip("/") + "/admin/signed-in"
@@ -81,6 +86,8 @@ def return_address(place: str) -> str:
 
 def safe_next(place: str, text: str) -> str:
     """The page that somebody wanted, if it is one."""
+    if place == WIDGETS:
+        return text if re.fullmatch(r"[a-z0-9-]{1,100}", text) else ""
     if place != PANEL:
         return ""
     good = len(text) < 2000 and _PAGE.fullmatch(text) and not _NOT_A_PAGE.match(text) and ".." not in unquote(text)
@@ -162,11 +169,12 @@ async def _let_in(store, place, service, connection, came: oidc.Arrived, next: s
     found = groups_in(came.fields, connection.field)
     await sso.remember(store, service.id, found.groups)
     rights = gives(await sso.matching(store, service.id, found.groups), found.groups)
-    if not (rights.panel if place == PANEL else rights.groups):
+    # A chat widget can have datasets that are open to everyone. What else somebody may see is decided at each question.
+    if place != WIDGETS and not (rights.panel if place == PANEL else rights.groups):
         await sso.record(store, came.name, f"Signed in with {service.name}, but no group opens {NAMES[place]}", "refused")
         return Outcome("nothing", service, came.name, found.groups, found.state)
     token = await sessions.start(store, place, name=came.name, service_id=service.id, subject=came.subject, company_groups=found.groups,
-                                 seconds=60 * settings.session_minutes)
+                                 seconds=CODE_SECONDS if place == WIDGETS else 60 * settings.session_minutes, state=found.state)
     await sso.change_service(store, service.id, last_sign_in_at=datetime.now(timezone.utc))
     await sso.record(store, came.name, f"Signed in to {NAMES[place]} with {service.name}", "in")
     return Outcome("in", service, came.name, found.groups, found.state, token, next)

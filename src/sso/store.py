@@ -8,7 +8,7 @@ import time
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from src.db.models import AccessEvent, CompanyGroup, QuestionPerson, SignedIn, SignInBegun, SignInService
@@ -231,6 +231,15 @@ async def signed_in(store, token_hash: str) -> SignedIn | None:
     async with store.session_factory() as db:
         row = await db.get(SignedIn, token_hash)
         return row if row is not None and row.expires_at > int(time.time()) else None
+
+
+async def exchange_signed_in(store, token_hash: str, *, place: str, new_hash: str, new_place: str, expires_at: int) -> bool:
+    """Turn a code into a session. Only the first of several tries at the same moment gets it."""
+    async with store.session_factory() as db:
+        done = await db.execute(update(SignedIn).where(SignedIn.token_hash == token_hash, SignedIn.place == place, SignedIn.expires_at > int(time.time()))
+                                .values(token_hash=new_hash, place=new_place, expires_at=expires_at))
+        await db.commit()
+        return done.rowcount == 1
 
 
 async def end_signed_in(store, *, token_hash: str | None = None, service_id: int | None = None) -> None:

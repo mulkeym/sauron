@@ -129,7 +129,7 @@ class SignInBegun(Base):
 
 
 class SignedIn(Base):
-    """A session of the control panel or of "My documents". Its token is never kept."""
+    """A session of the control panel, of "My documents" or of a chat widget. Its token is never kept."""
     __tablename__ = "signed_in"
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     place: Mapped[str] = mapped_column(String)
@@ -138,6 +138,7 @@ class SignedIn(Base):
     subject: Mapped[str] = mapped_column(String, default="")
     # Not what they give, so that a changed mapping counts at once.
     company_groups: Mapped[list] = mapped_column(JSON, default=list)
+    state: Mapped[str] = mapped_column(String, default="ok")  # why there are no groups: missing, too_many
     expires_at: Mapped[int] = mapped_column(index=True)
 
 
