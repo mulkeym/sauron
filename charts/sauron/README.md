@@ -4,6 +4,8 @@ Deploy [SAURON](https://github.com/mulkeym/sauron) (API + Admin UI + native MCP)
 
 This chart is designed for **self-hosted, air-gapped** clusters that pull images from **on-prem Harbor**.
 
+**On a Rancher cluster (RKE2 or K3s), follow [the step-by-step guide](../../docs/rancher.md)** with [`values-rancher.yaml`](values-rancher.yaml).
+
 ## Chart location (for “Helm repo URL”)
 
 If your platform asks for a **Helm / help repo URL**, point it at this GitHub repository and chart path:
@@ -105,7 +107,6 @@ helm upgrade --install sauron ./charts/sauron \
   --set image.repository=library/sauron \
   --set image.tag=1.0.0 \
   --set config.vllmBaseUrl=http://vllm:8000/v1 \
-  --set secrets.jwtSecretKey="$(openssl rand -hex 32)" \
   --set secrets.adminPassword='<a strong password for the emergency account>'
 ```
 
@@ -154,7 +155,9 @@ helm upgrade --install sauron ./charts/sauron \
 | `config.vllmBaseUrl` | OpenAI-compatible LLM base URL |
 | `config.embeddingMode` | `local` (default, offline) or `api` |
 | `config.mcpEnabled` / `mcpPath` / `mcpStatelessHttp` | Native MCP mount configuration |
-| `persistence.*` | PVC for LanceDB + SQLite + DuckDB |
+| `config.proxyNetwork` | Network from which the cluster's entry point connects, such as `10.42.0.0/16`. Needed to tell visitors apart |
+| `trustedCertificates.configMap` | ConfigMap with the certificates of your own authority (`ca.crt`) |
+| `persistence.*` | PVC for LanceDB + SQLite + DuckDB. `persistence.keep` (on) leaves it when the chart is uninstalled |
 | `secrets.*` / `secrets.existingSecret` | JWT, API keys, password of the emergency account, OpenWebUI identity secret |
 | `api.enabled` / `config.mcpEnabled` | Toggle the API container or its mounted MCP endpoint |
 | `ingress.*` | Optional external access |
@@ -262,16 +265,16 @@ If your platform prefers an OCI Helm chart in Harbor rather than a Git URL:
 
 ```bash
 helm package ./charts/sauron
-helm push sauron-0.2.0.tgz oci://harbor.example.local/helm-charts
+helm push sauron-0.3.0.tgz oci://harbor.example.local/helm-charts
 # Install:
-helm upgrade --install sauron oci://harbor.example.local/helm-charts/sauron --version 0.2.0
+helm upgrade --install sauron oci://harbor.example.local/helm-charts/sauron --version 0.3.0
 ```
 
 ## Uninstall
 
 ```bash
 helm uninstall sauron -n sauron
-# PVC is retained by default Kubernetes behavior only if you used retain policies;
-# delete the PVC explicitly if you want to wipe data:
+# The volume with all documents stays, unless you set persistence.keep to false.
+# Installing again with the same name uses it again. To delete the documents for good:
 # kubectl -n sauron delete pvc -l app.kubernetes.io/instance=sauron
 ```

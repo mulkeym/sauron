@@ -616,7 +616,7 @@ and extraction behavior; it does not reduce the image's total size.
   The runtime check also fails on outdated libraries bundled in wheels. See
   [docs/CERBERUS_REMEDIATION_2026-09.md](docs/CERBERUS_REMEDIATION_2026-09.md).
 
-Kubernetes / Run:ai: use the Helm chart under [`charts/sauron`](charts/sauron) (defaults to the GHCR image).
+Kubernetes / Run:ai: use the Helm chart under [`charts/sauron`](charts/sauron) (defaults to the GHCR image). For a cluster managed by Rancher, there is a [step-by-step guide](docs/rancher.md).
 
 Services:
 - **API + Admin UI + native MCP**: http://localhost:8080 (`/mcp` for MCP)

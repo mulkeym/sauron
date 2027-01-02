@@ -81,6 +81,21 @@ Full image reference (Harbor-friendly)
 {{- end }}
 
 {{/*
+The secret that signs programs' tokens: as set, or else the one of this installation, or else a new one.
+"helm template" and GitOps tools can't look into the cluster. Use secrets.existingSecret there.
+*/}}
+{{- define "sauron.signingSecret" -}}
+{{- $shared := "change-me-in-production" -}}
+{{- $set := .Values.secrets.jwtSecretKey | default "" -}}
+{{- $there := lookup "v1" "Secret" .Release.Namespace (include "sauron.secretName" .) -}}
+{{- $old := dig "data" "JWT_SECRET_KEY" "" ($there | default dict) | b64dec -}}
+{{- if and $set (ne $set $shared) -}}{{ $set }}
+{{- else if and $old (ne $old $shared) -}}{{ $old }}
+{{- else -}}{{ randAlphaNum 64 }}
+{{- end -}}
+{{- end }}
+
+{{/*
 Secret name for app credentials
 */}}
 {{- define "sauron.secretName" -}}
