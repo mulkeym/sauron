@@ -7,12 +7,15 @@ import sqlite3
 import time
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.branding import brand
 from src.agent import profile_store
 from src.agent.profiles import AnswerProfile, snapshot
 from src.config import settings
+from src.datasets.everyone import with_open
+from src.retrieval.services import NotAvailable
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -48,6 +51,11 @@ def preview_prompt(profile_id: str, request: PromptRequest):
             "routing_prompt": get_classification_prompt(request.config)}
 
 
+def _who(http: Request) -> str:
+    from src.admin import routes  # it includes this router
+    return routes._who(http)
+
+
 def _store_call(fn, *args):
     try:
         return fn(*args)
@@ -77,35 +85,38 @@ def save_draft(profile_id: str, request: DraftRequest):
 
 
 @router.post("/api/answer-profiles/{profile_id}/publish")
-def publish_profile(profile_id: str, request: VersionRequest):
-    return _store_call(profile_store.publish, profile_id, request.expected_version, settings.admin_username)
+def publish_profile(profile_id: str, request: VersionRequest, http: Request):
+    return _store_call(profile_store.publish, profile_id, request.expected_version, _who(http))
 
 
 @router.post("/api/answer-profiles/{profile_id}/revisions/{revision}/activate")
-def activate_revision(profile_id: str, revision: int, request: VersionRequest):
-    return _store_call(profile_store.activate_revision, profile_id, revision, request.expected_version, settings.admin_username)
+def activate_revision(profile_id: str, revision: int, request: VersionRequest, http: Request):
+    return _store_call(profile_store.activate_revision, profile_id, revision, request.expected_version, _who(http))
 
 
 async def run_preview(profile_id: str, request: PreviewRequest):
     from src.agent.graph import create_agent_graph
     from src.agent.synthesizer import get_system_prompt
     from src.api.routes_ingest import get_metadata_store, get_vector_store, get_schema_registry
+    from src.retrieval import index_model
 
     profile = snapshot(profile_id, None, request.config)
+    groups = await with_open(get_metadata_store(), request.user_groups)
     progress = []
     graph = create_agent_graph(get_vector_store(), get_schema_registry(), get_metadata_store())
     started = time.monotonic()
     # Runs the production graph with this request's draft snapshot. It does not
     # enter the cache/metrics/strategy-learning wrappers or change global settings.
-    result = await graph.ainvoke({
-        "question": request.question, "original_question": request.question,
-        "user_groups": request.user_groups, "dataset_id": request.dataset_id,
-        "answer_profile": profile, "preview": True,
-        "retrieved_chunks": [], "sql_results": [], "retrieval_attempts": 0,
-        "progress": lambda name, detail=None: progress.append(name),
-    })
+    with index_model.question():
+        result = await graph.ainvoke({
+            "question": request.question, "original_question": request.question,
+            "user_groups": groups, "dataset_ids": [request.dataset_id] if request.dataset_id else None,
+            "answer_profile": profile, "preview": True,
+            "retrieved_chunks": [], "sql_results": [], "retrieval_attempts": 0,
+            "progress": lambda name, detail=None: progress.append(name),
+        })
     from src.figures.service import answer_images
-    images = await answer_images(request.question, result.get("citations", []), request.user_groups, get_metadata_store(), profile)
+    images = await answer_images(request.question, result.get("citations", []), groups, get_metadata_store(), profile)
     return {"images": images, "answer": result.get("answer", ""), "warnings": result.get("warnings", []),
             "response_kind": result.get("response_kind", "answer"),
             "citations": [c.model_dump() for c in result.get("citations", [])],
@@ -127,6 +138,8 @@ async def preview_profile(profile_id: str, request: PreviewRequest):
             return await run_preview(profile_id, request)
     except TimeoutError as exc:
         raise HTTPException(504, "Preview timed out. Try focused retrieval or a narrower question.") from exc
+    except NotAvailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except Exception as exc:
         logger.exception("Answer profile preview failed")
-        raise HTTPException(502, "Preview failed. Check the configured model and data connections in Sauron's logs.") from exc
+        raise HTTPException(502, f"Preview failed. Check the configured model and data connections in {brand}'s logs.") from exc

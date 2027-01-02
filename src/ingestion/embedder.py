@@ -5,6 +5,7 @@ from functools import lru_cache
 
 import requests
 
+from src.branding import brand, branded
 from src.config import settings
 
 logger = logging.getLogger(__name__)
@@ -86,7 +87,7 @@ def _embed_via_api(texts: list[str]) -> list[list[float]]:
     except Exception as error:
         logger.error("The embedding service failed: %s", error)
         services.failed(services.EMBEDDING, error)
-        raise services.NotAvailable(SERVICE_DOWN) from error
+        raise services.NotAvailable(branded(SERVICE_DOWN)) from error
     services.worked(services.EMBEDDING)
     return [vector for batch in found for vector in batch]
 
@@ -178,7 +179,9 @@ def embed_queries(queries: list[str]) -> list[list[float]]:
     vectors = embed_texts(queries, mode="query")
     for vector in vectors:
         if settings.embedding_mode == "api" and settings.embedding_dimension not in (0, len(vector)):
+            from src.retrieval import index_opening
+            index_opening.check_again()
             raise services.NotAvailable(
                 f"The embedding service now returns {len(vector)} numbers for a text, but the documents were stored with "
-                f"{settings.embedding_dimension}. The administrator has to restart Sauron, so that it can adapt.")
+                f"{settings.embedding_dimension}. {brand} is adapting to that. Please ask again later.")
     return vectors

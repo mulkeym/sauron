@@ -11,8 +11,11 @@ from fastapi.responses import HTMLResponse
 from src.admin import system_state
 from src.audit import statistics
 from src.audit.answers import ANSWERED, ASKED_BACK, FAILED, GAPS, NO_ANSWER, STOPPED
+from src.auth.emergency import built_in_password
+from src.branding import branded
 from src.config import settings
 from src.db.models import QueryActivity
+from src.widgets import store as widgets
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -40,7 +43,7 @@ def _admin():
 def _page(request: Request, name: str, **context):
     return _admin().templates.TemplateResponse(request, name, {
         "names": {k: v[0] for k, v in RESULTS.items()}, "full_names": {k: v[1] for k, v in RESULTS.items()},
-        "meanings": {k: v[2] for k, v in RESULTS.items()}, "step_names": STEPS, "places": statistics.PLACES,
+        "meanings": {k: branded(v[2]) for k, v in RESULTS.items()}, "step_names": STEPS, "places": statistics.PLACES,
         "periods": statistics.PERIODS, "duration": statistics.duration, "shorten": statistics.shorten, "link": _link, **context})
 
 
@@ -79,7 +82,7 @@ async def overview_page(request: Request):
         return statistics.overview(rows, earlier, days), questions
 
     now, (about, questions) = await asyncio.gather(_now(store), numbers())
-    return _page(request, "overview.html", now=now, about=about, latest=questions[:8], total=len(questions), days=days, place=place)
+    return _page(request, "overview.html", known_password=settings.emergency_account and built_in_password(), now=now, about=about, latest=questions[:8], total=len(questions), days=days, place=place)
 
 
 @router.get("/api/overview/now", response_class=HTMLResponse)
@@ -99,7 +102,7 @@ async def _questions(request: Request) -> dict:
     number = statistics.counts(fitting)
     return {"days": days, "place": place, **asked, "rows": found[skip:skip + AT_ONCE], "found": len(found),
             "next": skip + AT_ONCE if len(found) > skip + AT_ONCE else 0, "skip": skip,
-            "reason_title": statistics.REASONS.get(asked["reason"], (asked["reason"],))[0],
+            "reason_title": (statistics.about(asked["reason"]) or (asked["reason"],))[0],
             "tabs": [("", "All", sum(r.result != statistics.TOOL for r in fitting))] + [(k, RESULTS[k][0], number.get(k, 0)) for k in RESULTS if number.get(k) or k in statistics.COUNTED]}
 
 
@@ -117,14 +120,18 @@ async def question_rows(request: Request):
 
 @router.get("/api/questions/{number}", response_class=HTMLResponse)
 async def question_details(request: Request, number: int):
-    async with _admin().get_metadata_store().session_factory() as session:
+    store, widget = _admin().get_metadata_store(), ""
+    async with store.session_factory() as session:
         row = await session.get(QueryActivity, number)
     if row is None:
         raise HTTPException(status_code=404, detail="This question is no longer stored")
+    if row.source == "widget":  # Of one that was deleted, only the name in its address is left.
+        found = await widgets.by_slug(store, row.tool)
+        widget = found.name if found else row.tool
     asked = statistics.question(row)
     steps, begun, whole = [], 0.0, sum(asked.steps.values())
     for name, seconds in asked.steps.items():
         steps.append({"step": name, "seconds": seconds, "from": round(100 * begun / whole, 2), "share": round(100 * seconds / whole, 2)})
         begun += seconds
-    return _page(request, "question_details.html", asked=asked, steps=steps, groups=row.user_groups or [], sources=row.sources or [],
-                 notes=row.notes or [], error=row.error, pictures=row.pictures or 0, why=statistics.REASONS.get(asked.reason))
+    return _page(request, "question_details.html", asked=asked, widget=widget, steps=steps, groups=row.user_groups or [], sources=row.sources or [],
+                 notes=row.notes or [], error=row.error, pictures=row.pictures or 0, why=statistics.about(asked.reason))

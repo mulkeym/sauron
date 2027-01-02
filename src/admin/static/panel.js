@@ -32,12 +32,12 @@ for (const kind of ['htmx:beforeRequest', 'htmx:beforeSwap']) document.addEventL
   if (document.getElementById('sure').open && renews(event.detail.elt)) event.preventDefault();
 });
 
-// Sessions end when the server restarts. Another tab to sign in keeps what was typed here.
+// Sessions end after a while. Another tab to sign in keeps what was typed here.
 let told = false;
 function signedOut(byItself) {
   if (byItself && told) return;
   told = true;
-  sure('You have been signed out. Sign in again in the new tab, then repeat this here.', 'Sign in').then(yes => { if (yes) open('/admin/login', '_blank', 'noopener'); });
+  sure('You have been signed out. Sign in again in the new tab, then repeat this here.', 'Sign in').then(yes => { if (yes) open('/admin/', '_blank', 'noopener'); });
 }
 // Pages with [data-shows-errors] say themselves what went wrong.
 for (const kind of ['htmx:responseError', 'htmx:sendError']) document.addEventListener(kind, event => {
@@ -46,7 +46,7 @@ for (const kind of ['htmx:responseError', 'htmx:sendError']) document.addEventLi
   if (document.querySelector('[data-shows-errors]') || renews(elt)) return;
   let reason = '';
   try { reason = JSON.parse(xhr.responseText).detail; } catch { /* Not every error explains itself. */ }
-  sure(typeof reason === 'string' && reason ? reason : xhr.status ? 'That did not work. Try again, and look at the log of Sauron if it happens again.' : 'Sauron does not answer. Check the connection and try again.', '');
+  sure(typeof reason === 'string' && reason ? reason : xhr.status ? `That did not work. Try again, and look at the log of ${document.documentElement.dataset.brand} if it happens again.` : `${document.documentElement.dataset.brand} does not answer. Check the connection and try again.`, '');
 });
 
 // Asks before something can't be undone. Without a word for yes there is only something to read.
@@ -66,11 +66,32 @@ document.addEventListener('htmx:confirm', event => {
   sure(event.detail.question, event.target.dataset.yes).then(yes => { if (yes) event.detail.issueRequest(true); });
 });
 
+// The same for a button of a plain form.
+document.addEventListener('submit', event => {
+  const button = event.submitter;
+  if (!button?.dataset.sure || button.dataset.asked) return;
+  event.preventDefault();
+  sure(button.dataset.sure, button.dataset.yes).then(yes => {
+    if (!yes) return;
+    button.dataset.asked = 'yes';
+    event.target.requestSubmit(button);
+    delete button.dataset.asked;
+  });
+});
+
 // Fields that only count for one choice of a list.
 function showFields(list) {
   document.querySelectorAll(`[data-when^="${list.id}="]`).forEach(part => { part.hidden = part.dataset.when !== `${list.id}=${list.value}`; });
 }
 document.querySelectorAll('select[data-shows]').forEach(showFields);
+
+// Shows only the parts of a long list that have the words that were typed.
+function findIn(field) {
+  const words = field.value.toLowerCase().split(/\s+/);
+  for (const part of document.querySelectorAll(`#${field.dataset.filter} [data-find]`)) part.hidden = !words.every(word => part.dataset.find.toLowerCase().includes(word));
+}
+document.addEventListener('input', event => { if (event.target.matches('[data-filter]')) findIn(event.target); });
+document.addEventListener('htmx:afterSettle', () => document.querySelectorAll('[data-filter]').forEach(findIn));
 
 document.addEventListener('change', event => {
   if (event.target.matches('select[data-go]')) location.href = event.target.value;

@@ -1,11 +1,15 @@
 {% macro icon(name) %}<svg class="i" aria-hidden="true"><use href="/admin/static/icons.svg#{{ name }}"/></svg>{% endmacro %}
 
-{# The eye in the browser's tab. The picture is for browsers that show no drawings there. #}
-{% macro tab_icon() %}<link rel="icon" type="image/png" sizes="180x180" href="/admin/static/eye.png">
-<link rel="icon" type="image/svg+xml" href="/admin/static/eye.svg">
-<link rel="apple-touch-icon" href="/admin/static/eye.png">{% endmacro %}
+{# The eye, or the picture that an organization has in its place. #}
+{% macro eye(size, alt="") %}<img src="{% if brand.picture %}/admin/static/{{ brand.picture }}{% else %}/admin/static/eye.svg{% endif %}" alt="{{ alt }}" width="{{ size }}" height="{{ size }}">{% endmacro %}
 
-{% macro full_name() %}<span class="full-name"><b>S</b>tructured <b>A</b>gentic <b>U</b>nified <b>R</b>etrieval <b>O</b>ver <b>N</b>etworks</span>{% endmacro %}
+{# It is in the browser's tab too. The eye.png is for browsers that show no drawings there. #}
+{% macro tab_icon() %}{% if brand.picture %}<link rel="icon" type="image/png" href="/admin/static/{{ brand.picture }}">
+<link rel="apple-touch-icon" href="/admin/static/{{ brand.picture }}">{% else %}<link rel="icon" type="image/png" sizes="180x180" href="/admin/static/eye.png">
+<link rel="icon" type="image/svg+xml" href="/admin/static/eye.svg">
+<link rel="apple-touch-icon" href="/admin/static/eye.png">{% endif %}{% endmacro %}
+
+{% macro full_name() %}{% if brand.line %}<span class="full-name">{{ brand.line }}</span>{% elif brand.own %}<span class="full-name"><b>S</b>tructured <b>A</b>gentic <b>U</b>nified <b>R</b>etrieval <b>O</b>ver <b>N</b>etworks</span>{% endif %}{% endmacro %}
 
 {# The heading of a page. Buttons for the whole page go into the call block. #}
 {% macro head(title, text="") %}
@@ -41,3 +45,6 @@
 {# A number setting with its label and what it means. #}
 {% macro number(name, label, help, value, least=none, most=none, step=none) %}<div class="set"><label for="{{ name }}">{{ label }}</label><p class="help" id="{{ name }}-help">{{ help }}</p>
 <input type="number" id="{{ name }}" name="{{ name }}" value="{{ value }}"{% if least is not none %} min="{{ least }}"{% endif %}{% if most is not none %} max="{{ most }}"{% endif %}{% if step is not none %} step="{{ step }}"{% endif %} required aria-describedby="{{ name }}-help"></div>{% endmacro %}
+
+{# Finds something in a long list: panel.js hides what has [data-find] in it and none of the words. #}
+{% macro find(list, what, text) %}<label class="find" id="{{ list }}-find" hx-preserve="true">{{ icon("look") }}<input type="search" placeholder="{{ text }}" aria-label="{{ what }}" data-filter="{{ list }}" autocomplete="off"></label>{% endmacro %}

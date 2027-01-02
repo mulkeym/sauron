@@ -27,6 +27,10 @@ async def require_auth(
 
     token = authorization.removeprefix("Bearer ")
     try:
-        return decode_token(token)
+        user = decode_token(token)
     except ValueError as e:
         raise HTTPException(status_code=401, detail=str(e))
+    from src.api.routes_ingest import get_metadata_store
+    from src.datasets.everyone import with_open
+    user.groups = await with_open(get_metadata_store(), user.groups)
+    return user

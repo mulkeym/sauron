@@ -56,7 +56,7 @@ def test_quote_retrieval_checks_current_acl_dataset_and_revision(monkeypatch):
     p = EvidencePack(citations=[source])
     failures = [{'quote': 'not READY within 90 seconds', 'evidence_ids': ['Etext']}]
     state = {'question': 'when to restore?', 'user_groups': ['team'], 'allowed_doc_ids': ['doc'],
-             'dataset_id': 1, 'edition_decisions': {'doc': {'source_revision': 'saved'}}}
+             'dataset_ids': [1], 'edition_decisions': {'doc': {'source_revision': 'saved'}}}
     meta = SimpleNamespace(content_hash='saved', acl_groups=['team'], dataset_id=1)
     store = SimpleNamespace(get_document=AsyncMock(return_value=meta))
     vs = MagicMock()
@@ -78,7 +78,7 @@ def test_quote_retrieval_checks_current_acl_dataset_and_revision(monkeypatch):
 
 
 @pytest.mark.parametrize('changes, found', [
-    ({}, True), ({'allowed_doc_ids': ['other']}, False), ({'user_groups': ['strangers']}, False), ({'dataset_id': 2}, False),
+    ({}, True), ({'allowed_doc_ids': ['other']}, False), ({'user_groups': ['strangers']}, False), ({'dataset_ids': [2]}, False),
 ])
 def test_a_quotation_from_the_knowledge_graph_is_looked_up_in_its_document(monkeypatch, changes, found):
     from src.api import routes_ingest
@@ -95,7 +95,7 @@ def test_a_quotation_from_the_knowledge_graph_is_looked_up_in_its_document(monke
         doc_id='doc', filename='guide.pdf', doc_type='pdf', chunk_index=1, start_char=0, acl_groups=['team']))], False)
     monkeypatch.setattr(routes_ingest, 'get_metadata_store', lambda: store)
     monkeypatch.setattr(routes_ingest, 'get_vector_store', lambda: vs)
-    state = {'question': 'when to restore?', 'user_groups': ['team'], 'allowed_doc_ids': ['doc', 'other', 'map'], 'dataset_id': 1,
+    state = {'question': 'when to restore?', 'user_groups': ['team'], 'allowed_doc_ids': ['doc', 'other', 'map'], 'dataset_ids': [1],
              'edition_decisions': {i: {'source_revision': 'saved'} for i in ('doc', 'other', 'map')}, **changes}
     repaired = retrieve_quote_support(state, EvidencePack(citations=[graph]), [{'quote': 'not READY within 90 seconds', 'evidence_ids': ['Egraph']}])
     assert [c.args[0] for c in vs.read_document_page.call_args_list] == (['doc'] if found else [])
@@ -514,6 +514,31 @@ def test_a_quotation_with_harmless_changes_gets_the_words_of_the_document(writte
 ])
 def test_a_quotation_that_says_something_else_is_not_corrected(written):
     assert plain(f'It says "{written}" [Etext].', citation(text=BACKUP), require_quotes=True)['validation_reason'] == 'unsupported_quote'
+
+
+ROOMS = ('To keep the rooms for tools (such as pumps\nand valves) and people (the night shift), all the doors, that is, all the gates, are closed.\n'
+         'Visitors may not open a gate after the last round. ' + 'The desk is staffed. ' * 20 + 'Ask the plant manager for a key and a lamp.')
+
+
+@pytest.mark.parametrize('written, shown', [
+    ('To keep the rooms for tools… and people…, all the doors, that is, all the gates, are closed.',
+     '"To keep the rooms for tools" … "and people" … "all the doors, that is, all the gates, are closed"'),
+    ('the rooms for tools [...] and people ... all the doors', '"the rooms for tools" … "and people" … "all the doors"'),
+])
+def test_what_is_left_out_of_a_sentence_can_stand_between_short_parts(written, shown):
+    result = plain(f'It says "{written}" [Etext]', citation(text=ROOMS))
+    assert result['answer'] == f'It says {shown} [Etext]' and not result['warnings']
+
+
+@pytest.mark.parametrize('written', [
+    'Visitors may … open a gate after the last round',                       # left out a "not"
+    'and people … To keep the rooms for tools … are closed',                 # another order
+    'Visitors may not open a gate after the last round … a lamp',            # from another place
+    'and people … the doors',                                                # only short parts, which stand everywhere
+    'To keep the rooms for tools… and guests…, all the doors, that is, all the gates, are closed.',
+])
+def test_parts_that_do_not_belong_together_are_no_quotation(written):
+    assert plain(f'It says "{written}" [Etext].', citation(text=ROOMS), require_quotes=True)['validation_reason'] == 'unsupported_quote'
 
 
 def test_the_corrected_quotation_names_its_passage_and_stays_in_its_document():

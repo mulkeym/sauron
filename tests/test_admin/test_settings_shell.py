@@ -1,6 +1,7 @@
 import re
 from src.admin.routes import _apply_settings_update
 from src.config import settings
+from tests.panel import TOKEN
 
 
 def test_apply_settings_update_is_partial():
@@ -82,15 +83,14 @@ def test_apply_settings_update_blank_numeric_kept():
 def _client():
     from fastapi.testclient import TestClient
     from src.main import create_app
-    return TestClient(create_app())
+    return TestClient(create_app(), cookies={"sauron_session": TOKEN})
 
 
 def test_settings_redirects_to_first_section():
     from unittest.mock import patch
-    with patch("src.admin.routes._is_authenticated", return_value=True):
-        resp = _client().get("/admin/settings", follow_redirects=False)
+    resp = _client().get("/admin/settings", follow_redirects=False)
     assert resp.status_code in (302, 307)
-    assert resp.headers["location"].endswith("/admin/settings/security")
+    assert resp.headers["location"].endswith("/admin/settings/sign-on")
 
 
 def test_each_config_section_renders_with_active_marker():
@@ -100,12 +100,10 @@ def test_each_config_section_renders_with_active_marker():
     store.list_acl_groups.return_value = []
     store.list_personas.return_value = []
     store.document_acl_group_usage.return_value = {}
-    store.discover_orphan_acl_groups.return_value = []
     store.uncovered_document_groups.return_value = []
     store.get_acl_group_names.return_value = []
     for key in ["security", "models", "retrieval", "system", "maintenance"]:
-        with patch("src.admin.routes._is_authenticated", return_value=True), \
-             patch("src.admin.routes.get_metadata_store", return_value=store):
+        with patch("src.admin.routes.get_metadata_store", return_value=store):
             resp = c.get(f"/admin/settings/{key}")
         assert resp.status_code == 200, key
         assert re.search(rf'href="/admin/settings/{key}"\s+aria-current="page"', resp.text), key
@@ -114,8 +112,7 @@ def test_each_config_section_renders_with_active_marker():
 def test_management_pages_render_in_shell():
     from unittest.mock import patch, AsyncMock
     c = _client()
-    with patch("src.admin.routes._is_authenticated", return_value=True), \
-         patch("src.admin.routes.get_metadata_store") as mg:
+    with patch("src.admin.routes.get_metadata_store") as mg:
         store = AsyncMock()
         store.load_all_hints.return_value = []
         store.list_datasets.return_value = []
@@ -131,18 +128,17 @@ def test_apply_settings_update_partial_other_direction():
     # Symmetric to the Models test: posting SECURITY fields must leave Models/System untouched.
     settings.admin_username = "OLD_ADMIN"
     settings.vllm_model_name = "MODEL_KEEP"
-    settings.mcp_port = 9999
+    settings.chunk_size = 999
     _apply_settings_update({"admin_username": "NEW_ADMIN"})
     assert settings.admin_username == "NEW_ADMIN"     # submitted -> updated
     assert settings.vllm_model_name == "MODEL_KEEP"    # absent -> untouched
-    assert settings.mcp_port == 9999                   # absent -> untouched
+    assert settings.chunk_size == 999                  # absent -> untouched
 
 
 def test_categories_page_renders_in_shell():
     from unittest.mock import patch, AsyncMock
     c = _client()
-    with patch("src.admin.routes._is_authenticated", return_value=True), \
-         patch("src.admin.routes.get_metadata_store") as mg:
+    with patch("src.admin.routes.get_metadata_store") as mg:
         store = AsyncMock()
         store.list_categories.return_value = []
         mg.return_value = store

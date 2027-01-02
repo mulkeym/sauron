@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from src.branding import brand, branded
 
 WAITS = "Waiting for its turn"  # reported while another file is being read
 TYPES = "PDF, Word, PowerPoint, Excel, Visio (.vsdx), text or configuration files"
@@ -92,7 +93,7 @@ def _problems(prepared) -> list[dict]:
                                  f"{'it' if one else 'them'} only by the text around {'it' if one else 'them'}.", "fix": "Read it again."})
         for pattern, why, fix in _MISSING:
             if re.search(pattern, warning):
-                problem = {"why": why.replace("{0}", warning), "fix": fix}
+                problem = {"why": branded(why).replace("{0}", warning), "fix": branded(fix)}
                 if problem not in found:
                     found.append(problem)
                 break
@@ -123,6 +124,6 @@ def explain(error, filename: str, repeat: str = "Upload it again") -> dict:
     """Why a file couldn't be read, and what to do. Details for administrators stay in the log."""
     for pattern, why, fix in _FAILURES:
         if re.search(pattern, str(error)):
-            return {"why": why.replace("{type}", Path(filename).suffix.lower() or "such"), "fix": fix}
-    return {"why": "Something went wrong while Sauron was reading this file.",
-            "fix": f"{repeat}. If that fails too, ask an administrator: Sauron's queue shows the reason."}
+            return {"why": branded(why).replace("{type}", Path(filename).suffix.lower() or "such"), "fix": branded(fix)}
+    return {"why": f"Something went wrong while {brand} was reading this file.",
+            "fix": f"{repeat}. If that fails too, ask an administrator: {brand}'s queue shows the reason."}

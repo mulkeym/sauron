@@ -8,7 +8,7 @@ Use this instead of the [MCP tool connection](MCP_OPENAPI_SETUP.md) when people 
 
 - Open WebUI's **server** must be able to reach Sauron. People's browsers don't need to.
 - In Sauron, **Trust OpenWebUI user headers** must be on (**Settings → All Settings**). It is on by default.
-- Group names in Open WebUI must match the groups on your Sauron documents exactly, including capitals. They can contain accents but not commas.
+- Group names in Open WebUI must match the groups on your Sauron documents exactly, including capitals. They can contain accents but not commas. This doesn't apply once you require the [person's own sign-in](single-sign-on.md#chats-in-open-webui): then the mapping in Sauron counts.
 
 ## 1. Create a key in Sauron
 
@@ -46,7 +46,7 @@ Copy the parts in double braces exactly. Open WebUI fills them in for each quest
 | `X-Sauron-Task` | Turns on progress, sources, diagrams and follow-up questions. It also stops chat titles from searching your documents |
 | `X-OpenWebUI-Chat-Id` | Keeps the questions of one chat together in model server logs |
 
-Auth must be **None**. Any other choice sends an `Authorization` header, and Sauron then ignores the user and group headers and refuses the request.
+Leave Auth at **None** for now. **OAuth** hands on each person's own sign-in, which Sauron can check, while it can't check the names in these headers. Choose it after you have set up [single sign-on](single-sign-on.md#chats-in-open-webui) in Sauron. **Bearer** and **Session** don't work.
 
 ## 3. Give people access
 
@@ -87,7 +87,7 @@ People who look after documents can upload, replace and delete them without Saur
 - **The answer appears all at once** because Sauron checks it against the sources first. This can take a minute or two with a model that thinks at length. **Settings → Models → Thinking level** can shorten it; see [thinking](thinking.md).
 - **Changing the model Sauron uses:** choose it in **Settings → Models** and select **Test the model** before you save. That asks the chosen model a short question the way Sauron does. If the model refuses an optional setting, such as a fixed seed, Sauron leaves it out and carries on. Passages from your documents are sent to whichever model you choose, so check where it runs first.
 - **Broad questions**, such as "compare every site", make Sauron read each matching document to the end, in sections. It then answers from the passages where it found something. This takes longer than a question about one fact.
-- **Page numbers:** sources from PDFs name the page, such as "page 4", or "pages 4–5" when the passage runs over a page break. Pages are counted from the first page of the file, as a PDF viewer does, so they can differ from the number printed on the page. If a passage's page isn't known for certain, the source gives the passage number instead. For PDFs loaded before this was added, see [adding page numbers](original-downloads.md#adding-page-numbers-to-pdfs-already-loaded).
+- **Page numbers:** sources from PDFs name the page, such as "page 4", or "pages 4–5" when the passage runs over a page break. Pages are counted from the first page of the file, as a PDF viewer does, so they can differ from the number printed on the page. If a passage's page isn't known for certain, the source gives the passage number instead. For PDFs loaded before this was added, see [adding page numbers](original-downloads.md#adding-page-numbers-to-pdfs-and-visio-drawings-already-loaded).
 - **Evidence limitations** at the end of an answer lists anything that could not be read or included. If the model runs out of room for the answer, you get an error, never half an answer. The room is **Settings → Models → Longest answer**.
 - **If the model server is briefly busy or restarting**, Sauron waits a few seconds and asks again, up to three times.
 - **What was said before in a chat counts.** For each message, Sauron works out three things: what to look up, how the answer should look, and what the person said about their situation. So "explain step 2", "the same table for the switches" and "always answer in German" all work, and a site or version only has to be named once.

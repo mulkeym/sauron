@@ -3,12 +3,7 @@
 {% block title %}Security - Sauron{% endblock %}
 {% block settings_content %}
 {% call ui.head("Security") %}{% endcall %}
-<section class="part" id="admin-access"><h2>Signing in here</h2><p>The one account for this control panel.</p>
-  <form hx-post="/admin/api/settings" hx-target="#save-status"><div class="fields">
-    <div class="f"><label for="admin_username">User name</label><input type="text" id="admin_username" name="admin_username" value="{{ settings.admin_username }}" autocomplete="username"></div>
-    <div class="f"><label for="admin_password">New password</label><input type="password" id="admin_password" name="admin_password" placeholder="Leave it empty to keep it" autocomplete="new-password"></div></div>
-    <div class="acts gap below"><button type="submit" class="btn">Save</button><span id="save-status" role="status" aria-live="polite"></span></div></form>
-</section>
+<section class="part"><h2>Signing in here</h2><p>Company accounts, and the emergency account with its password, are under <a href="/admin/settings/sign-on">Single sign-on</a>. What people may see depends on their <a href="/admin/settings/groups">groups</a>.</p></section>
 <section class="part" id="api-applications"><h2>Programs and their API keys</h2><p>Open WebUI and other programs need a key to reach Sauron. Which documents a person may see depends on the person's groups, not on the key. Keys from older versions are under <code>legacy</code>.</p>
   <div id="api-apps-panel" class="stack">{% include "api_apps.html" %}</div>
   <details><summary>Add a program</summary>
@@ -18,20 +13,9 @@
       <div class="f all"><label for="api-app-desc">Description</label><input type="text" id="api-app-desc" name="description"></div></div>
       <div class="acts gap"><button type="submit" class="btn">Add program</button><span id="api-app-add-status" role="status"></span></div></form></details>
 </section>
-<section class="part" id="acl-groups"><h2>ACL Groups</h2><p>A person sees a document if they are in one of its groups. A group that is off keeps working for documents that have it, but can't be chosen any more.</p>
-  {% if orphan_groups %}<div class="note"><strong>Documents have groups that aren't in this list</strong>{{ orphan_groups|join(", ") }}<div class="acts below"><button type="button" class="btn small" hx-post="/admin/api/acl-groups/discover" hx-target="#acl-discover-status">Add them</button></div></div>{% endif %}
-  {% include "acl_groups.html" %}
-  <div class="acts gap">{% if not orphan_groups %}<button type="button" class="btn" hx-post="/admin/api/acl-groups/discover" hx-target="#acl-discover-status">Look for groups in the documents</button>{% endif %}<span id="acl-discover-status" role="status"></span></div>
-  <details><summary>Add a group</summary>
-    <form class="stack" hx-post="/admin/api/acl-groups/add" hx-target="#acl-add-status"><div class="fields">
-      <div class="f"><label for="acl-name">Name</label><input type="text" id="acl-name" name="name" placeholder="engineers" required><small>Exactly as in Open WebUI.</small></div>
-      <div class="f"><label for="acl-display">Shown as</label><input type="text" id="acl-display" name="display_name" placeholder="Engineers"></div>
-      <div class="f all"><label for="acl-desc">Description</label><input type="text" id="acl-desc" name="description"></div></div>
-      <div class="acts gap"><button type="submit" class="btn">Add group</button><span id="acl-add-status" role="status"></span></div></form></details>
-</section>
 <section class="part" id="personas"><h2>Playground Personas</h2><p>Made-up people to try Sauron as, in the Playground and the knowledge graph. They can't sign in anywhere.</p>
-  {% if uncovered_groups %}<div class="note"><strong>No test person has these groups of documents</strong>{{ uncovered_groups|join(", ") }}
-    <form class="acts below" hx-post="/admin/api/personas/cover-uncovered" hx-target="#persona-cover-status"><input type="hidden" name="persona" value="alice"><button type="submit" class="btn small">Give them to Alice</button></form><div id="persona-cover-status" role="status"></div></div>{% endif %}
+  {% if uncovered_groups and personas %}<div class="note gap-after"><strong>No test person has these groups of documents</strong>{{ uncovered_groups|join(", ") }}
+    {% if personas|selectattr("name", "equalto", "alice")|list %}<form class="acts below" hx-post="/admin/api/personas/cover-uncovered" hx-target="#persona-cover-status"><input type="hidden" name="persona" value="alice"><button type="submit" class="btn small">Give them to Alice</button></form><div id="persona-cover-status" role="status"></div>{% endif %}</div>{% endif %}
   {% include "personas.html" %}
   <details><summary>Add a test person</summary>
     <form class="stack" hx-post="/admin/api/personas/add" hx-target="#persona-add-status"><div class="fields">

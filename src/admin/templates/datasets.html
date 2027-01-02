@@ -12,7 +12,7 @@
 {% if datasets %}
 <section class="part"><div class="scroll"><table><thead><tr><th>Name</th><th>State</th><th>Who can use it</th><th>Managed by</th><th class="num">Documents</th></tr></thead>
 <tbody>{% for dataset in datasets %}<tr><td class="t"><a href="/admin/datasets/{{ dataset.id }}">{{ dataset.name }}</a>{% if dataset.description %}<br><span class="fine">{{ dataset.description }}</span>{% endif %}</td><td>{{ ui.badge(dataset.active) }}</td>
-  <td>{{ (dataset.default_acl_groups or [])|join(", ") or "Not chosen yet" }}</td><td>{{ (dataset.managing_groups or [])|join(", ") or "Administrators only" }}</td><td class="num">{{ doc_count[dataset.id] }}</td></tr>
+  <td>{{ dataset.default_acl_groups|named|join(", ") or "Not chosen yet" }}</td><td>{{ (dataset.managing_groups or [])|join(", ") or "Administrators only" }}</td><td class="num">{{ doc_count[dataset.id] }}</td></tr>
 {% endfor %}</tbody></table></div></section>
 {% endif %}
 <section class="part"><h2>My documents {{ ui.badge(my_documents.on) }}</h2>

@@ -18,7 +18,7 @@
     const pending = docs.filter(doc => doc.can_backfill);
     $('diagram-document').replaceChildren(...pending.map(doc => new Option(doc.filename, doc.doc_id)));
     $('diagram-backfill-button').disabled = !pending.length;
-    if (!pending.length) $('diagram-backfill-status').textContent = 'No document needs this. Documents that Sauron read without keeping a checksum have to be uploaded again instead.';
+    if (!pending.length) $('diagram-backfill-status').textContent = `No document needs this. Documents that ${document.documentElement.dataset.brand} read without keeping a checksum have to be uploaded again instead.`;
   }
   $('diagram-search').addEventListener('submit', async event => {
     event.preventDefault();

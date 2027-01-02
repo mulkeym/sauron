@@ -1,0 +1,54 @@
+## Sauron on a cluster that Rancher manages (RKE2 or K3s with Traefik).
+## Copy this file, change the lines marked with "<--", and follow docs/rancher.md.
+
+image:
+  registry: ghcr.io                # <-- or your own registry
+  repository: mulkeym/sauron
+  tag: "sha-1a2b3c4"               # <-- the version you want
+
+# imagePullSecrets:
+#   - name: registry-login         # <-- only if your registry asks for a login
+
+persistence:
+  storageClass: "longhorn"         # <-- a name from "kubectl get storageclass"
+  size: 50Gi
+
+config:
+  vllmBaseUrl: "https://models.example.org/v1"   # <-- the address of your model server, ending in /v1
+  vllmModelName: "your-model"                    # <-- its name there
+  proxyNetwork: "10.42.0.0/16"                   # <-- the pods' network of the cluster, if yours isn't the usual one
+  extraEnv:
+    CONTROL_PANEL_ADDRESS: "https://sauron.example.org"   # <-- as in "ingress", with https://
+    LLM_REASONING_ADAPTER: "vllm_template"                # <-- keep it only if your model thinks and runs on vLLM
+    SOURCE_ORIGINALS_DIR: "/app/data/originals"           # keeps the uploaded files, to download or read them again
+
+# trustedCertificates:
+#   configMap: company-ca          # <-- only if the model server's certificate is from your own authority
+
+secrets:
+  existingSecret: sauron-secrets
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    # Only https://, so that no password travels unencrypted.
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+  hosts:
+    - host: sauron.example.org     # <--
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: sauron-tls
+      hosts:
+        - sauron.example.org       # <--
+
+api:
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi

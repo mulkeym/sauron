@@ -2,38 +2,27 @@
 import pytest
 import pytest_asyncio
 
-from src.db.metadata import MetadataStore, DEFAULT_ACL_GROUPS, DEFAULT_PERSONAS
+from src.datasets.groups import EXAMPLE_GROUPS, EXAMPLE_PEOPLE
+from src.db.metadata import MetadataStore
 
 
 @pytest_asyncio.fixture
 async def store():
     s = MetadataStore("sqlite+aiosqlite:///:memory:")
     await s.init()
+    for group in EXAMPLE_GROUPS:
+        await s.add_acl_group(**group)
+    for person in EXAMPLE_PEOPLE:
+        await s.add_persona(**person)
     yield s
 
 
 @pytest.mark.asyncio
-async def test_seed_defaults_on_init(store):
-    groups = await store.list_acl_groups(active_only=False)
-    personas = await store.list_personas(active_only=False)
-    assert len(groups) == len(DEFAULT_ACL_GROUPS)
-    assert len(personas) == len(DEFAULT_PERSONAS)
-    names = {g.name for g in groups}
-    assert "finance" in names and "clinical" in names
-    alice = await store.get_persona("alice")
-    assert alice is not None
-    assert "finance" in alice.groups
-    assert "clinical" in alice.groups
-
-
-@pytest.mark.asyncio
-async def test_seed_defaults_idempotent(store):
-    await store.seed_access_control_defaults()
-    await store.seed_access_control_defaults()
-    groups = await store.list_acl_groups(active_only=False)
-    personas = await store.list_personas(active_only=False)
-    assert len(groups) == len(DEFAULT_ACL_GROUPS)
-    assert len(personas) == len(DEFAULT_PERSONAS)
+async def test_a_new_installation_has_no_groups_and_no_test_persons():
+    """Groups that belong to nobody would only be in the way, and names from elsewhere could match them by chance."""
+    new = MetadataStore("sqlite+aiosqlite:///:memory:")
+    await new.init()
+    assert await new.list_acl_groups(active_only=False) == [] and await new.list_personas(active_only=False) == []
 
 
 @pytest.mark.asyncio
@@ -90,20 +79,6 @@ async def test_resolve_play_user_groups_all(store):
 
 
 @pytest.mark.asyncio
-async def test_discover_orphan_acl_groups(store):
-    await store.add_document(
-        doc_id="d1",
-        filename="x.pdf",
-        doc_type="pdf",
-        acl_groups=["finance", "brand_new_group"],
-        chunk_count=1,
-        uploaded_by="admin",
-    )
-    orphans = await store.discover_orphan_acl_groups()
-    assert orphans == ["brand_new_group"]
-
-
-@pytest.mark.asyncio
 async def test_uncovered_document_groups(store):
     # Remove clinical from all personas so it becomes uncovered
     for p in await store.list_personas(active_only=False):
@@ -119,3 +94,11 @@ async def test_uncovered_document_groups(store):
     )
     uncovered = await store.uncovered_document_groups()
     assert "clinical" in uncovered
+
+
+@pytest.mark.asyncio
+async def test_test_persons_read_an_open_dataset_too(store):
+    assert await store.resolve_play_user_groups("clinical, @everyone") == ["clinical"]
+    await store.add_dataset("Products", "products", default_acl_groups=["@everyone"])
+    assert await store.resolve_play_user_groups("clinical") == ["clinical", "@everyone"]
+    assert (await store.resolve_play_user_groups("mike"))[-1] == "@everyone"

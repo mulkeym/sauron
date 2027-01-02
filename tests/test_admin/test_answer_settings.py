@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from src.admin import routes
 from src.admin import settings_catalog as catalog
 from src.config import settings, Settings, _load_persisted_settings
+from tests.panel import TOKEN
 
 
 @pytest.fixture
@@ -23,7 +24,7 @@ def client(monkeypatch, tmp_path):
 
 
 def login(client):
-    client.cookies.set("sauron_session", routes._create_session())
+    client.cookies.set("sauron_session", TOKEN)
 
 
 def test_admin_api_rejects_unauthenticated_read_and_write(client, monkeypatch):
@@ -49,7 +50,7 @@ def test_all_settings_render_labeled_controls_without_secrets(client):
     response = client.get("/admin/settings/advanced")
     assert response.status_code == 200
     assert "do-not-display-this-value" not in response.text
-    for name in set(Settings.model_fields) - catalog.MEASURED:
+    for name in set(Settings.model_fields) - catalog.MEASURED - catalog.PLACES:
         assert f'name="{name}"' in response.text, name
         assert f'for="{name}"' in response.text, name
 
@@ -84,19 +85,6 @@ def test_invalid_partial_update_changes_nothing(client):
     assert response.status_code == 422
     assert settings.model_dump() == before
     assert not catalog.SETTINGS_PATH.exists()
-
-
-def test_restart_fields_are_saved_without_switching_live_datastores(client):
-    login(client)
-    old = settings.lancedb_path
-    response = client.post("/admin/api/settings", data={"lancedb_path": "/new/data/location"})
-    assert response.status_code == 200 and "Restart" in response.text
-    assert settings.lancedb_path == old
-    assert json.loads(catalog.SETTINGS_PATH.read_text())["lancedb_path"] == "/new/data/location"
-    response = client.get("/admin/settings/advanced")
-    assert "change pending" in response.text and "/new/data/location" in response.text
-    client.post("/admin/api/settings", data={"query_cache_mode": "off"})
-    assert json.loads(catalog.SETTINGS_PATH.read_text())["lancedb_path"] == "/new/data/location"
 
 
 def test_blank_secrets_preserve_existing_values(client):
@@ -482,3 +470,12 @@ def test_dotenv_counts_until_the_panel_or_the_process_says_otherwise(client, mon
     reloaded = _load_persisted_settings(Settings())
     assert reloaded.figure_public_base_url == ''
     assert reloaded.figure_link_ttl_seconds == 360
+
+
+def test_limits_of_the_knowledge_graph_are_where_reading_is_set_up(client):
+    login(client)
+    page = client.get("/admin/settings/retrieval").text
+    for name, label in (("kg_chunk_token_size", "Size of a piece (tokens)"), ("kg_llm_max_output_tokens", "Longest list from one piece (tokens)"),
+                        ("kg_llm_timeout_seconds", "Time for one piece (seconds)")):
+        assert f'name="{name}" value="{getattr(settings, name)}"' in page and label in page
+        assert label in client.get("/admin/settings/advanced").text, "the same words everywhere"

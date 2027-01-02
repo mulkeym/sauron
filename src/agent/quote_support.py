@@ -307,6 +307,7 @@ _FILLERS = set("a an the of to and that which this these is are then also please
 _LEADS = _FILLERS | set("with by from in on at for as it has have be".split())
 # Words that decide what a sentence says. They may be missing from neither side.
 _DECIDING = re.compile(r"no|not|never|none|nor|neither|without|cannot|\w+n['’]t|only|unless|except|until|before|after|if|when|optional|may|can|must|should")
+_MOST_LEFT_OUT = 400  # characters, from the end of one part of a quotation to the end of the next
 _JOINT = re.compile(r"\s*(?:\[\s*(?:\.{3}|…)\s*\]|\.{3,}|…)[\s.]*")
 
 
@@ -368,6 +369,25 @@ def _closest(written, text):
     return ""
 
 
+def _with_omissions(parts, text):
+    """The document's words for the parts of one quotation, if they follow each other closely in the text and
+    nothing between them decides what it says. A part can be short, because the others show where it stands."""
+    parts = [part.strip(" \n\t.,:;") for part in parts]
+    if not all(parts) or all(map(_is_label, parts)):
+        return None
+    words = [r"(?<!\w)" + r"\s+".join(map(re.escape, part.split())) + r"(?!\w)" for part in parts]
+    for start in re.finditer(words[0], text):
+        found = [start]
+        for word in words[1:]:
+            following = re.compile(word).search(text, found[-1].end(), found[-1].end() + _MOST_LEFT_OUT)
+            if not following or any(_DECIDING.fullmatch(w) for w, *_ in _words(text[found[-1].end():following.start()])):
+                break
+            found.append(following)
+        else:
+            return [" ".join(match[0].split()) for match in found]
+    return None
+
+
 def correct_quotations(answer, supplied, question="", documents=None, runs=None):
     """Put the document's own words back into a quotation that differs from them harmlessly.
 
@@ -414,7 +434,11 @@ def correct_quotations(answer, supplied, question="", documents=None, runs=None)
             whole = original(quote)  # The document can have an ellipsis itself.
             if whole and normalize_quote(whole[1]) == normalize_quote(quote.rstrip(".,")):
                 return match[0]  # It only lacks its citation, see credit_quotations.
-            parts = [whole] if whole else [original(part) for part in _JOINT.split(quote) if part.strip()]
+            written = [part for part in _JOINT.split(quote) if part.strip()]
+            parts = [whole] if whole else [original(part) for part in written]
+            if len(parts) > 1 and None in parts:
+                parts = next(([("", exact, run) for exact in found] for run, _, text, _ in candidates
+                              if (found := _with_omissions(written, text))), parts)
             if not parts or None in parts:
                 return match[0]
             added = "".join(f" [{eid}]" for eid in dict.fromkeys(eid for *_, run in parts for eid in run) if eid not in ids)
@@ -503,6 +527,7 @@ def retrieve_quote_support(state, pack, failures):
     from src.api.routes_ingest import get_metadata_store, get_vector_store
     from src.agent.state import chunk_key
 
+    from src.retrieval.query_scope import in_datasets
     groups = state.get("user_groups", [])
     allowed = set(state.get("allowed_doc_ids") or [])
     if not groups or not allowed:
@@ -523,7 +548,7 @@ def retrieve_quote_support(state, pack, failures):
             revision = state.get("edition_decisions", {}).get(doc_id, {}).get("source_revision")
             if (doc is not None and revision and doc.content_hash == revision
                     and ("ALL" in groups or set(doc.acl_groups).intersection(groups))
-                    and (not state.get("dataset_id") or doc.dataset_id == state["dataset_id"])):
+                    and in_datasets(doc, state.get("dataset_ids"))):
                 result.append(doc_id)
         return result
 

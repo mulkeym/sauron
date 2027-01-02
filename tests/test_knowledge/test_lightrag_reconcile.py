@@ -65,7 +65,7 @@ async def test_insert_cleanup_uses_bulk_status_api(monkeypatch):
         get_by_id=AsyncMock(side_effect=lambda key: None if key == 'stale' else {'status': 'processed'}),
     )
     rag = SimpleNamespace(doc_status=storage, ainsert=AsyncMock(return_value='track'),
-        adelete_by_doc_id=AsyncMock(return_value=SimpleNamespace(status="success")),
+        adelete_by_doc_id=AsyncMock(return_value=SimpleNamespace(status="success")), llm_response_cache=SimpleNamespace(_data={}),
         chunk_entity_relation_graph=SimpleNamespace(index_done_callback=AsyncMock()))
     store = SimpleNamespace(engine=SimpleNamespace(dispose=AsyncMock()), init=AsyncMock(), list_documents=AsyncMock(
         return_value=[SimpleNamespace(doc_id='live')]))

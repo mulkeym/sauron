@@ -42,9 +42,9 @@ def _only_here(address: str) -> bool:
     return ip.is_loopback or ip.is_unspecified
 
 
-def _address(typed: str) -> str:
+def typed_address(typed: str, page: str = links.PATH) -> str:
     """The address of Sauron. The whole address of the page will do as well."""
-    address = typed.strip().rstrip("/").removesuffix(links.PATH)
+    address = typed.strip().rstrip("/").removesuffix(page)
     if not address:
         return ""
     if not re.match(r"https?:", address, re.I):
@@ -72,7 +72,7 @@ def _save(form) -> None:
     if str(form.get(LARGEST) or "").strip():
         changes[LARGEST] = form[LARGEST]
     if "address" in form:
-        changes[ADDRESS] = _address(str(form["address"]))
+        changes[ADDRESS] = typed_address(str(form["address"]))
     if (changes.get(ADDRESS) or diagram_environment_values().get(ADDRESS)) and not before[SECRET]:
         changes[SECRET] = secrets.token_urlsafe(32)
     try:

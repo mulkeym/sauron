@@ -21,15 +21,17 @@ The server needs an OpenAI-compatible interface: `POST {address}/embeddings`.
 1. Under **Embedding model**, choose **On another server**. Enter the address and, if the server asks for one, the
    key. **List its models** shows what it offers.
 2. **Test the model** sends one short question.
-3. Save, and restart Sauron.
+3. Save. Sauron tries the model first and saves nothing if it doesn't work.
 
-After the restart, Sauron notices that its index belongs to another model. It computes the vectors of all passages
-and of the knowledge graph again, from the text it has stored. No file is read or uploaded again, and no picture is
+Sauron doesn't have to be restarted. Files that are being read and questions that are being answered are finished with
+the earlier model first. Then Sauron notices that its index belongs to another model. It computes the vectors of all
+passages and of the knowledge graph again, from the text it has stored. No file is read or uploaded again, and no picture is
 described again. The page shows how far it is. Until then, questions get a message with the progress, and uploads
-wait. The old index stays in use until the new one is complete, so an interruption does no harm.
+wait. The old index stays as it is until the new one is complete, so an interruption does no harm. If you save yet
+another model meanwhile, or the earlier one again, Sauron changes to that.
 
-Sauron checks the index at every start: it computes the vectors of a few stored passages again and compares them.
-So it also notices if another model now answers under the same name.
+Sauron checks the index at every start and after every change: it computes the vectors of a few stored passages again
+and compares them. So it also notices if another model now answers under the same name.
 
 If the service doesn't answer later on, questions get a clear message and uploads wait. There is no replacement,
 because the vectors of two models can't be compared.
@@ -76,9 +78,9 @@ in your network. The addresses for Sauron are then `http://your-server:8018/v1` 
 
 | Setting | Default | |
 |---|---|---|
-| `embedding_mode` | `local` | `api` for another server. Needs a restart |
-| `embedding_api_url`, `embedding_model_name`, `embedding_api_key` | | Need a restart |
-| `embedding_query_prefix`, `embedding_passage_prefix`, `embedding_max_chars` | by the model's name | Need a restart |
+| `embedding_mode` | `local` | `api` for another server. |
+| `embedding_api_url`, `embedding_model_name`, `embedding_api_key` | | |
+| `embedding_query_prefix`, `embedding_passage_prefix`, `embedding_max_chars` | by the model's name | |
 | `rerank_mode` | `local` | `api` for another server |
 | `rerank_api_url`, `rerank_api_model`, `rerank_api_key` | | |
 | `search_time_limit_seconds` | 900 | How long a question may search. 0 sets no limit. See [what can limit an answer](answer-limits.md) |

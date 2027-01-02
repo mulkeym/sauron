@@ -14,6 +14,7 @@ from enum import StrEnum
 
 from src.audit.activity import query_activity_span
 from src.generation.rag_chain import agent_query_streamed
+from src.workers import Workers
 
 logger = logging.getLogger(__name__)
 
@@ -81,14 +82,20 @@ class QueueFullError(Exception):
 class QueryJobQueue:
     def __init__(self, ttl_seconds: int | None = None, max_jobs: int | None = None,
                  job_timeout: int | None = None):
-        from src.config import settings
-        self._ttl = ttl_seconds if ttl_seconds is not None else settings.async_query_ttl_seconds
-        self._max_jobs = max_jobs if max_jobs is not None else settings.max_async_query_jobs
-        self._job_timeout = job_timeout
+        self._own_ttl, self._own_max_jobs, self._job_timeout = ttl_seconds, max_jobs, job_timeout  # None: as set
         self._jobs: dict[str, QueryJob] = {}
-        self._queue: asyncio.Queue | None = None
-        self._worker_running = False
+        self._workers: Workers | None = None
         self._stores: tuple | None = None  # (vector_store, schema_registry, metadata_store)
+
+    @property
+    def _ttl(self) -> int:
+        from src.config import settings
+        return settings.async_query_ttl_seconds if self._own_ttl is None else self._own_ttl
+
+    @property
+    def _max_jobs(self) -> int:
+        from src.config import settings
+        return settings.max_async_query_jobs if self._own_max_jobs is None else self._own_max_jobs
 
     def _evict_expired(self) -> None:
         now = time.time()
@@ -113,8 +120,8 @@ class QueryJobQueue:
             token=token, question=question, username=username, groups=groups,
             skip_cache=skip_cache, session_id=session_id, agent_id=agent_id, conversation=conversation or [],
         )
-        if self._queue is not None:
-            self._queue.put_nowait(token)
+        if self._workers is not None:
+            self._workers.queue.put_nowait(token)
         return token
 
     def get_job(self, token: str) -> QueryJob | None:
@@ -152,35 +159,35 @@ class QueryJobQueue:
             job.error = error
             job.completed_at = time.time()
 
-    max_parallel: int = 3  # class default; overridden from settings in start_worker
+    max_parallel: int | None = None  # None: as set
 
     async def start_worker(self, vector_store, schema_registry, metadata_store) -> None:
         """Start the bounded worker pool (idempotent)."""
-        if self._worker_running:
+        if self._workers is not None:
             return
         self._stores = (vector_store, schema_registry, metadata_store)
-        self._queue = asyncio.Queue()
-        self._worker_running = True
+        self._workers = Workers(asyncio.Queue(), self._work)
         # Re-queue jobs enqueued before the worker started.
         for token, job in self._jobs.items():
             if job.status == QueryStatus.QUEUED:
-                self._queue.put_nowait(token)
-        # Respect an instance-level max_parallel if a caller (or test) set one;
-        # otherwise take the configured value from settings.
-        if self.max_parallel == QueryJobQueue.max_parallel:
-            from src.config import settings
-            self.max_parallel = settings.max_parallel_async_query
-        for _ in range(self.max_parallel):
-            asyncio.create_task(self._worker_loop())
+                self._workers.queue.put_nowait(token)
+        self.fit()
 
-    async def _worker_loop(self) -> None:
+    def fit(self) -> None:
+        """Run as many jobs side by side as the settings say now."""
+        from src.config import settings
+        if self._workers is not None:
+            self._workers.fit(self.max_parallel or settings.max_parallel_async_query)
+
+    async def stop_worker(self) -> None:
+        if self._workers is not None:
+            await self._workers.stop()
+            self._workers = None
+
+    async def _work(self, token: str) -> None:
         import traceback
-        while True:
-            token = await self._queue.get()
-            job = self._jobs.get(token)
-            if job is None:
-                self._queue.task_done()
-                continue
+        job = self._jobs.get(token)
+        if job is not None:
             from src.config import settings
             timeout = self._job_timeout if self._job_timeout is not None else settings.answer_time_limit
             try:
@@ -216,7 +223,6 @@ class QueryJobQueue:
                 # Log the full detail server-side; return only a generic message.
                 logger.error(f"Async query {token} failed: {e}\n{traceback.format_exc()}")
                 self.fail(token, _GENERIC_ERROR)
-            self._queue.task_done()
 
 
 # Singleton

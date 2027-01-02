@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en" data-brand="Sauron" data-look="$theme" data-color="$color" data-on-color="$on_color">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title</title>
+<link rel="icon" type="image/png" sizes="180x180" href="$base/static/eye.png">
+<link rel="icon" type="image/svg+xml" href="$base/static/eye.svg">
+<script src="$base/static/look.js"></script>
+<link rel="stylesheet" href="$base/static/page.css">
+<script src="$base/static/marked.umd.js" defer></script>
+<script src="$base/static/purify.min.js" defer></script>
+<script src="$base/static/answer.js" defer></script>
+<script src="$base/static/page.js" defer></script>
+</head>
+<body class="chat" data-base="$base" data-widget="$widget"$preview>
+<svg class="defs" aria-hidden="true">
+<symbol id="again" viewBox="0 0 18 18"><path d="M9 3.5H4.7c-1 0-1.7.8-1.7 1.7v6c0 .9.7 1.7 1.7 1.7h.5v2.3l3-2.3h5.1c1 0 1.7-.8 1.7-1.7V9.5M12.8 2.6v4.8M10.4 5h4.8"/></symbol>
+<symbol id="shut" viewBox="0 0 18 18"><path d="m4.5 4.5 9 9M13.5 4.5l-9 9"/></symbol>
+<symbol id="send" viewBox="0 0 18 18"><path d="M9 14.5V3.8M4.6 8.1 9 3.7l4.4 4.4"/></symbol>
+<symbol id="ok" viewBox="0 0 18 18"><path d="m3.8 9.6 3.3 3.3 7.1-7.6"/></symbol>
+<symbol id="odd" viewBox="0 0 18 18"><path d="M9 3 2.3 14.6h13.4zM9 7.6v3.2M9 12.7h.01"/></symbol>
+</svg>
+<header>
+<img src="$base/static/eye.svg" alt="" width="30" height="30">
+<h1 id="title">$title</h1>
+<button type="button" class="square" id="anew" aria-label="New chat" title="New chat" hidden><svg class="i" aria-hidden="true"><use href="#again"/></svg></button>
+<button type="button" class="square" id="close" aria-label="Close" title="Close" hidden><svg class="i" aria-hidden="true"><use href="#shut"/></svg></button>
+</header>
+<main id="talk" tabindex="0" role="log" aria-label="Chat"><noscript>This chat needs JavaScript.</noscript></main>
+<footer id="foot" hidden>
+<form class="ask" id="ask"><label class="hide" for="question">Your question</label><textarea id="question" rows="1" placeholder="Ask a question"></textarea><button class="go" id="go" aria-label="Send" title="Send"><svg class="i" aria-hidden="true"><use href="#send"/></svg></button></form>
+<div class="under-ask"><span id="under"></span><button type="button" id="leave" hidden>Sign out</button></div>
+</footer>
+<dialog id="large" aria-label="Picture"><button type="button" class="square" aria-label="Close the picture" title="Close"><svg class="i" aria-hidden="true"><use href="#shut"/></svg></button><div tabindex="0"><img alt=""></div><p role="status" hidden></p></dialog>
+</body>
+</html>

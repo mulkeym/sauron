@@ -105,3 +105,18 @@ async def test_a_dataset_is_listed_only_to_those_who_can_read_it(service):
     assert await listed(["ops", "lab"]) == [("WAN", False), ("Lab", False)]
     assert await listed(NO_READER) == await listed([]) == []
     assert await listed(["ALL"]) == [("WAN", True), ("Lab", True)]
+
+
+async def test_an_open_dataset_is_read_by_everyone_and_changed_only_by_its_managers(service):
+    async def files(*groups):
+        return {d["doc_id"] for d in (await service.ask("GET", "/documents", groups)).json()}
+    wan = service.dataset.id
+    assert await files("lab") == set() and (await service.upload(NO_READER, dataset_id=wan)).status_code == 404
+    await service.save(open_to_all=True)
+    assert await files("lab") == {"a-1", "a-2"} and await files("ops") == {"a-1", "a-2", "elsewhere"} and await files() == {"a-1", "a-2"}
+    assert [d["name"] for d in (await service.ask("GET", "/datasets", ["lab"])).json()] == ["WAN", "Lab"]
+    assert (await service.upload(["lab"], dataset_id=wan)).status_code == 403
+    assert (await service.ask("DELETE", "/documents/a-1", ["lab"])).status_code == 403
+    assert (await service.upload(NO_READER, dataset_id=wan)).status_code == 200, "They read it like everyone, so they need no other group"
+    await service.save(open_to_all=False)
+    assert await files("lab", "@everyone") == set()

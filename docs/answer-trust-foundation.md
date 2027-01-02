@@ -9,7 +9,7 @@ This is the first implementation stage of the SD-WAN answer-system review. It pr
 - Secrets are blank/masked in All Settings. Blank means keep the existing secret; optional credentials can be explicitly cleared.
 - Invalid submissions do not mutate live configuration or write the settings file. Successful saves use atomic replacement and owner-only file permissions.
 - Saved settings live in `data/settings.json` on the persistent volume and override environment defaults on restart. Only settings that were changed in the control panel are saved there; all others follow the environment. Files written before 2027 hold all settings, and an update keeps them.
-- Storage paths, cached models, transport configuration, and worker sizing are saved as pending changes until restart. All Settings displays pending values and the save response lists the restart requirements. Changing embedding models also requires rebuilding the document index.
+- Saved settings count at once, without a restart. Another embedding model takes over when the files and questions that have begun are finished; see [Models](models.md). Storage paths are shown, but decided where Sauron is installed.
 - Admin API endpoints require an authenticated admin session; cross-origin admin API requests are rejected.
 
 ## Query and evidence behavior

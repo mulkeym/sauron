@@ -140,12 +140,11 @@ async def _matching_rows(questions, state, vector_store) -> list[RetrievedChunk]
     return sorted(best.values(), key=lambda r: -r.score)
 
 
-async def add_stored_tables(result, questions, state, vector_store, schema_registry) -> None:
-    """Add the tables that fit the question to what a search of the page text found."""
+async def find_tables(questions, state, vector_store, schema_registry) -> tuple[list, list, list] | None:
+    """The rows that fit the question, their tables, and warnings. None if there are no tables to search."""
     schemas = _readable(schema_registry, state)
     if not schemas:
-        return
-    chunks = result.get("retrieved_chunks", [])
+        return None
     rows, tables, warnings = [], [], []
     try:
         rows = await _matching_rows(questions, state, vector_store)
@@ -155,7 +154,15 @@ async def add_stored_tables(result, questions, state, vector_store, schema_regis
     except Exception:
         logger.exception("Stored tables could not be read")
         warnings.append(UNREADABLE)
+    return rows, tables, warnings
 
+
+def add_stored_tables(result, found) -> None:
+    """Add what ``find_tables`` found to the result of a search of the page text."""
+    if found is None:
+        return
+    rows, tables, warnings = found
+    chunks = result.get("retrieved_chunks", [])
     scores = {chunk_key(r): r.score for r in rows}
     tables = [t for t in tables if any(chunk_key(p) in scores for p in t.passages)]
     tables.sort(key=lambda t: -max(scores.get(chunk_key(p), 0.0) for p in t.passages))

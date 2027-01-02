@@ -8,16 +8,17 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from statistics import mean, median, quantiles
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from src.audit.activity import answers_a_question
 from src.audit.answers import ANSWERED, ASKED_BACK, FAILED, GAPS, NO_ANSWER, STEPS, STOPPED
+from src.branding import branded
 from src.db.models import QueryActivity
 
 COUNTED = (ANSWERED, GAPS, NO_ANSWER, FAILED)
 OLDER, TOOL = "older", "tool"  # From before results were recorded; a tool call that answers no question.
 PERIODS = {1: "Last 24 hours", 7: "7 days", 30: "30 days", 90: "90 days"}
-PLACES = {"openai": "Open WebUI", "playground": "Playground", "mcp": "Agents", "rest": "Other programs"}
+PLACES = {"openai": "Open WebUI", "playground": "Playground", "widget": "Chat widgets", "mcp": "Agents", "rest": "Other programs"}
 MOST_MARKS = 400  # More than that can't be told apart in the chart.
 PARTS = {1: (timedelta(hours=1), "hour"), 7: (timedelta(hours=6), "6 hours"), 30: (timedelta(days=1), "day"), 90: (timedelta(days=7), "week")}
 ENOUGH = 5  # Fewer questions than that are no basis for a comparison.
@@ -50,6 +51,11 @@ REASONS = {
     "model_error": ("The model server reported an error", "The question's details show the message."),
     "internal": ("An error in Sauron", "The question's details and the server's log say more."),
 }
+
+
+def about(reason: str | None) -> tuple[str, ...] | None:
+    """What a reason means and what helps, for people."""
+    return tuple(branded(text) for text in REASONS[reason]) if reason in REASONS else None
 
 
 @dataclass(frozen=True)
@@ -90,6 +96,14 @@ async def load(store, days: int, place: str = "", *, compare: bool = False, now:
         rows = [question(row) for row in await session.execute(wanted.order_by(q.created_at.desc(), q.id.desc()))]
     since = now - timedelta(days=days)
     return [r for r in rows if r.at > since], [r for r in rows if r.at <= since]
+
+
+async def per_widget(store, days: int = 7) -> Counter:
+    """How many questions each chat widget had, by the name in its address."""
+    q = QueryActivity
+    wanted = select(q.tool, func.count()).where(q.source == "widget", q.created_at > datetime.now(timezone.utc) - timedelta(days=days)).group_by(q.tool)
+    async with store.session_factory() as session:
+        return Counter(dict((await session.execute(wanted)).tuples().all()))
 
 
 def percent(part: float, whole: float) -> int:
@@ -162,7 +176,7 @@ def _reasons(rows, most=6):
     known = [*REASONS]
     found = sorted(Counter((r.reason, r.result) for r in rows if r.reason).items(),
                    key=lambda item: (-item[1], known.index(item[0][0]) if item[0][0] in REASONS else len(known)))[:most]
-    named = lambda reason: dict(zip(("title", "advice"), REASONS.get(reason, (reason.replace("_", " ").capitalize(), "The question's details say more."))))
+    named = lambda reason: dict(zip(("title", "advice"), about(reason) or (reason.replace("_", " ").capitalize(), "The question's details say more.")))
     return [{"reason": reason, "result": result, "count": n, "share": 100 * n / found[0][1], **named(reason)}
             for (reason, result), n in found]
 

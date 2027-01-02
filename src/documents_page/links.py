@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 
 from src.config import settings
+from src.datasets.everyone import with_open
 from src.figures import links as figure_links
 
 PATH = "/my-documents"
@@ -26,6 +27,7 @@ class Person:
     username: str
     groups: list[str]
     expires_at: int
+    service: str = ""  # where they signed in, if they didn't come with a link
 
 
 def enabled() -> bool:
@@ -35,6 +37,11 @@ def enabled() -> bool:
 
 def address() -> str:
     return settings.figure_public_base_url.rstrip("/") + PATH
+
+
+def front() -> str:
+    """Where other pages of Sauron lead to it. Empty while it can't be reached."""
+    return address() + "/" if enabled() else ""
 
 
 def _hash(kind: str, token: str) -> str:
@@ -63,7 +70,7 @@ async def redeem(store, token: str) -> str | None:
 
 async def person(store, session: str) -> Person | None:
     row = await _get(store, "session", session)
-    return Person(row.username, list(row.groups or []), row.expires_at) if row else None
+    return Person(row.username, await with_open(store, row.groups), row.expires_at) if row else None
 
 
 async def _get(store, kind, token):

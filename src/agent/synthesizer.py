@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+from src.branding import brand
 from src.agent.state import AgentState
 from src.audit import answers
 from src.citations import page_label
@@ -257,7 +258,7 @@ def file_listing_answer(state):
     if not total:
         return {"answer": "There are no files you can use here yet.", "citations": [], "response_kind": "answer"}
     if not found:
-        return {"answer": "None of your files has pictures that Sauron stored.", "citations": [], "response_kind": "answer"}
+        return {"answer": f"None of your files has pictures that {brand} stored.", "citations": [], "response_kind": "answer"}
     everything = "Your only file is" if total == 1 else f"These are all {total} files you have access to"
     if listing["failed"]:
         text = f"I could not work out which files match. {everything}"
@@ -282,7 +283,7 @@ def file_listing_answer(state):
     head = "| File | Type | Dataset | Added |" + (" Pictures |" if listing["pictured"] else "")
     answer = f"{text}:\n\n{head}\n|{'---|' * (5 if listing['pictured'] else 4)}\n" + "\n".join(lines)
     if listing["pictured"]:
-        answer += "\n\nPictures counts every diagram, drawing page and other image that Sauron stored from the file."
+        answer += f"\n\nPictures counts every diagram, drawing page and other image that {brand} stored from the file."
     if listing["by_topic"]:
         answer += ("\n\nThis looked at file names, summaries and keywords, not at the full text, so a file can be missing. "
                    "Ask about the subject itself to search inside the files.")
@@ -764,7 +765,7 @@ def native_figure_passages(chunks, *, complete=False):
 def build_evidence_pack(state: AgentState) -> EvidencePack:
     """Pack exact source passages and construct their citations in one pass."""
     from src.config import settings
-    from src.agent.quote_support import edition_note
+    from src.agent.quote_support import edition_note, primary_text
     from src.agent.search_record import record, summarized
     from src.agent.state import chunk_key
     synthetic = {"map-reduce", "knowledge-graph", "metadata-context"}
@@ -843,6 +844,7 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
     urls = _source_urls({c.metadata.doc_id for c in chunks if c.metadata.doc_id not in synthetic})
     seen_native = set()
     packed_keys = set()
+    about = set()  # the summaries of files that are in
 
     def excerpt(c):
         """Says that a passage is part of a file, so its edges are not taken for the file's."""
@@ -880,7 +882,12 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             # Originals are packed first, so a reference to one that didn't fit goes.
             packed = {cited.evidence_id for cited in pack.citations}
             evidence_text = re.sub(r" ?\[(E[0-9a-f]{12})\]", lambda ref: ref.group() if ref[1] in packed else "", evidence_text)
-        part = label + "\n" + evidence_text
+        # Every stored passage starts with the summary of its file. Once is enough, and only if there is room.
+        own_text = primary_text(evidence_text)
+        summary = (m.doc_id, evidence_text[:len(evidence_text) - len(own_text)])
+        room = budget - kept_free - (0 if m.doc_id == "map-reduce" else reserved) - used - (2 if parts else 0)
+        told = summary in about or len(label) + 1 + len(evidence_text) > room
+        part = label + "\n" + (own_text if told else evidence_text)
         required = len(part) + (2 if parts else 0)
         if kind == "derived" and (derived_used + required > derived_budget
                 or (technical and original_chars and m.content_type != "figure")):
@@ -901,6 +908,8 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
             continue
         parts.append(part)
         packed_keys.add(repr(chunk_key(c)))
+        if not told:
+            about.add(summary)
         if native_text is not None:
             seen_native.add(figure_key)
         used += required
@@ -950,7 +959,7 @@ def build_evidence_pack(state: AgentState) -> EvidencePack:
         pack.warnings.append(f"{omitted} of the {sum(map(counted, chunks))} passages found didn't fit, so this answer may be incomplete. "
                              "A narrower question leaves more room.")
     if overview_left_out:
-        pack.warnings.append("The overview from the knowledge graph was too long to include. Sauron makes it from your files; "
+        pack.warnings.append(f"The overview from the knowledge graph was too long to include. {brand} makes it from your files; "
                              "the passages found in the files themselves are not affected.")
     pack.context = "\n\n".join(parts)
     # Allocate short aliases only after budgeting. Canonical evidence IDs and

@@ -5,23 +5,25 @@ from pydantic import Field, field_validator
 from typing import Literal
 
 DIAGRAM_LINK_FIELDS = frozenset({"figure_public_base_url", "figure_link_ttl_seconds", "figure_link_signing_secret"})
+# Emptied in the control panel, they follow the environment again.
+FOLLOW_ENVIRONMENT = DIAGRAM_LINK_FIELDS | {"widgets_address", "trusted_proxies"}
 ONLY_CHOSEN = "link_settings_only_if_chosen"  # in the settings file: see chosen_in_panel
 
 
 def diagram_environment_values():
-    """The diagram-link settings that .env or the process environment (which wins) sets."""
+    """Those of FOLLOW_ENVIRONMENT that .env or the process environment (which wins) sets."""
     import os
     from dotenv import dotenv_values
     values = {key.lower(): value for key, value in dotenv_values(".env").items()}
     values.update({key.lower(): value for key, value in os.environ.items()})
     return {key: value for key, value in values.items()
-            if key in DIAGRAM_LINK_FIELDS and value is not None and value.strip()}
+            if key in FOLLOW_ENVIRONMENT and value is not None and value.strip()}
 
 
 def link_settings_without_panel() -> dict:
-    """The diagram-link settings as they are while nobody sets them in the control panel."""
+    """Those of FOLLOW_ENVIRONMENT as they are while nobody sets them in the control panel."""
     started = Settings()
-    return {name: getattr(started, name) for name in DIAGRAM_LINK_FIELDS}
+    return {name: getattr(started, name) for name in FOLLOW_ENVIRONMENT}
 
 
 def chosen_in_panel(saved: dict) -> dict:
@@ -101,6 +103,12 @@ class Settings(BaseSettings):
     # Admin UI
     admin_username: str = "admin"
     admin_password: str = "password123"
+    emergency_account: bool = Field(default=True, title="Emergency account", description="The account with a password, for the case that no sign-in service can be reached. If it is off, only a command on the server brings it back.")
+    wrong_passwords: int = Field(default=5, ge=1, le=100, title="Wrong passwords before a wait", description="After this many wrong passwords, the next try has to wait, longer each time.")
+    session_minutes: int = Field(default=60, ge=5, le=1440, title="Check a person again after (minutes)", description="After this time, the next page goes past the sign-in service again. Changed groups and closed accounts reach Sauron at the latest then.")
+    control_panel_address: str = Field(default="", title="Address of the control panel", description="Where administrators' browsers reach the control panel, without /admin. People come back to it after a sign-in.")
+    access_log_days: int = Field(default=365, ge=0, le=3650, title="Keep sign-ins in the audit log for (days)", description="Sign-ins and changes of access are deleted from the audit log after this many days. 0 keeps them.")
+    require_own_sign_in: bool = Field(default=False, title="Require the person's own sign-in for questions", description="Questions then count only if the program hands on the person's sign-in. Group names from Open WebUI are ignored.")
 
     # Auth
     jwt_secret_key: str = "change-me-in-production"
@@ -147,8 +155,6 @@ class Settings(BaseSettings):
     mcp_openwebui_allow_all_group: bool = False
     # Deprecated compatibility fields for older settings.json/.env files. The
     # production MCP endpoint no longer listens on separate ports.
-    mcp_port: int = 8090
-    mcp_alt_port: int = 8091
     # Concurrency
     max_parallel_ingestion: int = 3  # concurrent file ingestion jobs
     # Native file parsers run serially in disposable child processes. These
@@ -168,14 +174,16 @@ class Settings(BaseSettings):
     # Knowledge graph (LightRAG) extract tuning
     # Smaller chunks = more extract LLM calls (slower, sometimes better for tiny models).
     # 1200 tokens ≈ half the calls of the old 500 default for large PDFs.
-    kg_chunk_token_size: int = 1200
-    kg_chunk_overlap_token_size: int = 100
+    kg_chunk_token_size: int = Field(default=1200, title="Size of a piece (tokens)",
+        description="For the knowledge graph, the model gets the text of a file in pieces. Smaller ones find more and take longer. Counts for files read from now on.")
+    kg_chunk_overlap_token_size: int = Field(default=100, title="Overlap of these pieces (tokens)",
+        description="So much of a piece is repeated in the next one, so that a connection across the border isn't lost.")
     kg_llm_max_output_tokens: int = Field(
-        default=4096, ge=256, le=32768, title="Knowledge graph output token limit",
-        description="Maximum generated tokens per graph model call. Truncated chunks are marked incomplete and can be retried.")
+        default=4096, ge=256, le=32768, title="Longest list from one piece (tokens)",
+        description="What the model may write about a piece for the knowledge graph. If it has more to list, Sauron reads the piece in halves, so nothing is lost.")
     kg_llm_timeout_seconds: int = Field(
-        default=180, ge=10, le=600, title="Knowledge graph model deadline (seconds)",
-        description="Total deadline per graph model call, including adapter retries. Failed chunks do not cancel other chunks; the whole-document budget still applies.")
+        default=180, ge=10, le=600, title="Time for one piece (seconds)",
+        description="How long the model may take for a piece for the knowledge graph. One that takes longer is missing in it, and the page Knowledge graph says so. The others go on.")
     kg_llm_disable_thinking: bool = Field(
         default=True, title="Disable thinking for knowledge graph",
         description="Use the configured reasoning adapter to disable thinking for graph extraction and summaries, independently of final answers. Select vLLM template for compatible local servers; unsupported providers log a warning.")
@@ -325,7 +333,7 @@ class Settings(BaseSettings):
     figure_link_ttl_seconds: int = Field(default=900, ge=30, le=86400, title="Diagram link lifetime (seconds)", description="Lifetime of a newly issued diagram link (30 seconds to 24 hours). Old chat images cannot be fetched after expiry; previously downloaded copies cannot be revoked.")
     figure_link_signing_secret: str = Field(default="", title="Diagram link signing secret", description="Dedicated random secret of at least 32 characters, shared by all Sauron replicas. Rotating or clearing it revokes existing links. Leave blank when editing to keep the saved value.")
 
-    @field_validator(*DIAGRAM_LINK_FIELDS, mode="before")
+    @field_validator(*FOLLOW_ENVIRONMENT, "admin_username", "admin_password", mode="before")
     @classmethod
     def blank_diagram_environment_uses_default(cls, value, info):
         # Compose forwards unset values as empty strings, including the TTL.
@@ -334,18 +342,51 @@ class Settings(BaseSettings):
             return cls.model_fields[info.field_name].default
         return value
 
-    @field_validator("figure_public_base_url")
+    # What people see, see src/branding.py
+    brand_name: str = Field(default="Sauron", max_length=40, title="Name", description="Stands on every page and in the messages, in place of Sauron.")
+    brand_line: str = Field(default="", max_length=80, title="Line under the name", description="Shown in the menu, when signing in and on the first page.")
+
+    @field_validator("brand_name", "brand_line")
+    @classmethod
+    def validate_brand(cls, value, info):
+        """It gets into pages, links, scripts and answers, so characters that mean something there are left out."""
+        if any(ord(ch) < 32 or ch in '<>"{}$\\`' for ch in value):
+            raise ValueError('It can\'t have line breaks or any of these characters: < > " { } $ ` and the backslash.')
+        return " ".join(value.split()) or cls.model_fields[info.field_name].default
+
+    # Chat widgets on other websites
+    widgets_address: str = Field(default="", title="Address for chat widgets", description="Where the browsers of people on your websites reach Sauron, without /widgets. Empty: the public address of Sauron.")
+    trusted_proxies: str = Field(default="", title="Proxies in front of Sauron", description="IP addresses or networks of your own proxies, separated by commas. Only from them does Sauron believe which address a visitor has. It is needed for widgets that open only from certain networks.")
+    widget_longest_question: int = Field(default=4000, ge=100, le=100_000, title="Longest question in a chat widget (letters)", description="A longer one is refused, and the person is told.")
+    widget_longest_line: int = Field(default=20, ge=0, le=1000, title="People who can wait at a chat widget", description="Counted for each widget, when more people ask than are answered at the same time. Others are asked to come back later. 0: nobody waits.")
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def validate_trusted_proxies(cls, value):
+        import ipaddress
+        found = []
+        for text in value.replace(",", " ").split():
+            try:
+                network = ipaddress.ip_network(text, strict=False)
+            except ValueError:
+                raise ValueError(f"{text} is not an IP address or a network") from None
+            if network.prefixlen == 0:
+                raise ValueError(f"{text} is every address there is. Name only your own proxies")
+            found.append(str(network.network_address) if network.num_addresses == 1 else str(network))
+        return ", ".join(found)
+
+    @field_validator("figure_public_base_url", "control_panel_address", "widgets_address")
     @classmethod
     def validate_figure_public_base_url(cls, value):
         from urllib.parse import urlsplit
         if not value:
             return value
         if any(ch.isspace() or ord(ch) < 32 or ch in "\\<>\"'()" for ch in value):
-            raise ValueError("Public address of Sauron must be an absolute HTTP(S) URL without whitespace or Markdown delimiters")
+            raise ValueError("The address must be an absolute HTTP(S) URL without whitespace or Markdown delimiters")
         parsed = urlsplit(value)
         if (parsed.scheme not in {"http", "https"} or not parsed.hostname
                 or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment):
-            raise ValueError("Public address of Sauron must be HTTP(S), without credentials, query or fragment")
+            raise ValueError("The address must be HTTP(S), without credentials, query or fragment")
         parsed.port  # Validate malformed ports as well.
         return parsed.scheme + value[len(parsed.scheme):].rstrip("/")  # links are recognized by "http" in small letters
 

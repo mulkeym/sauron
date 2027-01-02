@@ -1,0 +1,23 @@
+{% extends "sso_wizard.html" %}
+{% import "macros.html" as ui %}
+{% block step %}
+{% set on = service.state == "on" %}
+<form method="post" action="{{ api }}/{{ service.id }}/switch">
+<section class="part" id="who"><h2>Who may open the control panel?</h2><p>This is separate from what these people can read in chats.</p>
+  {% if groups|length > 20 %}<div class="gap-after">{{ ui.find("panel-groups", "Find one of these groups", "Find a group") }}</div>{% endif %}
+  <div class="chips" id="panel-groups">{% for g in groups %}<label class="chip" data-find="{{ g.label }} {{ g.value }}"><input type="checkbox" name="panel" value="{{ g.id }}"{% if g.id in chosen %} checked{% endif %}{% if g.value in mine %} data-mine{% endif %}><span>{{ g.shown }}{% if g.value in mine %} <small class="muted">yours</small>{% endif %}</span></label>{% endfor %}</div>
+  <p class="note" id="locked-out"{% if keeps %} hidden{% endif %}{% if problem and problem.field == "panel" %} role="alert"{% endif %}>{% if mine %}Choose at least one group that you are in yourself. Otherwise you would lock yourself out.{% else %}Your sign-in brought no groups, so nobody could tell that you may open the control panel. Go back and try it again.{% endif %}</p>
+  <p class="st ok" id="stays"{% if not keeps %} hidden{% endif %}>{{ ui.icon("ok") }}You are in one of these groups, so you keep your access.</p>
+</section>
+<section class="part"><h2>If the sign-in service is down</h2>
+  {% if not emergency %}<p>The emergency account is switched off. If signing in with {{ service.name }} fails, only a command on the server brings it back.</p>
+  {% else %}<p>The emergency account <b>{{ account }}</b> stays for that case. It has a page of its own, and each use is in the audit log.</p>
+  {% if known_password %}<p class="note"{% if problem and problem.field == "password" %} role="alert"{% endif %}>It still has the password that everybody can read in Sauron's program code. It needs a <a href="{{ page }}#emergency">password of its own</a> first.</p>{% else %}<p class="st ok">{{ ui.icon("ok") }}It has a password of its own.</p>{% endif %}{% endif %}
+</section>
+<section class="part"><h2>What changes when you switch it on</h2>
+  <ul class="plainlist">{% if on %}<li>From then on, people sign in with the new connection.</li>{% else %}<li>The control panel and My documents ask for a sign-in with {{ service.name }}.</li>{% endif %}
+    <li>Links from Open WebUI to My documents keep working.</li><li>Chats in Open WebUI stay as they are.</li><li>You can switch it off again at any time.</li></ul>
+</section>
+<div class="savebar"><a class="btn" href="{{ page }}/{{ service.id }}/map">Back</a><button type="submit" class="btn main"{% if emergency and known_password %} disabled{% endif %}>{{ "Save and use it" if on else "Switch on" }}</button></div>
+</form>
+{% endblock %}

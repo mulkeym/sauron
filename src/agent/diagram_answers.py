@@ -36,7 +36,7 @@ async def picture_to_draw(state, vector_store, metadata_store):
     for wording in wordings:
         for c in await service.search_chunks(
                 wording, state.get('user_groups', []), vector_store, metadata_store, top_k=_FOUND,
-                allowed_doc_ids=state.get('allowed_doc_ids'), dataset_id=state.get('dataset_id', 0)):
+                allowed_doc_ids=state.get('allowed_doc_ids'), dataset_ids=state.get('dataset_ids')):
             passages.setdefault((c.metadata.doc_id, c.metadata.figure_id), {})[chunk_key(c)] = c
     records = {(r['doc_id'], r['figure_id']): r for r in await metadata_store.list_figures(list({doc for doc, _ in passages}))}
     pictures = [key for key in passages if key in records and _wanted(question, records[key].get('caption'))]

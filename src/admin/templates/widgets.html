@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Widgets - Sauron{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Widgets</h1><p>A widget puts a chat with Sauron on another website. Each one searches only the datasets you choose.</p></div>
+  <div class="end"><a class="btn main" href="{{ page }}/new">{{ ui.icon("plus") }}New widget</a></div></div>
+{% if done %}<p class="note plain gap-after" role="status">{{ done }}</p>{% endif %}
+<section class="part">
+{% if rows %}<div class="scroll"><table><thead><tr><th>Name</th><th>Searches</th><th>Who can use it</th><th>Sites</th><th class="num">Questions, 7 days</th><th>State</th></tr></thead>
+<tbody>{% for w in rows %}<tr><td class="t"><a href="{{ page }}/{{ w.id }}">{{ w.name }}</a></td><td>{{ w.searches }}</td><td>{{ w.who }}</td><td>{% for site in w.sites %}{{ site }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td><td class="num">{{ w.asked }}</td><td>{{ ui.badge(w.on) }}</td></tr>
+{% endfor %}</tbody></table></div>
+{% else %}<p class="muted">No widgets yet. Add one, choose its datasets, and paste its code into your website.</p>{% endif %}
+</section>
+<section class="part" id="address"><h2>Address for widgets</h2><p>Every widget uses it, and the code to paste contains it.</p>
+{% if saved %}<p class="note plain gap-after" role="status">Saved.</p>{% endif %}
+{% if not address %}<p class="note">Widgets need an address. Enter the one where the browsers of your visitors reach Sauron.</p>{% endif %}
+<form method="post" action="{{ api }}/address">
+  <div class="set tall"><label for="widgets-address">Address where visitors' browsers reach Sauron</label>
+    <div class="help stack" id="address-help">{% if documents %}<p>If you leave it empty, widgets use the address of My documents, <code>{{ documents }}</code>. Enter another one if widgets should be reached at a name of their own, such as <code>https://chat.example.org</code>.</p>{% else %}<p>It can have a name of its own, such as <code>https://chat.example.org</code>.</p>{% endif %}
+      <p>A proxy in front of Sauron has to pass on <code>/widgets</code> at this address. Nothing else is needed for widgets.</p>
+      {% if return_address %}<p>For widgets with sign-in, your sign-in service has to allow the return address <code>{{ return_address }}</code>.</p>{% endif %}
+      {% if from_environment %}<p>Sauron was started with <code>{{ from_environment }}</code> (<code>WIDGETS_ADDRESS</code> in its environment). What you save here wins. If you leave it empty, that one is used again.</p>
+      {% else %}<p><code>WIDGETS_ADDRESS</code> in Sauron's environment sets it too. What you save here wins.</p>{% endif %}</div>
+    <div class="stack"><div class="with"><input type="text" id="widgets-address" name="address" value="{{ typed }}" placeholder="{{ documents or "https://chat.example.org" }}"{% if not documents %} data-example="https://chat.example.org"{% endif %} autocomplete="off" spellcheck="false" aria-describedby="address-help address-problem"{% if problem %} aria-invalid="true"{% endif %}><button type="button" class="btn" id="check" data-key="{{ api }}/check" hidden>Check</button></div>
+      <p id="address-problem" class="status-err" role="alert">{{ problem or "" }}</p>
+      <div id="checked" role="status"></div>
+      <p class="note" id="plain"{% if not (typed or documents).startswith("http://") %} hidden{% endif %}>This address isn't encrypted (http). Websites with https can't show widgets from it.</p></div></div>
+  <div class="savebar"><button type="submit" class="btn main">Save changes</button></div>
+</form></section>
+<template id="check-good"><p class="st ok">{{ ui.icon("ok") }}<span data-text></span></p></template>
+<template id="check-proxy"><p class="note">You came through a proxy at <b data-proxy></b> that Sauron doesn't know. For widgets that open only from certain networks, every visitor would seem to come from there. If the proxy is yours, add it to <a href="/admin/settings/advanced#trusted_proxies">Proxies in front of Sauron</a>.</p></template>
+<template id="check-believes"><p class="note">Sauron was started with <code>FORWARDED_ALLOW_IPS</code> set to everybody, so visitors can claim any address. Widgets that open only from certain networks stay closed for everyone who comes through a proxy. Set it to the address of your proxy instead.</p></template>
+<template id="check-bad"><p class="note bad" data-text></p></template>
+<script src="/admin/static/widgets.js" defer></script>
+{% endblock %}

@@ -10,6 +10,8 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
 
 import pyarrow as pa
 
@@ -179,7 +181,7 @@ class CacheDecision:
 
 async def judged_cache_lookup(question: str, user_groups: list,
                               *, skip_cache: bool = False, metadata_store=None,
-                              dataset_id=0, allowed_doc_ids=None, mode="full", answer_profile=None, conversation=None,
+                              dataset_ids=None, allowed_doc_ids=None, mode="full", answer_profile=None, conversation=None,
                               typed_question: str | None = None) -> CacheDecision:
     """Return fresh retrieval whenever cache scope or applicability is uncertain."""
     d = CacheDecision()
@@ -190,7 +192,7 @@ async def judged_cache_lookup(question: str, user_groups: list,
     try:
         from src.retrieval.query_scope import resolve_query_scope
         scope = await resolve_query_scope(user_groups, metadata_store,
-            dataset_id=dataset_id, allowed_doc_ids=allowed_doc_ids, mode=mode, answer_profile=answer_profile, question=typed_question or question, conversation=conversation)
+            dataset_ids=dataset_ids, allowed_doc_ids=allowed_doc_ids, mode=mode, answer_profile=answer_profile, question=typed_question or question, conversation=conversation)
         d.scope_revision = scope.revision
         if not scope.doc_ids or scope.warnings or scope.missing_details:
             return d
@@ -262,6 +264,17 @@ def cache_store(query_text: str, query_vector: list[float], answer: str,
         logger.info(f"Cached result for: \"{query_text[:60]}\"")
     except Exception as e:
         logger.warning(f"Cache store failed: {e}")
+
+
+def forget_old() -> int:
+    """Delete saved answers, and the questions with them, that are too old to be used again."""
+    if not (Path(settings.lancedb_path) / "query_cache.lance").exists():
+        return 0
+    table, old = _get_cache_table(), f"created_at < {time.time() - settings.query_cache_ttl_seconds}"
+    if gone := table.count_rows(old):
+        table.delete(old)
+        table.optimize(cleanup_older_than=timedelta(0))  # Until then, earlier versions of the table still have them.
+    return gone
 
 
 def cache_purge() -> int:

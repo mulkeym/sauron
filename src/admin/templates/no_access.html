@@ -1,0 +1,5 @@
+{% extends "sign_in_message.html" %}
+{% set title = "You're signed in, but have no access yet" %}
+{% set text = "Your sign-in as " ~ came.name ~ " worked. None of your groups opens " ~ place ~ "." %}
+{% set ways = [("Try again", again), ("Use another account", again ~ "?again=1")] + ([("Open My documents", my_documents_front())] if my_documents_front() else []) %}
+{% block more %}<div class="note plain"><strong>Send this to your administrator</strong>{{ reason }}</div>{% endblock %}

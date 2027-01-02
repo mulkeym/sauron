@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from src.admin import routes
 from src.config import settings
 from src.generation import accepted_settings, llm_client as llm
+from tests.panel import TOKEN
 
 HARBOR = '{"error":{"message":"These options require a native upstream endpoint: %s","param":null,"code":"400"}}'
 OPENAI = '{"error":{"message":"Unsupported parameter: \'%s\' is not supported with this model.","param":"%s"}}'
@@ -235,7 +236,7 @@ def admin():
     app = FastAPI()
     app.include_router(routes.router)
     client = TestClient(app)
-    client.cookies.set('sauron_session', routes._create_session())
+    client.cookies.set('sauron_session', TOKEN)
     return client
 
 

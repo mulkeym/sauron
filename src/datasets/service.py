@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import select, update
 
+from src.datasets.everyone import OPEN, REFUSED, is_open, meant, without_open
 from src.db.models import Dataset, DocumentRecord, RegisteredSchema, WebConnector
 from src.ingestion.tabular_store import DUCKDB_DATABASE, duckdb_table_name
 
@@ -69,6 +70,8 @@ class Plan:
 def clean_groups(names, present=()) -> list[str]:
     """Group names as typed, without repeats. ``present`` are already in use, so they may stay."""
     groups = list(dict.fromkeys(name.strip() for name in names if name.strip()))
+    if meant(groups):
+        raise DatasetError(REFUSED)
     for name in groups:
         if name in present:
             continue
@@ -88,7 +91,7 @@ def things(documents: int, tables: int) -> str:
 
 
 def effects(plan: Plan) -> list[str]:
-    """One sentence for each group that gains or loses something."""
+    """One sentence for each group that gains or loses something. Everybody comes first."""
     gains, losses = defaultdict(lambda: [0, 0]), defaultdict(lambda: [0, 0])
     for change in plan.changes:
         kind = 0 if change.kind == "document" else 1
@@ -96,8 +99,9 @@ def effects(plan: Plan) -> list[str]:
             gains[group][kind] += 1
         for group in set(change.before) - set(change.after):
             losses[group][kind] += 1
-    return ([f"{g} gains access to {things(*gains[g])}." for g in sorted(gains)]
-            + [f"{g} loses access to {things(*losses[g])}." for g in sorted(losses)])
+    first = lambda group: (group != OPEN, group)  # noqa: E731
+    return ([f"{'Everyone' if g == OPEN else g} gains access to {things(*gains[g])}." for g in sorted(gains, key=first)]
+            + [f"{'Everyone else' if g == OPEN else g} loses access to {things(*losses[g])}." for g in sorted(losses, key=first)])
 
 
 async def tables_of(store, doc_ids) -> dict[str, list]:
@@ -131,10 +135,11 @@ def inherited_groups(dataset, groups) -> list[str] | None:
 
 def groups_now(dataset, groups, inherited) -> list[str]:
     """The groups of a document that is still loading: its dataset's current ones if it follows
-    that, whatever they were when it began. ``inherited`` is what ``inherited_groups`` said then."""
+    that, whatever they were when it began. ``inherited`` is what ``inherited_groups`` said then.
+    Only a document that follows an open dataset is open itself."""
     if dataset is not None and inherited is not None and (dataset.default_acl_groups or inherited):
         return list(dataset.default_acl_groups or [])
-    return list(groups or [])
+    return without_open(groups)
 
 
 def _decides(dataset, groups) -> bool:
@@ -200,10 +205,16 @@ async def _apply(store, vectors, registry, targets: dict[str, list[str]], record
     await _index(vectors, targets)
 
 
+def reading_groups(dataset, groups: list[str], open_to_all: bool | None) -> list[str]:
+    """What a dataset keeps as its reading groups. ``None`` leaves it open or closed."""
+    return [*without_open(groups), *([OPEN] if (is_open(dataset) if open_to_all is None else open_to_all) else [])]
+
+
 async def save_dataset(store, vectors, registry, dataset_id: int, *, name: str, description: str,
                        groups: list[str], active: bool, managing: list[str] | None = None, include_own: bool = False,
-                       seen: str | None = None) -> Plan:
-    """``managing`` may change its files, if they can read it too; ``None`` leaves that as it is.
+                       open_to_all: bool | None = None, seen: str | None = None) -> Plan:
+    """``managing`` may change its files, if they can read it too. With ``open_to_all``, everybody can read it, also
+    without signing in. ``None`` leaves either as it is.
     ``seen`` is the ``version`` a form showed. The save is refused if that is no longer the case."""
     name = name.strip()
     if not name:
@@ -212,7 +223,7 @@ async def save_dataset(store, vectors, registry, dataset_id: int, *, name: str, 
         dataset = await store.get_dataset(dataset_id)
         if dataset is None:
             raise LookupError("Dataset not found")
-        managing = list(dataset.managing_groups or []) if managing is None else managing
+        managing, groups = without_open(dataset.managing_groups if managing is None else managing), reading_groups(dataset, groups, open_to_all)
         _check(dataset, seen, name=name, description=description.strip(), default_acl_groups=groups,
                managing_groups=managing, active=active)
         if any(d.name == name and d.id != dataset_id for d in await store.list_datasets(active_only=False)):
@@ -273,10 +284,11 @@ async def set_document(store, vectors, registry, doc_id: str, *, groups: list[st
                 raise DatasetError("Its dataset has no groups yet, so give the document its own.")
             groups, own = theirs, False
         elif own is not None:
-            own = own and dataset is not None
-        elif set(groups) == set(doc.acl_groups or []):
-            own = doc.own_groups
+            groups, own = without_open(groups), own and dataset is not None
+        elif set(without_open(groups)) == set(without_open(doc.acl_groups)):
+            groups, own = list(doc.acl_groups or []), doc.own_groups
         else:
+            groups = without_open(groups)
             own = dataset is not None and set(groups) != set(theirs)
         _check(doc, seen, acl_groups=groups, own_groups=own, **fields)
 
@@ -292,7 +304,7 @@ async def _move_target(store, doc, dataset_id: int, keep_groups: bool):
     if dataset_id and dataset is None:
         raise LookupError("Dataset not found")
     theirs = list(dataset.default_acl_groups or []) if dataset else []
-    groups = list(doc.acl_groups or []) if keep_groups or not theirs else theirs
+    groups = without_open(doc.acl_groups) if keep_groups or not theirs else theirs
     return dataset, groups, dataset is not None and (keep_groups or set(groups) != set(theirs))
 
 

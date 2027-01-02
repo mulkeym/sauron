@@ -1,4 +1,8 @@
-{% if now.total and now.state != "ready" %}<p role="status">Sauron is computing the numbers of all passages again: {{ "{:,}".format(now.done) }} of {{ "{:,}".format(now.total) }}. No questions can be answered until it is done.{% if now.error %} <strong>The embedding service has stopped answering. Sauron keeps trying.</strong>{% endif %}</p>
+{% macro still(number, what, doing) %}{{ number }} {{ what }}{% if number == 1 %} is{% else %}s are{% endif %} {{ doing }}{% endmacro -%}
+{% if now.state == "waiting" %}<p role="status">Sauron changes to {{ chosen }} as soon as it can: {{ still(files, "file", "still being read") }} with the earlier model. Questions are answered meanwhile, and new files wait.</p>
+{% elif now.state == "closing" %}<p role="status">Sauron changes to {{ chosen }} in a moment: {{ still(questions, "question", "still being answered") }} with the earlier model. New questions have to wait.</p>
+{% elif now.state == "checking" and not now.error %}<p role="status">Sauron is checking whether the stored passages fit {{ chosen }}.</p>
+{% elif now.total and now.state != "ready" %}<p role="status">Sauron is computing the numbers of all passages again: {{ "{:,}".format(now.done) }} of {{ "{:,}".format(now.total) }}. No questions can be answered until it is done.{% if now.error %} <strong>The embedding service has stopped answering. Sauron keeps trying.</strong>{% endif %}</p>
 {% set share = (100 * now.done / now.total)|int %}<div class="meter" role="progressbar" aria-label="Passages done" aria-valuenow="{{ share }}" aria-valuemin="0" aria-valuemax="100"><i style="--share: {{ share }}%"></i></div>
 {% elif now.error %}<p role="status"><strong>The embedding service doesn't answer, so no questions can be answered. Sauron keeps trying.</strong></p>
 {% elif made.model %}<p role="status">The passages are stored for {{ made.model }}{% if made.size %}, with {{ "{:,}".format(made.size) }} numbers for each passage{% endif %}.</p>{% endif %}

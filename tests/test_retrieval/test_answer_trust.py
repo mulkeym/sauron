@@ -60,7 +60,7 @@ async def test_empty_dataset_and_groups_never_expand_scope():
     store = AsyncMock()
     store.list_documents.return_value = [doc()]
     assert (await resolve_query_scope([], store)).doc_ids == ()
-    assert (await resolve_query_scope(["ALL"], store, dataset_id=7)).doc_ids == ()
+    assert (await resolve_query_scope(["ALL"], store, dataset_ids=[7])).doc_ids == ()
     assert (await resolve_query_scope(["ALL"], store, allowed_doc_ids=[])).doc_ids == ()
     full = await resolve_query_scope(["ALL"], store)
     vector = await resolve_query_scope(["ALL"], store, mode="vector_only")
@@ -174,9 +174,9 @@ def test_structured_tables_are_restricted_to_the_selected_dataset():
     for did in ["d1", "d2"]:
         registry.register(TableSchema(database="spreadsheets", table=duckdb_table_name(did, "Sheet"), columns=[], acl_groups=["team"]))
     registry.register(TableSchema(database="external", table="unrelated", columns=[], acl_groups=["team"]))
-    result = scoped_schemas(registry, {"user_groups": ["team"], "allowed_doc_ids": ["d1"], "dataset_id": 1})
+    result = scoped_schemas(registry, {"user_groups": ["team"], "allowed_doc_ids": ["d1"], "dataset_ids": [1]})
     assert [s.table for s in result] == [duckdb_table_name("d1", "Sheet")]
-    assert scoped_schemas(registry, {"user_groups": ["team"], "allowed_doc_ids": [], "dataset_id": 1}) == []
+    assert scoped_schemas(registry, {"user_groups": ["team"], "allowed_doc_ids": [], "dataset_ids": [1]}) == []
 
 
 @pytest.mark.asyncio

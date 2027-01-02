@@ -189,6 +189,9 @@ async def test_preview_uses_real_graph_without_changing_live_profile_or_cache(mo
     assert vs.hybrid_search.call_args.kwargs["doc_ids"] == ["d1"]
     assert vs.neighbours.call_args_list[0].args[1] == 1
     assert active_snapshot() == before and not store.PROFILE_PATH.exists()
+    request.dataset_id = 5
+    assert (await run_preview("general", request))["evidence"] == [], "The document is in no dataset"
+    request.dataset_id = 0
     request.user_groups = []
     empty = await run_preview("general", request)
     assert empty["response_kind"] == "insufficient_evidence" and empty["evidence"] == []

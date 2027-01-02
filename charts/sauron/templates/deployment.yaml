@@ -5,6 +5,9 @@ metadata:
   labels:
     {{- include "sauron.labels" . | nindent 4 }}
 spec:
+  {{- if gt (int .Values.replicaCount) 1 }}
+  {{- fail "replicaCount: only one copy of Sauron may use its data at a time. Set it to 1, or to 0 to pause Sauron." }}
+  {{- end }}
   replicas: {{ .Values.replicaCount }}
   strategy:
     type: Recreate
@@ -15,7 +18,7 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        checksum/secret: {{ toJson .Values.secrets | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -37,6 +40,9 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "sauron.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
+      # Clears away helpers that are left when reading a file is stopped.
+      shareProcessNamespace: true
       {{- with .Values.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
@@ -59,9 +65,25 @@ spec:
                 name: {{ include "sauron.fullname" . }}-config
             - secretRef:
                 name: {{ include "sauron.secretName" . }}
+          {{- with .Values.trustedCertificates.configMap }}
+          env:
+            {{- range list "SSL_CERT_FILE" "REQUESTS_CA_BUNDLE" "CURL_CA_BUNDLE" }}
+            - name: {{ . }}
+              value: /etc/sauron/certificates/ca.crt
+            {{- end }}
+          {{- end }}
           volumeMounts:
             - name: data
               mountPath: /app/data
+            {{- if .Values.trustedCertificates.configMap }}
+            - name: trusted-certificates
+              mountPath: /etc/sauron/certificates
+              readOnly: true
+            {{- end }}
+          {{- with .Values.api.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           {{- with .Values.api.livenessProbe }}
           livenessProbe:
             {{- toYaml . | nindent 12 }}
@@ -83,6 +105,11 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- with .Values.trustedCertificates.configMap }}
+        - name: trusted-certificates
+          configMap:
+            name: {{ . }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

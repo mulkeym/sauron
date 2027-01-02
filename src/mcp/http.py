@@ -7,7 +7,9 @@ from typing import Any
 
 from starlette.types import Receive, Scope, Send
 
-from src.mcp.auth import MCPAuthenticationError, extract_mcp_context
+from src.mcp.auth import MCPAuthenticationError, identify
+
+ROUTE = "mcp"
 
 
 class MCPAuthenticationMiddleware:
@@ -26,7 +28,7 @@ class MCPAuthenticationMiddleware:
             for key, value in scope.get("headers", [])
         }
         try:
-            context = extract_mcp_context(headers)
+            context = await identify(headers)
         except MCPAuthenticationError as exc:
             await self._send_error(send, exc.status_code, str(exc))
             return
@@ -92,7 +94,7 @@ def add_mcp_http_route(app: Any, mcp_http_app: Any) -> None:
         Route(
             settings.mcp_path.strip(),
             endpoint=mcp_http_app,
-            name="mcp",
+            name=ROUTE,
             include_in_schema=False,
         )
     )

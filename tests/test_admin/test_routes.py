@@ -1,15 +1,13 @@
 import pytest
 from unittest.mock import patch, AsyncMock, MagicMock
 from fastapi.testclient import TestClient
+from tests.panel import TOKEN
 
 @pytest.fixture
 def client():
-    from src.admin.routes import _create_session, _active_sessions
     from src.main import create_app
-    token = _create_session()
-    client = TestClient(create_app(), cookies={"sauron_session": token})
-    yield client
-    _active_sessions.discard(token)
+    client = TestClient(create_app(), cookies={"sauron_session": TOKEN})
+    return client
 
 def test_documents_page(client):
     with patch("src.admin.routes.get_metadata_store") as mock_get:
@@ -122,8 +120,7 @@ def test_playground_query_records_activity(client, answer):
     trace = AgentTrace(query_type="lookup", total_time=1.2)
     store = AsyncMock()
     store.resolve_play_user_groups.return_value = ["finance"]
-    with patch("src.admin.routes._is_authenticated", return_value=True), \
-         patch("src.admin.routes.get_metadata_store", return_value=store), \
+    with patch("src.admin.routes.get_metadata_store", return_value=store), \
          patch("src.admin.routes.get_vector_store", return_value=MagicMock()), \
          patch("src.admin.routes.get_schema_registry", return_value=MagicMock()), \
          patch("src.agent.graph.run_agent_with_trace", new_callable=AsyncMock, return_value=(result, trace)), \

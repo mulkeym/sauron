@@ -38,6 +38,9 @@ it finds something:
 A question about one fact is done after a few dozen passages. The time for a long list depends on how many
 passages belong to it, not on the size of the library.
 
+Stored tables are searched while the model checks passages. In what the model gets for the answer, the summary of a
+file stands once, not with every passage, and doesn't count as text of the passages.
+
 If the passages found are too long together for the model, it first reads them file by file and makes notes on
 what each file says about the question. Every note names its passage, so the answer can cite and quote it.
 Questions for instructions or commands never get notes: they need the exact wording.

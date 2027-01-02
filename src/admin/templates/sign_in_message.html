@@ -1,0 +1,22 @@
+{% import "macros.html" as ui %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} - Sauron</title>
+{{ ui.tab_icon() }}
+<script src="/admin/static/theme.js"></script>
+<link rel="stylesheet" href="/admin/static/style.css">
+</head>
+<body class="message">
+<main class="wide">
+  {{ ui.eye(72) }}
+  <h1>{{ title }}</h1>
+  <p>{{ text }}</p>
+  {% if fix %}<p>{{ fix }}</p>{% endif %}
+  {% block more %}{% endblock %}
+  <div class="ways">{% for label, address in ways %}<a class="btn{% if loop.first %} main{% endif %}" href="{{ address }}">{{ label }}</a>{% endfor %}</div>
+</main>
+</body>
+</html>

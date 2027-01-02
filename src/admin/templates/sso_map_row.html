@@ -1,0 +1,12 @@
+{# A company group and what it gives. Without scripts, each button sends the form and the page comes back. #}
+{% set g = row.group %}
+<tr id="company-group-{{ g.id }}" class="plain" data-find="{{ g.label }} {{ g.value }}"><td class="t">
+  {% if row.is_id or g.label %}<form class="with" method="post" action="{{ api }}/groups/{{ g.id }}" hx-post="{{ api }}/groups/{{ g.id }}" hx-trigger="change, submit" hx-target="closest tr" hx-swap="outerHTML"><input type="text" name="label" value="{{ g.label }}" placeholder="Name for this group" aria-label="Name for {{ g.value }}" maxlength="200" autocomplete="off"></form><small class="sub"><code>{{ g.value }}</code></small>
+  {% elif g.shown != g.value %}{{ g.shown }}<small class="sub"><code>{{ g.value }}</code></small>{% else %}<code>{{ g.value }}</code>{% endif %}</td>
+<td><form class="acts" method="post" action="{{ api }}/groups/{{ g.id }}" hx-post="{{ api }}/groups/{{ g.id }}" hx-target="closest tr" hx-swap="outerHTML">
+  {% for name in g.gives %}<span class="tag">{{ name }}<button type="submit" name="drop" value="{{ name }}" aria-label="Take {{ name }} away from {{ g.shown }}">×</button></span>{% endfor %}
+  {% if row.like %}<button type="submit" class="btn small" name="add" value="{{ row.like }}">Use “{{ row.like }}”, the same name</button>{% endif %}
+  {% if row.new and not g.gives %}<button type="submit" class="btn small" name="add" value="new:{{ row.new }}">Create “{{ row.new }}”</button>{% endif %}
+  {% if row.names %}<select name="add" aria-label="Add a Sauron group for {{ g.shown }}" data-submit autocomplete="off"><option value="">{{ "Add another" if g.gives else "Choose a group" }}</option>{% for name in row.names %}<option>{{ name }}</option>{% endfor %}</select><noscript><button type="submit" class="btn small">Add</button></noscript>{% endif %}
+  {% if not g.gives %}<span class="muted">No access</span>{% endif %}
+  {% if row_problem %}<span class="status-err" role="alert">{{ row_problem }}</span>{% endif %}</form></td></tr>

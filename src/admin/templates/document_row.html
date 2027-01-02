@@ -7,10 +7,10 @@
   <td>{{ doc.doc_type }}</td>
 {% if editing %}
   <td><select name="category" form="edit-{{ doc.doc_id }}" aria-label="Category">{% for name in ["uncategorized"] + categories %}<option value="{{ name }}"{% if name == (doc.category or "uncategorized") %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></td>
-  <td><input type="text" name="acl_groups" form="edit-{{ doc.doc_id }}" value="{{ doc.acl_groups|join(', ') }}" aria-label="Groups, separated by commas" placeholder="engineers, support"></td>
+  <td><input type="text" name="acl_groups" form="edit-{{ doc.doc_id }}" value="{{ doc.acl_groups|typed|join(', ') }}" aria-label="Groups, separated by commas" placeholder="engineers, support"></td>
 {% else %}
   <td>{{ doc.category or "uncategorized" }}</td>
-  <td>{{ doc.acl_groups|join(", ") or "Nobody" }}</td>
+  <td>{{ doc.acl_groups|named|join(", ") or "Nobody" }}</td>
 {% endif %}
   <td class="num">{{ doc.chunk_count }}</td>
   <td>{{ doc.uploaded_by }}</td>

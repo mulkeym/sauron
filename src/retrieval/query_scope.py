@@ -39,10 +39,16 @@ def scoped_schemas(registry, state):
     prefixes = tuple(duckdb_table_name(d, "") for d in allowed)
     return [s for s in schemas
             if (s.database == DUCKDB_DATABASE and s.table.startswith(prefixes))
-            or (s.database != DUCKDB_DATABASE and not state.get("dataset_id"))]
+            # The tables of an outside database belong to no dataset.
+            or (s.database != DUCKDB_DATABASE and state.get("dataset_ids") is None)]
 
 
-async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
+def in_datasets(doc, dataset_ids) -> bool:
+    """Whether a question that is limited to these datasets may use the document. ``None`` is no limit; an empty list allows nothing."""
+    return dataset_ids is None or doc.dataset_id in dataset_ids
+
+
+async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_ids=None,
                               allowed_doc_ids=None, mode="full", answer_profile=None, question="", conversation=None) -> QueryScope:
     if metadata_store is None:
         from src.api.routes_ingest import get_metadata_store
@@ -54,7 +60,7 @@ async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
     visible = [d for d in docs
                if d.dataset_id not in off
                and ("ALL" in user_groups or set(user_groups).intersection(d.acl_groups))
-               and (not dataset_id or d.dataset_id == dataset_id)
+               and in_datasets(d, dataset_ids)
                and (allowed is None or d.doc_id in allowed)]
     selection = None
     if settings.revision_selection_enabled and question:
@@ -91,7 +97,7 @@ async def resolve_query_scope(user_groups, metadata_store=None, *, dataset_id=0,
     payload = {"figure_revision": figure_revision, "tables": tables,
         "format": 18, "conversation": conversation or [], "edition_decisions": selection.decisions if selection else {}, "documents": sorted(records, key=lambda d: d["doc_id"]),
         "groups": sorted(set(user_groups)), "allowed": doc_ids,
-        "dataset_id": dataset_id, "mode": mode,
+        "datasets": None if dataset_ids is None else sorted(set(dataset_ids)), "mode": mode,
         "index_revision": index_revision,
         "settings": settings.model_dump(),
         "prompts": [get_system_prompt(answer_profile), USER_PROMPT_TEMPLATE, GUIDANCE, FORMAT_REPAIR, QUOTE_REPAIR, UNREAD_RULE, SEARCH_RULE,

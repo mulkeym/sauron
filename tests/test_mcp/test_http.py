@@ -12,6 +12,7 @@ from src.db.schema_registry import SchemaRegistry
 from src.mcp.agent_registry import AgentRegistry
 from src.mcp.http import add_mcp_http_route, create_mcp_http_app
 from src.mcp.server import create_mcp_server
+from tests.test_sso.conftest import ready, store  # noqa: F401
 
 
 def _app(metadata_store=None):
@@ -58,13 +59,11 @@ def test_native_mcp_rejects_missing_application_key():
 
 
 def test_native_mcp_does_not_intercept_admin_redirect_or_unknown_routes():
-    from src.admin.routes import _create_session, _active_sessions
-    token = _create_session()
+    from tests.panel import TOKEN
     with TestClient(_app(), follow_redirects=False) as client:
-        client.cookies.set("sauron_session", token)
+        client.cookies.set("sauron_session", TOKEN)
         admin = client.get("/admin")
         unknown = client.get("/not-an-mcp-route", headers=_headers())
-    _active_sessions.discard(token)
     assert admin.status_code == 307
     assert admin.headers["location"].endswith("/admin/")
     assert unknown.status_code == 404
@@ -186,3 +185,34 @@ def test_trusted_openwebui_headers_initialize_and_scope_tool_calls(monkeypatch, 
     assert response.json()["result"]["isError"] is False
     assert rejected.status_code == 401
     metadata_store.list_documents.assert_awaited_once_with(expected)
+
+
+# With the person's own sign-in
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("groups, words", [(["/network"], None), (["/wiki"], ["/wiki", "administrator"])])
+async def test_tools_know_the_person_by_their_own_sign_in(ready, monkeypatch, groups, words):
+    import httpx
+
+    from src.sso import store as sso, tokens
+    from src.sso.oidc import Connection
+    monkeypatch.setattr(settings, "api_keys", "test-key-1")
+    monkeypatch.setattr(settings, "require_own_sign_in", True)
+    monkeypatch.setattr("src.api.routes_ingest._metadata_store", ready.store)
+    tokens.forget()
+    connection = (await sso.service(ready.store, ready.id)).connection
+    await sso.change_service(ready.store, ready.id, connection=Connection(**{**vars(connection), "programs": ("open-webui",)}))
+    documents = AsyncMock()
+    documents.list_documents.return_value = []
+    app = _app(documents)
+    call = _request("tools/call", {"name": "tool_list_documents", "arguments": {}})
+    headers = {"X-API-Key": "test-key-1", "X-Sauron-User-Groups": "security", "Accept": "application/json, text/event-stream"}
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://sauron.test") as client:
+        token = ready.there.access_token(groups=groups)
+        said = (await client.post("/mcp", json=call, headers={**headers, "Authorization": f"Bearer {token}"})).json()["result"]
+        assert (await client.post("/mcp", json=call, headers=headers)).status_code == 401
+    if words:
+        assert said["isError"] and all(word in str(said["content"]) for word in words)
+        documents.list_documents.assert_not_awaited()
+    else:
+        documents.list_documents.assert_awaited_once_with(["network"])

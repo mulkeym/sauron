@@ -4,6 +4,7 @@ import anyio
 from pathlib import PurePath
 from urllib.parse import quote, urlsplit
 
+from src.branding import brand
 from src.config import settings
 from src.sources.storage import OriginalStore, validate_reference, ORIGINAL_EXTENSIONS
 
@@ -51,6 +52,8 @@ async def open_original(doc_id, revision, groups, metadata_store):
 
 
 def download_url(doc_id, revision):
+    if settings.require_own_sign_in:
+        return None  # src.sources.auth would refuse it
     base = settings.source_download_webui_url.rstrip("/")
     parsed = urlsplit(base)
     if (
@@ -108,7 +111,8 @@ async def document_download(doc_id, revision, groups, metadata_store):
         if not url:
             return {
                 "available": False,
-                "error": "OpenWebUI download URL is not configured",
+                "error": f"Downloads through OpenWebUI aren't possible while {brand} requires each person's own sign-in"
+                if settings.require_own_sign_in else "OpenWebUI download URL is not configured",
             }
         return {
             "available": True,

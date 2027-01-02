@@ -7,7 +7,8 @@
   <div class="end"><button type="button" class="btn main" data-opens="upload" aria-expanded="{{ 'false' if documents else 'true' }}">{{ ui.icon("up") }}Upload files</button></div></div>
 {% if done %}<p class="note plain gap-after" role="status">{{ done }}</p>{% endif %}
 <section class="part" id="upload"{% if documents %} hidden{% endif %}><h2>Upload files</h2>
-  {% if not chosen %}<p class="note">Choose who can use this dataset first. Until then, a new document only gets the groups of its category, if it has any.</p>
+  {% if not decided %}<p class="note">Choose who can use this dataset first. Until then, a new document only gets the groups of its category, if it has any.</p>
+  {% elif was_open %}<p class="note">This dataset is open. Everyone can use them as soon as they are read, also without signing in. Large files take a few minutes.</p>
   {% else %}<p>The groups below can use them as soon as they are read. Large files take a few minutes.</p>{% endif %}
   <form class="stack" hx-post="/admin/api/documents/upload" hx-target="#upload-status" hx-encoding="multipart/form-data">
     <input type="hidden" name="dataset_id" value="{{ dataset.id }}"><input type="hidden" name="auto_categorize" value="true"><input type="hidden" name="build_graph" value="true">
@@ -22,7 +23,7 @@
 {% for doc in documents %}
 {% set own_tables = tables.get(doc.doc_id, []) %}
 <tbody id="document-{{ doc.doc_id }}" class="plain"><tr><td class="t">{{ doc.filename }}</td>
-  <td>{% if doc.own_groups %}Own groups: {{ doc.acl_groups|join(", ") or "nobody" }}{% elif doc.acl_groups and not chosen %}{{ doc.acl_groups|join(", ") }}, until you choose who can use the dataset{% else %}Same as dataset{% endif %}</td>
+  <td>{% if doc.own_groups %}Own groups: {{ doc.acl_groups|join(", ") or "nobody" }}{% elif doc.acl_groups and not decided %}{{ doc.acl_groups|join(", ") }}, until you choose who can use the dataset{% else %}Same as dataset{% endif %}</td>
   <td class="nowrap">{% if own_tables %}{{ own_tables|length }} table{{ "" if own_tables|length == 1 else "s" }}{% else %}None{% endif %}</td>
   <td class="nowrap">{{ ui.when(doc.created_at, "date") }}</td>
   <td><div class="acts end"><button type="button" class="btn small quiet" hx-get="/admin/api/documents/{{ doc.doc_id }}/access" hx-target="next .document-editor > td">Access</button>
@@ -41,6 +42,7 @@
     <div class="set"><label for="description">Description</label><input type="text" id="description" name="description" value="{{ dataset.description }}"></div>
     <div class="set"><b>In answers</b><p class="help">Turned off, its documents are left out of every answer. Nothing is deleted.</p><label class="tick"><input type="checkbox" name="active" value="on"{% if dataset.active %} checked{% endif %}><span>Answers can use these documents</span></label></div>
     <div class="set"><b>Who can use it</b><p class="help">People in any of these groups get answers from this dataset. This covers its documents, the tables in them, and documents you add later.</p>{% include "group_choice.html" %}</div>
+    <div class="set"><b>Without sign-in</b><p class="help">For widgets that anyone can use. It also takes a <a href="/admin/widgets">widget</a> that searches this dataset.</p><label class="tick"><input type="checkbox" name="open" value="on"{% if was_open %} checked{% endif %}><span>Open to everyone<small>Groups no longer matter for reading it, in Open WebUI too</small></span></label></div>
     <div class="set"><b>Managed by</b><p class="help">People in any of these groups who can also use the dataset may add, replace and delete its documents from Open WebUI. Leave it empty to keep that to administrators.
       {% if my_documents.on %}Their page is <a href="{{ my_documents.url }}" target="_blank" rel="noopener">{{ my_documents.url }}</a> (<a href="{{ my_documents.settings_url }}">settings</a>).{% else %}Their page, My documents, is off. <a href="{{ my_documents.settings_url }}">Turn it on</a>{% endif %}</p>
       {% with field = "managing", chosen = managing, another = "Another managing group" %}{% include "group_choice.html" %}{% endwith %}</div>

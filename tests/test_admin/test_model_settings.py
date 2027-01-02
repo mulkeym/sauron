@@ -143,24 +143,24 @@ def test_back_to_the_built_in_model_leaves_nothing_of_the_other_one(admin, monke
 
 def test_another_built_in_model_stays_when_the_page_is_saved(admin, monkeypatch):
     save(admin, embedding_mode="local", embedding_model_name="org/own-model")
-    monkeypatch.setattr(settings, "embedding_model_name", "org/own-model")  # after a restart
+    monkeypatch.setattr(settings, "embedding_model_name", "org/own-model")  # once Sauron has changed to it
     save(admin, embedding_mode="local", embedding_model_name="org/own-model")
     assert saved()["embedding_model_name"] == "org/own-model"
 
 
 def test_the_size_of_the_vectors_is_measured_and_never_asks_for_a_restart(admin, monkeypatch):
     save(admin, prf_enabled="true")
-    monkeypatch.setattr(settings, "embedding_dimension", 2048)  # after a restart with another model
+    monkeypatch.setattr(settings, "embedding_dimension", 2048)  # measured with another model
     answer = save(admin, prf_enabled="false", embedding_dimension="5")
     assert "embedding_dimension" not in answer.text and "Restart" not in answer.text
     assert settings.embedding_dimension == 2048
     assert 'name="embedding_dimension"' not in admin.get("/admin/settings/advanced").text
 
 
-def test_another_embedding_model_says_what_happens_next(admin):
+def test_another_embedding_model_says_what_happens_next(admin, server):
     answer = save(admin, embedding_mode="api", embedding_api_url="http://vectors/v1", embedding_model_name="big")
-    assert "Restart Sauron to apply" in answer.text and settings.embedding_mode == "local"
-    assert "computes the numbers of all passages again" in seen(answer.text) and "no questions" in seen(answer.text)
+    assert "changing to the embedding model big" in seen(answer.text) and settings.embedding_mode == "local"
+    assert "computes their numbers again" in seen(answer.text) and "no questions" in seen(answer.text)
     page = admin.get("/admin/settings/models").text
     assert 'value="http://vectors/v1"' in page and part(page, "embedding_mode=api") is False, "the page shows what was saved, not what still runs"
 

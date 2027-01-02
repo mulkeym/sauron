@@ -6,8 +6,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from jinja2 import Environment, FileSystemLoader, select_autoescape
 from PIL import Image, ImageDraw
+
+from src.admin.routes import templates
 
 playwright = pytest.importorskip('playwright.sync_api')
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,8 +61,7 @@ def browser_page():
         draw.line((150, 70, 450, 70), fill='black', width=4)
         draw.polygon([(435, 60), (450, 70), (435, 80)], fill='black')
         raw = io.BytesIO(); image.save(raw, format='PNG')
-        env = Environment(loader=FileSystemLoader(ROOT/'src/admin/templates'), autoescape=select_autoescape())
-        template = env.get_template('playground.html').render(personas=[{'name':'network','display_name':'Network','groups':['network']}], datasets=[], uncovered_groups=[])
+        template = templates.get_template('playground.html').render(personas=[{'name':'network','display_name':'Network','groups':['network']}], datasets=[], uncovered_groups=[])
 
         def route_request(route):
             request = route.request

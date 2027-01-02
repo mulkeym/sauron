@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sauron chat widget (mockup)</title>
+<style>
+/* The control panel. Look: docs/superpowers/specs/2026-12-30-control-panel-mockup.html.
+   Colours are only named here, as tokens for light and dark. */
+:root {
+  --ground: #ffffff; --rail: #f7f7f7; --raised: #ffffff; --hover: #f4f4f4; --picked: #e8f2f4;
+  --line: #e6e6e6; --line-strong: #cfcfcf; --ink: #1c1c1c; --muted: #636363;
+  --accent: #0b6477; --accent-strong: #084e5d; --on-accent: #ffffff; --accent-soft: #cfe4e9;
+  --warn: #8a5a00; --warn-soft: #fdf3dc; --bad: #b3261e; --bad-soft: #fcebe9;
+  /* Results and steps in charts, checked for colour-blind people on both grounds */
+  --m-ok: #0080a0; --m-gap: #d99a1c; --m-bad: #b3261e;
+  --s1: #7fb9c6; --s2: #4c9cae; --s3: #1f768b; --s4: #074855; --on-s1: #0b0b0b; --on-s2: #0b0b0b; --on-s3: #ffffff; --on-s4: #ffffff;
+  /* The three most frequent kinds in the knowledge graph, and all others */
+  --g1: #257de0; --g2: #f47230; --g3: #00b894; --g0: #a3a3a3;
+  --paper: #ffffff; /* behind drawings, which are made for white */
+  --shade: rgba(20, 20, 20, .38); --lift: 0 12px 40px rgba(0, 0, 0, .16), 0 2px 6px rgba(0, 0, 0, .08);
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --ground: #171717; --rail: #101010; --raised: #212121; --hover: #222222; --picked: #1b3238;
+  --line: #2c2c2c; --line-strong: #454545; --ink: #ececec; --muted: #a3a3a3;
+  --accent: #63bccd; --accent-strong: #86d0de; --on-accent: #06242b; --accent-soft: #24464e;
+  --warn: #eab95a; --warn-soft: #30260f; --bad: #f2948c; --bad-soft: #361c1a;
+  --m-ok: #1f9fb8; --m-gap: #c08e0c; --m-bad: #d23f52;
+  --s1: #2a6573; --s2: #3f8a9c; --s3: #68b3c4; --s4: #a9e2ee; --on-s1: #ffffff; --on-s2: #0b0b0b; --on-s3: #0b0b0b; --on-s4: #0b0b0b;
+  --g1: #338ced; --g2: #e76624; --g3: #00a888; --g0: #6e6e6e;
+  --paper: #ffffff;
+  --shade: rgba(0, 0, 0, .6); --lift: 0 12px 40px rgba(0, 0, 0, .6);
+  color-scheme: dark;
+}
+
+/* Basics */
+* { box-sizing: border-box; margin: 0; }
+body { font: 14px/1.45 ui-sans-serif, system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif; color: var(--ink); background: var(--ground); height: 100dvh; overflow: hidden; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; padding: 0; background: none; text-align: left; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+a { color: var(--accent); text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.skip { position: absolute; left: 12px; top: -60px; z-index: 40; background: var(--raised); padding: 10px 14px; border-radius: 8px; } .skip:focus { top: 12px; box-shadow: var(--lift); }
+code, pre, .mono { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+code { background: var(--hover); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+pre { background: var(--hover); padding: 12px 14px; border-radius: 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; } pre code { background: none; padding: 0; }
+
+/* Frame: menu, page, details */
+.app { display: grid; grid-template-columns: 232px minmax(0, 1fr); height: 100%; }
+.app:has(> .details:not([hidden], :empty)) { grid-template-columns: 232px minmax(0, 1fr) 392px; }
+.rail { background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 20px 12px 12px; min-height: 0; overflow: auto; }
+.brand { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 10px; align-items: center; padding: 0 10px 14px; color: inherit; text-decoration: none; }
+/* The pupil is lower than the middle of the picture, because the flames rise above it. It should be level with the name. */
+.brand img { position: relative; top: -5px; } .brand strong { font-size: 19px; font-weight: 700; letter-spacing: .04em; } .brand .full-name { grid-column: 1 / -1; margin-top: 8px; font-size: 12.5px; line-height: 1.4; }
+.full-name { color: var(--muted); } .full-name b { color: var(--ink); font-weight: 650; }
+.rail h2 { font-size: 13px; font-weight: 500; color: var(--muted); padding: 18px 10px 5px; }
+.rail nav a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
+.rail nav a svg { color: var(--muted); } .rail nav a:hover { background: var(--hover); }
+.rail nav a[target] svg:last-child { margin-left: auto; width: 14px; height: 14px; }
+.rail nav a[aria-current] { background: var(--picked); font-weight: 600; } .rail nav a[aria-current] svg { color: var(--accent); }
+.who { margin-top: auto; border-top: 1px solid var(--line); padding: 12px 0 0 10px; display: flex; align-items: center; }
+.who div { margin-right: auto; min-width: 0; } .who strong { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; } .who a { color: var(--muted); font-size: 13px; }
+.square { width: 34px; height: 34px; display: inline-grid; place-items: center; border-radius: 8px; color: var(--muted); flex: none; } .square:hover { background: var(--hover); color: var(--ink); }
+.small-nav { display: none; }
+.page { overflow: auto; min-width: 0; padding: 22px 32px 48px; container-type: inline-size; outline: 0; }
+
+/* Headings and text */
+.head { display: flex; gap: 24px; align-items: flex-start; margin-bottom: 20px; }
+h1 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.head p { color: var(--muted); margin-top: 5px; max-width: 70ch; } .head .end { margin-left: auto; display: flex; gap: 8px; flex: none; }
+.page h2 { font-size: 16px; font-weight: 650; letter-spacing: -.005em; } .page h2 + p { color: var(--muted); margin-top: 3px; max-width: 72ch; }
+.page h3 { font-size: 14px; font-weight: 600; }
+.muted { color: var(--muted); } .fine { font-size: 13px; color: var(--muted); } .nowrap { white-space: nowrap; }
+.back { display: inline-block; margin-bottom: 10px; color: var(--muted); text-decoration: none; } .back:hover { color: var(--ink); text-decoration: underline; }
+.part { padding-bottom: 30px; margin-bottom: 28px; border-bottom: 1px solid var(--line); } .part:last-child, .part:has(+ .savebar) { border: 0; margin: 0; padding: 0; } .part:has(+ .savebar) .set:last-child { border: 0; } .part:not(:last-child) > .set:last-child { border: 0; padding-bottom: 0; }
+.part > * + *, .part > [data-when] > * + * { margin-top: 14px; } .part > [data-when] > :last-child { border: 0; } .part > h2 + p { margin-top: 3px; }
+.stack > * + * { margin-top: 10px; } .stack.wide > * + * { margin-top: 22px; }
+.stand { max-width: 56ch; padding: 48px 0; color: var(--muted); } .stand h2 { color: var(--ink); margin-bottom: 6px; } .stand .btn { margin-top: 18px; color: var(--ink); } .stand .btn.main { color: var(--on-accent); }
+
+/* Buttons and fields */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); color: var(--ink); font-weight: 550; white-space: nowrap; text-decoration: none; }
+.btn:hover:not(:disabled) { background: var(--hover); }
+.btn.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .btn.main:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+.btn.quiet { border-color: transparent; background: none; color: var(--muted); font-weight: 500; } .btn.quiet:hover:not(:disabled) { color: var(--ink); }
+.btn.bad { color: var(--bad); } .btn.small { height: 30px; padding: 0 10px; font-size: 13px; border-radius: 7px; }
+.link { color: var(--accent); font-weight: 600; } .link:hover { text-decoration: underline; text-underline-offset: 3px; } .link.bad { color: var(--bad); }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .acts.gap { gap: 10px 12px; } .acts.end { justify-content: flex-end; flex-wrap: nowrap; margin: -4px 0; } .grow { flex: 1 1 220px; } .page .short { width: auto; max-width: 420px; }
+input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"]), select, textarea { height: 38px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); max-width: 100%; }
+textarea { height: auto; min-height: 84px; padding: 9px 10px; line-height: 1.5; resize: vertical; }
+input:not([type="checkbox"], [type="radio"], [type="range"]):focus-visible, select:focus-visible, textarea:focus-visible { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
+input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; accent-color: var(--accent); flex: none; margin: 2px 0 0; cursor: pointer; }
+input[type="file"] { max-width: 100%; color: var(--muted); } input[type="file"]::file-selector-button { font: inherit; font-weight: 550; height: 36px; padding: 0 14px; margin-right: 12px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); color: var(--ink); cursor: pointer; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px 24px; max-width: 900px; align-items: start; } .fields .all { grid-column: 1 / -1; }
+.f { display: block; min-width: 0; } .f > b, .f > label, .f > legend { display: block; font-weight: 600; margin-bottom: 5px; } .f input:not([type="checkbox"], [type="radio"]), .f select, .f textarea { width: 100%; } .f small, .f .fine { display: block; color: var(--muted); font-size: 13px; margin-top: 5px; }
+fieldset { border: 0; padding: 0; min-width: 0; }
+.tick { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; } .tick:has(:disabled) { color: var(--muted); cursor: default; } .tick small { display: block; color: var(--muted); font-size: 13px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; } .chip { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 12px 3px 9px; border: 1px solid var(--line-strong); border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; } .chip input { margin: 0; } .chip:hover { background: var(--hover); } .chip:has(:checked) { background: var(--picked); border-color: var(--accent); }
+.with { display: flex; flex-wrap: wrap; gap: 8px; } .with > input, .with > select { flex: 1 1 220px; min-width: 0; }
+.htmx-indicator { display: none; color: var(--muted); } .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { display: inline; }
+
+[aria-invalid="true"] { border-color: var(--bad) !important; }
+.below { margin-top: 28px; } .gap-after { margin-bottom: 18px; } .under { margin-left: 25px; }
+
+/* Settings: what it is on the left, the field on the right */
+.settings { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 44px; align-items: start; }
+.settings > nav a { display: block; padding: 7px 10px; border-radius: 8px; color: var(--muted); text-decoration: none; } .settings > nav a:hover { background: var(--hover); } .settings > nav a[aria-current] { background: var(--picked); color: var(--ink); font-weight: 600; }
+.settings > nav h2 { font-size: 13px; font-weight: 500; color: var(--muted); padding: 18px 10px 5px; }
+.set { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); grid-template-rows: auto 1fr; gap: 2px 32px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.set > label, .set > b { font-weight: 600; overflow-wrap: anywhere; } .set > .help { grid-column: 1; color: var(--muted); font-size: 13px; }
+.set > :not(label, b, .help, input[type="hidden"]) { grid-column: 2; grid-row: 1 / span 2; justify-self: start; width: 100%; max-width: 460px; } .set textarea, .set .with { width: 100%; } .set.tall { grid-template-columns: minmax(0, 1fr); } .set.tall > :not(label, b, .help) { grid-column: 1; grid-row: auto; max-width: none; margin-top: 8px; }
+.set input:not([type="checkbox"], [type="radio"]), .set select { width: 100%; } .set .with > input, .set .with > div { width: auto; flex: 1 1 200px; } .set input[type="number"] { max-width: 180px; } .set .said { margin-top: 8px; }
+.help { color: var(--muted); font-size: 13px; }
+.fold { border-bottom: 1px solid var(--line); } .fold > summary { width: auto; padding: 13px 0; font-size: 15px; font-weight: 600; } .fold[open] > summary { margin: 0; } .fold .set:last-child { border: 0; }
+.savebar { position: sticky; bottom: -48px; margin: 24px 0 -48px; padding: 14px 0 20px; background: var(--ground); border-top: 1px solid var(--line); display: flex; align-items: center; gap: 14px; z-index: 4; }
+
+/* Choosing what is shown */
+.tools { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+.tabs { display: flex; gap: 4px; } .tabs > * { display: inline-flex; align-items: center; height: 34px; padding: 0 12px; border-radius: 8px; color: var(--muted); white-space: nowrap; text-decoration: none; } .tabs > :hover { background: var(--hover); }
+.tabs > [aria-current], .tabs > [aria-pressed="true"] { background: var(--picked); color: var(--ink); font-weight: 600; } .tabs .n { margin-left: 6px; font-variant-numeric: tabular-nums; font-weight: 400; }
+.find { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; flex: 0 1 300px; color: var(--muted); } .find:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.page .find input { border: 0; box-shadow: none; background: none; width: 100%; height: 100%; padding: 0; color: var(--ink); }
+
+/* Setting up single sign-on */
+.way { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 26px; margin-bottom: 30px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.way a, .way span { display: flex; align-items: center; gap: 9px; color: var(--muted); text-decoration: none; } .way a:hover { color: var(--ink); } .way b { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line-strong); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; } .way b svg.i { width: 15px; height: 15px; }
+.way .here > * { color: var(--ink); font-weight: 600; } .way .here b { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .way .done b { background: var(--picked); border-color: var(--picked); color: var(--accent); }
+.give { display: grid; gap: 5px; } .give dt { font-weight: 600; } .give dd { margin: 0 0 9px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; } .give code { overflow-wrap: anywhere; }
+.todo { padding-left: 20px; display: grid; gap: 6px; max-width: 72ch; } .todo + * { margin-top: 14px; }
+.help-for .tabs { flex-wrap: wrap; } .help-for label { cursor: pointer; } .help-for label:has(:checked) { background: var(--picked); color: var(--ink); font-weight: 600; } .help-for label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; } .help-for .todo { display: none; margin-top: 14px; }
+.help-for:has([value="keycloak"]:checked) [data-for="keycloak"], .help-for:has([value="ping"]:checked) [data-for="ping"], .help-for:has([value="microsoft"]:checked) [data-for="microsoft"], .help-for:has([value="general"]:checked) [data-for="general"] { display: grid; }
+.note.found strong { display: flex; align-items: center; gap: 8px; } .found svg.i { color: var(--accent); } .found code { background: none; padding: 0; } .settings .savebar { flex-wrap: wrap; }
+.sent td { vertical-align: middle; } .sent td.t { min-width: 176px; max-width: 300px; } .sent td.t code { overflow-wrap: anywhere; } .sent td span { display: block; overflow-wrap: anywhere; } .sent td:nth-child(2) { color: var(--ink); } .sent .tick { min-height: 20px; }
+.maps td { vertical-align: middle; } .maps td:first-child { width: 40%; } .maps select, .maps input { height: 32px !important; } .maps td.t input { width: 100%; max-width: 260px; font-weight: 400; } .maps td.t code { overflow-wrap: anywhere; }
+.sub { display: block; color: var(--muted); font-weight: 400; font-size: 13px; margin-top: 3px; } .sub code { font-size: 12px; background: none; padding: 0; }
+.tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 7px; background: var(--picked); color: var(--ink); overflow-wrap: anywhere; } .tag button { font-size: 17px; line-height: 1; width: 22px; height: 22px; margin-right: -6px; display: grid; place-items: center; border-radius: 5px; color: var(--muted); } .tag button:hover { color: var(--ink); background: var(--accent-soft); }
+.plainlist { padding-left: 18px; display: grid; gap: 5px; } .unit { align-self: center; color: var(--muted); }
+
+/* Tables */
+table { width: 100%; border-collapse: collapse; } table.even { table-layout: fixed; }
+th { text-align: left; font-weight: 500; color: var(--muted); font-size: 13px; height: 34px; padding: 0 16px 0 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); color: var(--muted); font-variant-numeric: tabular-nums; vertical-align: top; overflow-wrap: break-word; } th:last-child, td:last-child { padding-right: 0; }
+tbody tr:hover > td { background: var(--hover); } tbody tr.on > td { background: var(--picked); } tr.plain:hover > td, .plain tbody tr:hover > td { background: none; }
+td.t { color: var(--ink); font-weight: 550; min-width: 130px; overflow-wrap: anywhere; } td code { overflow-wrap: break-word; } td > form { color: var(--ink); } td.t a, td.t button { color: inherit; font-weight: inherit; text-decoration: none; } td.t a:hover, td.t button:hover { text-decoration: underline; text-underline-offset: 3px; }
+th button { color: inherit; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; } th button svg.i { width: 13px; height: 13px; opacity: 0; } th button:hover, th[aria-sort] button { color: var(--ink); } th[aria-sort] button svg.i { opacity: 1; } th[aria-sort="descending"] button svg.i { transform: rotate(180deg); }
+td.num, th.num { text-align: right; white-space: nowrap; }
+.scroll { position: relative; overflow-x: auto; }
+.more { display: inline-block; margin-top: 14px; } .plain-link { color: inherit; text-underline-offset: 3px; } .plain-link:not(:hover) { text-decoration: none; }
+tr.idle > td, tr.idle > td.t, .box.idle h3 { color: var(--muted); font-weight: 400; } tr.more-of > td, tr.more-of:hover > td { background: none; padding: 4px 16px 20px 0; }
+tr.document-editor:not(:has(form)) { display: none; } tr.document-editor > td, tr.document-editor:hover > td { background: none; padding: 6px 0 22px; }
+
+/* States */
+.st { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); } .st svg.i { width: 16px; height: 16px; } .st.ok svg.i, .st.work svg.i { color: var(--accent); } .st.warn { color: var(--warn); } .st.bad { color: var(--bad); }
+.status-ok { color: var(--accent); font-weight: 550; } .status-err { color: var(--bad); font-weight: 550; } .status-err:empty, .status-ok:empty { display: none; }
+.badge { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); white-space: nowrap; } .badge i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; } .badge.off i { background: none; box-shadow: inset 0 0 0 1.5px var(--muted); } .badge.warn i { background: var(--m-gap); } .badge.bad i { background: var(--m-bad); }
+h1 .badge, h2 .badge { font-size: 14px; font-weight: 500; letter-spacing: 0; margin-left: 12px; vertical-align: middle; }
+.alert { border-radius: 10px; padding: 12px 16px; background: var(--bad-soft); color: var(--bad); margin-bottom: 14px; } .alert strong { font-weight: 600; display: block; } .alert a { color: inherit; font-weight: 600; }
+.note { border-radius: 10px; padding: 12px 14px; background: var(--warn-soft); color: var(--warn); } .note.bad { background: var(--bad-soft); color: var(--bad); } .note.plain { background: var(--hover); color: var(--ink); } .note strong { display: block; font-weight: 600; margin-bottom: 2px; } .note a { color: inherit; } .note ul { padding-left: 18px; }
+[role="alert"]:empty, [role="status"]:empty { display: none; }
+.sticky-status { position: sticky; top: -10px; z-index: 5; } .sticky-status > p { background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--lift); padding: 11px 14px; margin-bottom: 12px; }
+.meter { height: 4px; border-radius: 2px; background: var(--accent-soft); overflow: hidden; } .meter i { display: block; height: 100%; width: var(--share); background: var(--accent); border-radius: 2px; } .warn .meter i { background: var(--m-gap); }
+details > summary { cursor: pointer; font-weight: 550; width: fit-content; } details > summary::marker { color: var(--muted); } details[open] > summary { margin-bottom: 8px; }
+.address { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--rail); max-width: 640px; } .address a { font-weight: 600; overflow-wrap: anywhere; }
+
+.box { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; } .box-head { display: flex; align-items: flex-start; gap: 16px; } .box-head > :last-child:not(:first-child) { margin-left: auto; flex: none; } .box h3 .badge { font-weight: 500; margin-left: 8px; }
+.effect-box:not(:empty) { border-radius: 10px; padding: 12px 14px; background: var(--hover); } .effect > * + * { margin-top: 8px; } .effect ul { padding-left: 18px; } .effect .warn { color: var(--warn); }
+
+/* Overview: right now */
+.now { display: grid; grid-template-columns: repeat(var(--tiles), minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 34px; }
+.now > div { padding: 13px 18px 14px; border-left: 1px solid var(--line); min-width: 0; position: relative; } .now > div:first-child { border-left: 0; }
+.now span { display: block; color: var(--muted); font-size: 13px; } .now strong { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; margin: 1px 0; } .now strong svg { width: 16px; height: 16px; color: var(--accent); }
+.now .bad strong, .now .bad strong svg { color: var(--bad); } .now .warn strong svg { color: var(--warn); } .now .meter, p + .meter { margin-top: 8px; }
+.now a { color: inherit; text-decoration: none; } .now a::after { content: ""; position: absolute; inset: 0; border-radius: 11px; } .now a:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* Overview: results and times */
+.two { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 0 56px; margin-bottom: 38px; }
+.hero { font-size: 56px; line-height: 1; font-weight: 650; letter-spacing: -.035em; margin: 12px 0 4px; } .lead { font-size: 15px; }
+.split { display: flex; gap: 2px; height: 8px; margin: 18px 0 8px; border-radius: 4px; overflow: hidden; } .split i { flex: var(--n); min-width: 3px; } .split .answered { background: var(--m-ok); } .split .gaps { background: var(--m-gap); } .split .no_answer { background: var(--line-strong); } .split .failed { background: var(--m-bad); }
+.out { list-style: none; padding: 0; } .out a { display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px 50px; align-items: center; padding: 8px 6px 8px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; } .out li:last-child a { border: 0; } .out a:hover { background: var(--hover); } .out b { font-weight: 500; } .out small { display: block; font-size: 13px; color: var(--muted); } .out .n { text-align: right; font-variant-numeric: tabular-nums; } .out .n + .n { color: var(--muted); }
+.mark { width: 12px; height: 12px; overflow: visible; flex: none; } .m-ok { fill: var(--m-ok); } .m-gap { fill: var(--m-gap); stroke-linejoin: round; } .m-bad { fill: none; stroke: var(--m-bad); stroke-width: 2.6; stroke-linecap: round; } .m-none { fill: var(--ground); stroke: var(--muted); stroke-width: 2; } .m-old { fill: var(--line-strong); }
+.times { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 24px; margin: 12px 0 26px; } .times .big { font-size: 30px; line-height: 1.15; font-weight: 650; letter-spacing: -.025em; } .times p { color: var(--muted); }
+.steps { display: flex; gap: 2px; height: 28px; margin: 12px 0 10px; } .steps i { flex: var(--n); border-radius: 4px; font-style: normal; font-weight: 550; font-size: 13px; display: flex; align-items: center; padding-left: 9px; white-space: nowrap; min-width: 3px; overflow: hidden; }
+.searching { background: var(--s1); color: var(--on-s1); } .reading { background: var(--s2); color: var(--on-s2); } .writing { background: var(--s3); color: var(--on-s3); } .checking { background: var(--s4); color: var(--on-s4); }
+.key { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 13px; } .key li { display: inline-flex; align-items: center; gap: 7px; } .key i { width: 10px; height: 10px; border-radius: 3px; }
+caption { text-align: left; font-weight: 600; padding-bottom: 4px; } .kinds { margin-top: 26px; } .kinds td { padding-block: 7px; } .kinds td:first-child { color: var(--ink); } .kinds tr:last-child td { border: 0; }
+/* Overview: the chart */
+.chart { margin-bottom: 40px; } .chart .top { display: flex; align-items: flex-end; gap: 24px; margin-bottom: 10px; } .chart .key { margin-left: auto; justify-content: flex-end; }
+.plot { position: relative; min-height: 250px; } .plot > svg { display: block; width: 100%; overflow: visible; cursor: pointer; border-radius: 6px; } .plot text { font-size: 12px; fill: var(--muted); font-variant-numeric: tabular-nums; } .plot text.sub { font-size: 14px; fill: var(--ink); font-weight: 600; }
+.plot .rule { stroke: var(--line); } .plot .rule.strong { stroke: var(--line-strong); } .plot .ring { fill: none; stroke: var(--ink); stroke-width: 1.5; } .plot .edge { stroke: var(--ground); stroke-width: 1.5; } .plot .m-bad.edge { stroke: var(--m-bad); stroke-width: 2.6; } .plot .m-none.edge { stroke: var(--muted); stroke-width: 2; }
+.plot .typical { fill: none; stroke: var(--m-ok); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .plot .half { fill: var(--m-ok); opacity: .12; } .plot .answered { fill: var(--m-ok); } .plot .gaps { fill: var(--m-gap); } .plot .no_answer { fill: var(--line-strong); } .plot .failed { fill: var(--m-bad); }
+.tip { position: absolute; pointer-events: none; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--lift); padding: 10px 12px; width: 250px; z-index: 5; overflow-wrap: anywhere; } .tip strong { font-weight: 600; display: block; } .tip span { color: var(--muted); display: flex; align-items: center; gap: 7px; margin-top: 3px; }
+.why { list-style: none; padding: 0; margin-top: 12px; } .why li { padding: 9px 0; border-bottom: 1px solid var(--line); } .why li:last-child { border: 0; } .why a { display: block; color: inherit; text-decoration: none; } .why .row { display: flex; gap: 12px; } .why .row span { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; } .why a:hover b { text-decoration: underline; text-underline-offset: 3px; } .why b { font-weight: 500; overflow-wrap: anywhere; } .why small { display: block; color: var(--muted); font-size: 13px; }
+.why button { width: 100%; padding: 0; } .why button:hover b { text-decoration: underline; text-underline-offset: 3px; } .aside { margin-top: 10px; } .as-table { margin-top: 14px; }
+.waits { margin: -20px 0 26px; color: var(--muted); } .only { margin: -4px 0 14px; color: var(--muted); } .only b { font-weight: 550; color: var(--ink); } .kept { margin-top: 22px; }
+.bar { display: block; height: 6px; width: var(--share); min-width: 3px; border-radius: 0 3px 3px 0; background: var(--m-gap); margin: 6px 0 4px; } .bar.failed { background: var(--m-bad); } .bar.no_answer { background: var(--line-strong); }
+/* The list of questions */
+.questions { table-layout: fixed; } .questions td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .questions tbody tr { cursor: pointer; } .questions td.t button { overflow: hidden; text-overflow: ellipsis; max-width: 100%; display: block; }
+.w-when { width: 138px; } .w-who { width: 104px; } .w-time { width: 92px; } .w-out { width: 128px; } .w-from { width: 124px; } .questions .w-time { text-align: right; padding-right: 24px; }
+
+/* Details beside a page */
+.details { border-left: 1px solid var(--line); overflow: auto; padding: 20px 22px 28px; display: flex; flex-direction: column; gap: 22px; } .details:empty { display: none; }
+.details header { display: flex; gap: 12px; } .details header .square { margin: -4px -8px 0 auto; } .details h2 { font-size: 16px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; } .details h3 { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; } .facts dt { color: var(--muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
+.line { list-style: none; padding: 0; } .line li { display: grid; grid-template-columns: 1fr auto; padding: 5px 0; } .line div { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--hover); margin-top: 4px; position: relative; } .line div i { position: absolute; height: 100%; left: var(--from); width: var(--share); border-radius: 3px; min-width: 3px; } .line li > span + span { font-variant-numeric: tabular-nums; color: var(--muted); }
+.src { list-style: none; padding: 0; } .src li { padding: 4px 0; display: flex; gap: 12px; overflow-wrap: anywhere; } .src span { margin-left: auto; color: var(--muted); text-align: right; } .plain-list { padding-left: 18px; color: var(--muted); } .plain-list li + li { margin-top: 6px; }
+
+/* Playground: the question, the steps, the answer */
+.ask { max-width: 860px; } .ask textarea { font-size: 16px; } .stack > .acts .tick input { margin-top: 3px; }
+.trace { list-style: none; padding: 0; max-width: 860px; border: 1px solid var(--line); border-radius: 12px; } .trace > li + li { border-top: 1px solid var(--line); }
+.trace-line, .trace summary { display: flex; align-items: center; gap: 12px; padding: 11px 16px; font-weight: 550; } .trace > li > details > summary { width: auto; margin: 0; list-style: none; border-radius: 12px; } .trace > li > details > summary::-webkit-details-marker { display: none; } .trace > li > details > summary:hover { background: var(--hover); }
+.trace svg.i { color: var(--accent); } .trace-mark { width: 18px; height: 18px; flex: none; border-radius: 50%; } .idle .trace-mark { box-shadow: inset 0 0 0 1.5px var(--line-strong); } .trace .idle { color: var(--muted); } .trace .idle .trace-line { font-weight: 400; }
+.trace .running { background: var(--picked); border-radius: 11px; } .trace .running svg.i { animation: turn 1.1s linear infinite; } @keyframes turn { to { transform: rotate(1turn); } }
+.trace-time { margin-left: auto; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; } .trace-detail { padding: 2px 16px 16px 46px; } .trace-detail > * + * { margin-top: 10px; } .trace-detail summary { padding: 4px 0; display: list-item; } .trace-detail table { max-width: 520px; }
+.passage { margin: 8px 0 14px; } .passage pre { margin-top: 4px; } .tall-text { max-height: 420px; }
+.result-card { max-width: 860px; } .result-card > * + * { margin-top: 14px; } .result-card > h2 { margin-top: 28px; } .how { max-width: 860px; margin-top: 34px; padding-top: 24px; border-top: 1px solid var(--line); } .how > * + * { margin-top: 14px; }
+.result-answer, .answer-text { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; } .result-answer > * + *, .answer-text > * + * { margin-top: 12px; } .page .result-answer :is(h1, h2, h3, h4) { font-size: 17px; margin-top: 22px; } .page .result-answer h3, .page .result-answer h4 { font-size: 15px; } .result-answer :is(ul, ol) { padding-left: 24px; } .result-answer li + li { margin-top: 5px; } .result-answer td { color: var(--ink); } .result-answer blockquote { padding-left: 14px; border-left: 3px solid var(--line-strong); color: var(--muted); }
+.markdown-table-scroll { overflow-x: auto; max-width: 100%; } .result-card figure, .pictures figure { margin: 0; } .result-card img, .pictures img { display: block; max-width: 100%; max-height: 650px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); } figcaption { margin-top: 7px; font-size: 13px; color: var(--muted); }
+.streaming-cursor { color: var(--accent); } .citation-card { padding: 10px 0; border-bottom: 1px solid var(--line); } .citation-card + .citation-card { margin-top: 0; } .citation-card .filename { font-weight: 550; } .citation-card details { margin-top: 5px; } .citation-card summary { font-weight: 400; color: var(--muted); font-size: 13px; }
+.pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 24px; } .pictures img { max-height: 340px; }
+
+/* Answer profiles: the draft and a question to try it with */
+.with-preview { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 40px; align-items: start; } .preview { position: sticky; top: 0; border: 1px solid var(--line); border-radius: 12px; padding: 18px; } .preview > * + * { margin-top: 12px; } .preview h3 { margin-top: 18px; } #profile-editor .f + .f, #profile-editor .fields + .f, #profile-editor .f + .fields, #profile-editor details { margin-top: 18px; }
+
+/* The knowledge graph */
+.graph { height: min(68vh, 680px); border: 1px solid var(--line); border-radius: 12px; background: var(--rail); overflow: hidden; position: relative; } .graph:empty { height: 0; border: 0; } .graph + .key { margin-top: 12px; }
+.key .g1 { background: var(--g1); } .key .g2 { background: var(--g2); } .key .g3 { background: var(--g3); } .key .g0 { background: var(--g0); } .tip.follow { position: fixed; }
+
+dialog { border: 0; border-radius: 14px; padding: 24px; width: min(520px, calc(100vw - 32px)); margin: auto; background: var(--raised); color: var(--ink); box-shadow: var(--lift); } dialog::backdrop { background: var(--shade); }
+dialog h2 { font-size: 18px; font-weight: 650; letter-spacing: -.01em; margin-bottom: 14px; } dialog .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+
+/* Signing in */
+.message { display: grid; place-items: center; padding: 24px; } .message main { width: min(340px, 100%); } .message h1 { font-size: 28px; letter-spacing: .03em; margin-top: 10px; } .message main > img { display: block; margin-left: -6px; } .message main > p { color: var(--muted); margin: 6px 0 24px; } .message form { display: grid; gap: 16px; } .message .btn { height: 42px; margin-top: 4px; }
+.message .ways { display: grid; gap: 10px; } .message .ways .btn { margin: 0; } .message .under { margin: 22px 0 0; } .message .under a { color: var(--muted); font-size: 13px; } .message .note { margin-bottom: 18px; } .message form .note { margin: 0; } .message .note code { overflow-wrap: anywhere; }
+.message .instead { border-top: 1px solid var(--line); margin-top: 28px; padding-top: 20px; } .message .instead p { color: var(--muted); margin-bottom: 10px; } .message .instead .btn { width: 100%; margin: 0; }
+.choices { display: grid; gap: 12px; } .choices a { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 2px 14px; padding: 16px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised); color: inherit; text-decoration: none; }
+.choices a:hover { background: var(--hover); border-color: var(--accent); } .choices svg { color: var(--accent); margin-top: 1px; } .choices strong { font-size: 16px; font-weight: 600; } .choices span { grid-column: 2; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
+.message main.wide { width: min(440px, 100%); } .message main.wide h1 { font-size: 22px; letter-spacing: -.01em; } .message main.wide > p { margin-bottom: 14px; }
+
+@container (max-width: 1000px) {
+  .services, .services tbody { display: block; } .services thead { display: none; }
+  .services tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; padding: 14px 0; border-bottom: 1px solid var(--line); } .services td { border: 0; padding: 0; text-align: left; overflow-wrap: anywhere; white-space: normal; }
+  .services td:nth-child(5) { grid-area: 1 / 2; } .services td[data-name] { grid-column: 1 / -1; } .services td[data-name]::before { content: attr(data-name) ": "; } .services td:last-child { grid-column: 1 / -1; padding-top: 10px; } .services .acts { justify-content: flex-start; flex-wrap: wrap; margin: 0; }
+}
+@container (max-width: 900px) {
+  .now { grid-template-columns: repeat(3, minmax(0, 1fr)); } .now > div:nth-child(4) { border-left: 0; } .now > div:nth-child(n+4) { border-top: 1px solid var(--line); }
+  .two { grid-template-columns: minmax(0, 1fr); gap: 34px; } .w-from { display: none; } .chart .top { display: block; } .chart .key { justify-content: flex-start; margin: 10px 0 0; }
+  .with-preview { grid-template-columns: minmax(0, 1fr); } .preview { position: static; }
+  .settings { gap: 28px; grid-template-columns: 160px minmax(0, 1fr); } .set { grid-template-columns: minmax(0, 1fr); gap: 8px; } .set > :not(label, b, .help, input[type="hidden"]) { grid-column: 1; grid-row: auto; }
+}
+@container (max-width: 640px) {
+  table.even { table-layout: auto; } table.even td { min-width: 96px; }
+  .w-who, .w-when { display: none; } .w-out { width: 112px; } .w-time { width: 84px; } .questions .w-time { padding-right: 0; } .questions td.t, .questions td.t button { white-space: normal; } .questions tr.plain td { display: block; white-space: normal; }
+  .settings { grid-template-columns: minmax(0, 1fr); gap: 16px; } .settings > nav { display: flex; overflow: auto; } .settings > nav h2 { display: none; } .settings > nav a { white-space: nowrap; }
+  .now { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .now > div { border-left: 0; border-top: 1px solid var(--line); } .now > div:nth-child(-n+2) { border-top: 0; } .now > div:nth-child(even) { border-left: 1px solid var(--line); }
+  .head { flex-direction: column; gap: 12px; } .head .end { margin: 0; flex-wrap: wrap; } .hero { font-size: 48px; } .tabs { overflow-x: auto; max-width: 100%; }
+}
+@media (max-width: 1240px) {
+  .app:has(> .details:not([hidden], :empty)) { grid-template-columns: 232px minmax(0, 1fr); }
+  .details { position: fixed; inset: 0 0 0 auto; width: min(400px, 100vw); background: var(--ground); box-shadow: var(--lift); z-index: 10; }
+}
+@media (max-width: 820px) {
+  .app, .app:has(> .details:not([hidden], :empty)) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .rail { display: none; }
+  .small-nav { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); } .small-nav select { flex: 1; font-weight: 600; } .page { padding: 18px 16px 48px; } 
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Only what the new pages add, and the bar of the mockup */
+body { display: flex; flex-direction: column; } #stage { flex: 1; min-height: 0; position: relative; } #stage > .app { height: 100%; }
+.mockbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 7px 14px; font-size: 13px; background: var(--warn-soft); color: var(--warn); } .mockbar select, .mockbar .btn { height: 30px !important; color: var(--ink); } .mockbar .grow { flex: 1; } .mockbar label { display: flex; align-items: center; gap: 8px; }
+.brand .eye { position: relative; top: -5px; } .defs { position: absolute; width: 0; height: 0; }
+.toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: var(--ink); color: var(--ground); padding: 9px 16px; border-radius: 8px; z-index: 60; }
+.code { position: relative; max-width: 760px; } .code pre { padding-right: 92px; } .code .btn { position: absolute; top: 8px; right: 8px; }
+.pick { display: grid; gap: 10px; } .pick .under { display: grid; gap: 10px; } .pick .under:empty { display: none; }
+.numbers { display: grid; gap: 12px; } .numbers label { display: flex; align-items: center; gap: 10px; } .set .numbers input { width: 84px; }
+.swatch { display: flex; gap: 10px; align-items: center; } .swatch input[type="color"] { width: 52px; padding: 4px; } .swatch input[type="text"] { width: 110px; }
+.details.show { padding-bottom: 20px; gap: 14px; } .details.show .chat { flex: 1; min-height: 420px; max-height: 620px; border: 1px solid var(--line); box-shadow: none; } .details.show .launch { position: static; align-self: flex-end; } .details.show.left .launch { align-self: flex-start; }
+.launch-row { display: flex; }
+
+.part > .set:has(+ .savebar) { border: 0; }
+
+/* The chat itself. In Sauron it is a page of its own, so nothing of this meets the website's style. */
+.chat { --cw: var(--accent); --on-cw: var(--on-accent); display: flex; flex-direction: column; background: var(--ground); color: var(--ink); border-radius: 16px; overflow: hidden; font: 14px/1.5 ui-sans-serif, system-ui, "Segoe UI", sans-serif; text-align: left; }
+.chat header { display: flex; align-items: center; gap: 10px; padding: 12px 10px 12px 16px; border-bottom: 1px solid var(--line); } .chat header strong { font-size: 15px; font-weight: 650; margin-right: auto; min-width: 0; } .chat header .eye { margin: -6px 0 0 -2px; }
+.chat .talk { flex: 1; min-height: 0; overflow: auto; padding: 18px 16px; display: flex; flex-direction: column; gap: 16px; } .chat .talk > * { max-width: 100%; }
+.chat .hello { font-size: 15px; line-height: 1.5; } .chat .try { display: grid; gap: 8px; justify-items: start; margin-top: auto; } .chat .try button { padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 10px; } .chat .try button:hover { border-color: var(--cw); background: var(--hover); }
+.chat .mine { align-self: flex-end; max-width: 86% !important; padding: 9px 13px; border-radius: 14px 14px 4px 14px; background: var(--hover); }
+.chat .steps-of { list-style: none; padding: 0; display: grid; gap: 7px; color: var(--muted); } .chat .steps-of li { display: flex; align-items: center; gap: 9px; } .chat .steps-of svg.i { width: 16px; height: 16px; color: var(--cw); } .chat .steps-of .now-doing { color: var(--ink); }
+.turn { width: 14px; height: 14px; margin: 1px; flex: none; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--cw); animation: turn 0.9s linear infinite; } @keyframes turn { to { transform: rotate(1turn); } }
+.chat .answer { display: grid; gap: 12px; } .chat .answer ol { padding-left: 20px; display: grid; gap: 6px; } .chat .cite { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; margin-left: 2px; border-radius: 5px; background: var(--picked); color: var(--ink); font-size: 11.5px; font-weight: 600; vertical-align: 1px; } .chat .cite:hover { background: var(--accent-soft); }
+.chat figure { margin: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; } .chat figure svg { display: block; width: 100%; background: var(--paper); } .chat figcaption { padding: 7px 11px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); }
+.chat .sources { border-top: 1px solid var(--line); padding-top: 10px; display: grid; } .chat .sources h3 { font-size: 13px; font-weight: 500; color: var(--muted); margin-bottom: 3px; } .chat .sources details { padding: 4px 0; } .chat .sources summary { width: auto; font-weight: 500; overflow-wrap: anywhere; } .chat .sources summary small { color: var(--muted); font-size: 13px; font-weight: 400; margin-left: 4px; } .chat .sources blockquote { margin: 2px 0 6px 17px; padding: 8px 11px; border-radius: 8px; background: var(--hover); font-size: 13px; }
+.chat footer { border-top: 1px solid var(--line); padding: 12px; display: grid; gap: 8px; } .chat .ask { display: flex; align-items: flex-end; gap: 6px; border: 1px solid var(--line-strong); border-radius: 12px; padding: 4px 4px 4px 12px; background: var(--raised); } .chat .ask:focus-within { border-color: var(--cw); box-shadow: 0 0 0 1px var(--cw); } .chat .ask textarea { flex: 1; min-width: 0; min-height: 0; height: 36px; padding: 7px 0; border: 0; background: none; resize: none; box-shadow: none !important; }
+.chat .go { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; background: var(--cw); color: var(--on-cw); flex: none; } .chat .under-ask { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: space-between; font-size: 12.5px; color: var(--muted); padding: 0 2px; } .chat .under-ask button { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.chat .main-btn { display: flex; width: 100%; align-items: center; justify-content: center; height: 42px; border-radius: 10px; background: var(--cw); color: var(--on-cw); font-weight: 600; } .chat .stop { margin: auto 0 0; display: grid; gap: 10px; } .chat .stop p { color: var(--muted); font-size: 13px; }
+.chat.in-page { border: 1px solid var(--line-strong); border-radius: 10px; height: 100%; }
+.launch { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; background: var(--cw); color: var(--on-cw); box-shadow: 0 6px 20px rgba(0, 0, 0, .24); flex: none; } .launch svg.i { width: 27px; height: 27px; } .launch.with-eye { background: var(--raised); box-shadow: 0 6px 20px rgba(0, 0, 0, .24), inset 0 0 0 2px var(--cw); } .launch .eye { margin-top: -6px; }
+.on-site .launch { position: absolute; right: 24px; bottom: 24px; z-index: 6; } .on-site > .chat { position: absolute; right: 24px; bottom: 98px; width: 400px; height: min(640px, calc(100% - 122px)); box-shadow: var(--lift); z-index: 7; } .on-site.left > .launch, .on-site.left > .chat { right: auto; left: 24px; }
+.signer { position: absolute; z-index: 20; inset: 0; display: grid; place-items: center; background: var(--shade); } .signer > div { width: min(420px, calc(100% - 32px)); border-radius: 12px; overflow: hidden; background: var(--raised); box-shadow: var(--lift); } .signer .bar { padding: 9px 14px; background: var(--hover); color: var(--muted); font-size: 13px; } .signer .in { padding: 26px 26px 28px; display: grid; gap: 14px; }
+
+/* Websites that show the widget, with a look of their own */
+.site { --s-ink: #1d2a24; --s-soft: #5b6a62; --s-line: #d9dfd9; --s-band: #24483a; height: 100%; overflow: auto; background: #f8faf7; color: var(--s-ink); font: 16px/1.6 "Avenir Next", Avenir, "Segoe UI", sans-serif; } .on-site { position: relative; height: 100%; overflow: hidden; }
+.site .top { background: var(--s-band); color: #fff; padding: 0 max(24px, calc(50% - 540px)); display: flex; align-items: center; gap: 28px; height: 62px; font-size: 15px; } .site .top b { font-size: 18px; margin-right: auto; } .site .top span { opacity: .85; }
+.site .body { max-width: 1080px; margin: 0 auto; padding: 46px 24px 140px; } .site h1 { font-size: 38px; letter-spacing: -.02em; max-width: 17ch; } .site .lead { font-size: 18px; color: var(--s-soft); max-width: 48ch; margin: 14px 0 40px; } .site h2 { font-size: 19px; margin-bottom: 4px; } .site .parts { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 560px; } .site .parts > div { padding: 18px 0; border-top: 1px solid var(--s-line); } .site .parts p { color: var(--s-soft); }
+.team { --s-band: #3d4a63; --s-line: #dfe2e8; --s-soft: #5d6472; --s-ink: #20242c; background: #fff; font-family: "Segoe UI", ui-sans-serif, system-ui, sans-serif; font-size: 15px; } .team .top { height: 50px; } .team .body { padding-top: 30px; padding-bottom: 50px; } .team h1 { font-size: 28px; max-width: none; } .team .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 36px; margin-top: 24px; } .team .frame { height: 590px; } .team .parts > div:first-child { border-top: 0; padding-top: 0; }
+[data-theme="dark"] .site { --s-ink: #e6ece8; --s-soft: #a3b0a9; --s-line: #33403a; --s-band: #1c382d; background: #141a17; } [data-theme="dark"] .team { --s-ink: #e8e9ec; --s-soft: #a5aab5; --s-line: #33363d; --s-band: #2a3346; background: #1b1c1f; }
+@media (max-width: 820px) { .team .cols { grid-template-columns: minmax(0, 1fr); } .site .top span { display: none; } .site h1 { font-size: 30px; } }
+@media (max-width: 520px) { .on-site > .chat { inset: 0 !important; width: auto; height: auto; border-radius: 0; } .on-site:has(> .chat) .launch { display: none; } .mockbar .first { display: none; } }
+@media (min-width: 1241px) { .show-it, .details.show header .square { display: none; } } @media (max-width: 1240px) { .details.show:not(.open) { display: none; } }
+</style>
+</head>
+<body>
+<svg class="defs" aria-hidden="true">
+<symbol id="over" viewBox="0 0 18 18"><path d="M2.5 10a6.5 6.5 0 1 1 13 0M9 10l3-3.4M4.5 14h9"/></symbol>
+<symbol id="ask" viewBox="0 0 18 18"><path d="M3 4.7c0-.9.7-1.7 1.7-1.7h8.6c1 0 1.7.8 1.7 1.7v5.6c0 .9-.7 1.7-1.7 1.7H8.2L5 14.8V12h-.3c-1 0-1.7-.8-1.7-1.7z"/></symbol>
+<symbol id="play" viewBox="0 0 18 18"><path d="M5.5 3.5v11l8.5-5.5z"/></symbol>
+<symbol id="set" viewBox="0 0 18 18"><path d="M2.5 5.2c0-.9.7-1.7 1.7-1.7h2.6l1.6 1.9h5.4c1 0 1.7.8 1.7 1.7v5.7c0 .9-.7 1.7-1.7 1.7H4.2c-1 0-1.7-.8-1.7-1.7z"/></symbol>
+<symbol id="file" viewBox="0 0 18 18"><path d="M4.5 2.8h5.7l3.3 3.3v9.1h-9zM10 2.8v3.5h3.5"/></symbol>
+<symbol id="busy" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6" opacity=".25"/><path d="M9 3a6 6 0 0 1 6 6"/></symbol>
+<symbol id="queue" viewBox="0 0 18 18"><path d="M3 4.5h12M3 9h12M3 13.5h7"/></symbol>
+<symbol id="pic" viewBox="0 0 18 18"><rect x="2.8" y="3.5" width="12.4" height="11" rx="1.6"/><path d="m3.5 12.5 3.6-3.7 2.8 2.8 1.7-1.7 3 2.9"/></symbol>
+<symbol id="graph" viewBox="0 0 18 18"><circle cx="5" cy="5" r="2"/><circle cx="13" cy="7" r="2"/><circle cx="7.5" cy="13.5" r="2"/><path d="m6.9 5.5 4.2 1M5.6 6.9l1.3 4.7M11.7 8.5l-2.9 3.6"/></symbol>
+<symbol id="gear" viewBox="0 0 18 18"><path d="M3 5.5h6M13 5.5h2M3 12.5h2M9 12.5h6"/><circle cx="11" cy="5.5" r="1.9"/><circle cx="7" cy="12.5" r="1.9"/></symbol>
+<symbol id="plug" viewBox="0 0 18 18"><path d="M6.5 3v3M11.5 3v3M4.5 6h9v2.5a4.5 4.5 0 0 1-9 0zM9 13v2.5"/></symbol>
+<symbol id="log" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.5"/><path d="M9 5.4V9l2.3 1.5"/></symbol>
+<symbol id="look" viewBox="0 0 18 18"><circle cx="8" cy="8" r="4.8"/><path d="m11.6 11.6 3.4 3.4"/></symbol>
+<symbol id="up" viewBox="0 0 18 18"><path d="M9 11.8V3.2M5.6 6.4 9 3l3.4 3.4M3 11.8v1.7c0 .8.7 1.5 1.5 1.5h9c.8 0 1.5-.7 1.5-1.5v-1.7"/></symbol>
+<symbol id="ok" viewBox="0 0 18 18"><path d="m3.8 9.6 3.3 3.3 7.1-7.6"/></symbol>
+<symbol id="bad" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.5"/><path d="M9 5.8v3.7M9 12h.01"/></symbol>
+<symbol id="odd" viewBox="0 0 18 18"><path d="M9 3 2.3 14.6h13.4zM9 7.6v3.2M9 12.7h.01"/></symbol>
+<symbol id="shut" viewBox="0 0 18 18"><path d="m4.5 4.5 9 9M13.5 4.5l-9 9"/></symbol>
+<symbol id="light" viewBox="0 0 18 18"><path d="M9 2.5a6.5 6.5 0 1 0 0 13z" fill="currentColor"/><circle cx="9" cy="9" r="6.5"/></symbol>
+<symbol id="down" viewBox="0 0 18 18"><path d="m4.5 7 4.5 4.5L13.5 7"/></symbol>
+<symbol id="plus" viewBox="0 0 18 18"><path d="M9 3.8v10.4M3.8 9h10.4"/></symbol>
+<symbol id="out" viewBox="0 0 18 18"><path d="M7 3.5H4.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11M10.5 3h4.5v4.5M15 3 8.5 9.5"/></symbol>
+<symbol id="chat" viewBox="0 0 18 18"><path d="M15 7.2V4.7c0-.9-.7-1.7-1.7-1.7H4.7c-1 0-1.700.8-1.7 1.7v8.6c0 .9.7 1.7 1.7 1.700H8M3 6.2h12"/><path d="M10.2 9.4h4.8v3.8h-2.3l-1.5 1.5v-1.5h-1z"/></symbol><symbol id="send" viewBox="0 0 18 18"><path d="M9 14.5V3.8M4.6 8.1 9 3.7l4.4 4.4"/></symbol><symbol id="again" viewBox="0 0 18 18"><path d="M9 3.500H4.7c-1 0-1.700.8-1.7 1.7v6c0 .9.7 1.7 1.7 1.7h.5v2.3l3-2.3h5.1c1 0 1.7-.8 1.7-1.7V9.5M12.8 2.6v4.8M10.4 5h4.8"/></symbol><symbol id="eye" viewBox="0.1 -4.4 64.0 64.0"><!-- The eye of Sauron. eye.png is this drawing for browsers and home screens that need a picture: rsvg-convert -w 180 -h 180 -->
+  <defs>
+    <radialGradient id="a" gradientUnits="userSpaceOnUse" cx="32" cy="37" r="33">
+      <stop offset=".4" stop-color="#ef4b00"/><stop offset=".72" stop-color="#cf2200"/><stop offset="1" stop-color="#9c1000"/>
+    </radialGradient>
+    <radialGradient id="b" gradientUnits="userSpaceOnUse" cx="32" cy="37" r="26">
+      <stop offset=".35" stop-color="#ffae00"/><stop offset=".75" stop-color="#ff7600"/><stop offset="1" stop-color="#f25000"/>
+    </radialGradient>
+    <radialGradient id="c" gradientUnits="userSpaceOnUse" cx="32" cy="36" r="18">
+      <stop offset=".15" stop-color="#fffbe0"/><stop offset=".5" stop-color="#ffe04a"/><stop offset="1" stop-color="#ffae00"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#a)" d="M56.0 36.1C58.1 32.9 60.2 31.5 63.5 29.4C60.2 29.3 56.8 30.3 54.9 32.9C55.0 28.9 56.5 27.3 59.8 26.1C54.5 24.1 51.0 24.9 50.5 28.0C51.2 21.1 53.4 17.1 59.0 11.6C50.9 13.8 45.7 18.5 44.7 24.3C43.6 19.5 44.0 16.2 46.8 11.6C40.3 14.0 36.8 17.9 37.2 21.9C33.8 15.0 33.7 9.8 36.3 1.3C28.7 8.0 25.8 15.6 28.1 21.8C29.5 17.3 24.6 15.5 17.7 12.4C21.5 15.4 20.7 20.3 19.2 24.4C17.9 18.3 13.0 16.3 5.8 12.5C10.4 16.4 12.3 22.7 13.2 28.2C12.6 24.1 8.8 24.7 3.3 25.2C7.3 25.4 8.9 29.0 9.2 32.7C7.1 29.6 4.5 29.7 0.6 28.9C3.6 30.1 6.2 33.0 8.0 35.9C7.0 34.9 6.5 35.4 6.1 36.0C6.9 36.6 8.6 38.6 9.5 39.6C7.6 39.8 7.5 41.7 7.1 44.1C8.6 43.4 11.4 43.8 13.3 43.9C12.0 44.2 13.1 46.0 14.4 48.2C15.3 47.6 17.9 47.8 19.3 47.7C17.8 48.9 19.6 50.9 21.3 53.5C22.3 52.2 25.2 51.0 26.9 50.1C26.2 51.1 28.9 52.2 31.9 53.5C32.2 52.5 34.4 51.2 35.5 50.3C37.3 51.4 40.0 52.3 41.8 53.8C44.4 51.4 45.9 48.8 44.9 47.6C46.5 47.7 48.4 47.6 49.8 48.1C51.4 45.9 51.9 44.1 50.9 43.8C52.9 43.8 55.1 43.3 57.2 43.7C57.2 41.4 56.3 39.5 54.8 39.2C55.8 38.2 56.8 37.0 57.9 36.0C57.6 35.5 56.8 35.5 56.0 36.1Z"/>
+  <path fill="url(#b)" d="M52.2 34.8C52.0 31.8 53.0 30.8 55.1 30.5C51.2 27.6 48.4 27.0 48.3 29.2C47.7 24.3 49.1 21.6 53.1 18.6C46.0 18.6 41.9 21.1 41.9 25.1C39.1 22.2 39.3 20.2 42.1 18.0C34.5 18.6 31.3 20.6 33.1 23.0C34.6 18.6 31.2 15.7 26.5 10.9C29.0 14.9 27.8 19.8 26.2 23.7C27.4 20.6 23.2 20.2 17.6 19.4C20.7 20.7 20.0 24.0 18.7 26.9C18.4 23.0 14.2 23.6 8.5 23.9C12.0 24.7 13.0 28.7 13.1 32.3C12.8 30.1 11.0 31.9 8.8 33.9C10.4 32.7 11.4 34.0 11.5 36.1C10.6 35.1 10.2 35.8 9.9 36.6C10.6 37.0 12.2 38.7 13.1 39.8C12.0 39.5 13.1 41.6 14.5 43.9C15.1 43.6 17.4 44.6 18.6 45.1C17.3 45.5 19.0 47.2 20.9 49.3C21.5 48.6 24.0 48.3 25.4 48.1C24.5 48.6 27.5 49.7 30.9 50.7C31.0 50.1 33.5 49.2 34.8 48.8C36.0 49.5 37.7 50.0 38.7 50.8C40.8 49.4 42.0 47.8 41.4 47.1C42.9 46.9 44.7 46.6 45.6 46.8C47.9 44.7 49.0 42.9 48.2 42.9C49.5 42.5 51.5 41.5 53.0 41.3C53.6 39.0 53.2 37.2 52.2 37.2C52.7 36.0 53.4 35.6 54.0 35.6C53.5 34.2 52.7 33.9 52.2 34.8Z"/>
+  <path fill="url(#c)" d="M48.5 35.9C48.3 34.2 48.9 33.9 49.8 34.0C48.0 31.6 46.6 30.7 46.5 31.9C45.7 29.3 46.5 28.5 48.6 28.3C44.5 26.2 42.4 26.4 42.8 28.3C40.2 26.3 40.3 25.0 42.6 24.6C36.0 23.1 33.0 23.6 34.7 25.2C36.8 23.6 33.9 22.3 29.5 20.5C32.3 22.0 31.0 23.9 28.9 25.2C31.4 23.4 27.2 23.9 21.3 25.1C25.0 24.6 23.8 26.5 21.4 28.2C21.7 26.0 19.1 26.7 15.7 27.5C17.7 27.6 17.9 29.7 17.5 31.8C17.7 30.1 16.0 32.3 14.2 34.7C15.3 33.5 15.8 34.5 15.5 36.1C15.0 35.6 15.0 36.3 15.0 37.1C15.4 37.4 16.4 38.7 16.8 39.3C16.0 38.9 17.2 40.8 19.0 42.9C19.1 42.6 21.1 43.6 22.1 44.2C21.1 44.3 23.0 45.7 25.4 47.1C25.5 46.7 27.6 46.7 28.8 46.7C29.6 47.0 31.1 47.5 31.9 47.8C34.5 47.5 36.5 46.8 36.2 46.5C37.3 46.5 38.7 46.6 39.4 46.8C41.6 45.5 42.8 44.2 42.2 44.0C43.2 43.4 44.6 42.8 45.1 42.8C47.0 40.6 47.7 39.0 47.2 39.3C47.7 38.6 48.6 37.4 49.1 36.8C49.2 35.8 48.9 35.5 48.5 35.9Z"/>
+  <path fill="none" stroke="#f07400" stroke-width=".7" stroke-linecap="round" opacity=".75" d="M38.2 36.2L46.5 36.3M38.7 34.6L48.7 34.1M37.5 32.3L44.9 31.5M36.6 31.3L42.0 29.6M26.6 31.1L19.9 29.5M26.0 32.2L18.7 31.2M25.4 33.9L19.6 33.2M24.9 36.3L18.0 36.4M24.5 37.9L15.9 38.3M25.7 39.4L19.2 40.0M26.5 40.8L22.8 41.6M36.8 40.6L42.9 41.5M37.7 39.4L44.5 40.4M38.8 38.0L48.3 38.3"/>
+  <path fill="#160300" stroke="#ff8a00" stroke-width="1.1" d="M32 19.5C38.200 29 38.200 44 32 53C25.800 44 25.800 29 32 19.5Z"/>
+</symbol></svg>
+<div class="mockbar"><label><span class="first">Mockup, with made-up content. Show</span>
+  <select id="view" aria-label="What the mockup shows">
+    <optgroup label="What visitors see"><option value="site">On a website, with sign-in</option><option value="open">On a website, without sign-in</option><option value="team">Inside a SharePoint page</option></optgroup>
+    <optgroup label="Control panel"><option value="list">Widgets</option><option value="edit">One widget</option><option value="dataset">A dataset, opened to everyone</option></optgroup>
+  </select></label>
+  <label id="chat-state">Chat <select id="state" aria-label="State of the chat"><option value="signin">Signed out</option><option value="ready">Ready</option><option value="answer">With an answer</option><option value="line">Waiting in line</option><option value="limit">Limit reached</option></select></label>
+  <span class="grow"></span><button type="button" class="btn small" data-do="theme">Light or dark</button></div>
+<div id="stage"></div>
+<div id="said" role="status" aria-live="polite" class="toast" hidden></div>
+<script>
+const icon = n => `<svg class="i" aria-hidden="true"><use href="#${n}"/></svg>`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const eye = size => `<svg width="${size}" height="${size}" class="eye" aria-hidden="true"><use href="#eye"/></svg>`;
+const full = `<span class="full-name"><b>S</b>tructured <b>A</b>gentic <b>U</b>nified <b>R</b>etrieval <b>O</b>ver <b>N</b>etworks</span>`;
+const badge = (on, yes = 'On', no = 'Off') => `<span class="badge${on ? '' : ' off'}"><i></i>${on ? yes : no}</span>`;
+
+const DOCS = 'https://sauron.example.org';
+const S = {view: 'site', chat: 'signin', shown: true, address: '', code: 'site', signer: false, asked: 'How do I replace a failed branch router?', step: 0, open: 'engineering-help', opened: true,
+  datasets: [{name: 'Branch network', files: 14, open: false}, {name: 'Product guides', files: 32, open: true}, {name: 'Contracts', files: 9, open: false}],
+  widgets: {
+    'engineering-help': {name: 'Engineering help', title: 'Engineering help', hello: 'Ask me about the branch network: set-up, wiring and troubleshooting. I answer from our documents and show where it says so.',
+      ask: ['How do I replace a failed branch router?', 'Which ports connect a branch to the hub?'], sets: ['Branch network'], who: 'signed', from: 'listed', networks: '10.20.0.0/16', sites: 'https://portal.example.org\nhttps://example.sharepoint.com',
+      person: 30, day: 1000, once: 2, color: '#0b6477', picture: 'chat', corner: 'right', theme: 'device', on: true, count: 41},
+    'public-questions': {name: 'Public questions', title: 'Product help', hello: 'Ask me about our products. I answer from the product guides and show where it says so.',
+      ask: ['How do I reset the device?', 'What does a blinking light mean?'], sets: ['Product guides'], who: 'anyone', from: 'listed', networks: '10.0.0.0/8', sites: 'https://www.example.org', person: 10, day: 300, once: 1, color: '#24483a', picture: 'eye', corner: 'right', theme: 'device', on: false, count: 0},
+  }};
+const address = () => (S.address.trim() || DOCS).replace(/\/+$/, '');
+const W = () => S.widgets[S.open];
+
+// Text on the chosen colour is black or white, whichever can be read better.
+function onColor(hex) { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b > .18 ? '#0b0b0b' : '#ffffff'; }
+const paint = w => `--cw:${w.color};--on-cw:${onColor(w.color)}`;
+
+const DRAWING = `<svg viewBox="0 0 360 150" role="img" aria-label="Two routers at a branch, both connected to the hub"><g fill="#fff" stroke="#1c1c1c" stroke-width="1.400"><path d="M132 48 236 75M132 104 236 75M46 76 92 48M46 76 92 104" fill="none"/><rect x="18" y="60" width="44" height="32" rx="4"/><rect x="82" y="33" width="62" height="30" rx="4" stroke="#b3261e" stroke-dasharray="4 3"/><rect x="82" y="89" width="62" height="30" rx="4"/><rect x="226" y="56" width="76" height="38" rx="4"/></g><g font-size="11" text-anchor="middle" font-family="sans-serif" fill="#1c1c1c"><text x="40" y="80">LAN</text><text x="113" y="52">Router A</text><text x="113" y="108">Router B</text><text x="264" y="79">Hub</text></g></svg>`;
+const ANSWERS = {
+  'engineering-help': {text: `<p>Traffic keeps running over Router B while you replace Router A. <button class="cite" data-cite="0">1</button></p>
+      <ol><li>Unplug Router A and label its cables.</li><li>Connect the new router to the same ports: WAN on port 1, LAN on port 5. <button class="cite" data-cite="1">2</button></li><li>Enter the serial number of the new router under Devices. It then gets its settings from the hub. <button class="cite" data-cite="0">1</button></li><li>Wait until both routers show as connected, which takes up to 10 minutes.</li></ol>
+      <figure>${DRAWING}<figcaption>Branch with two routers, from branch-wiring.vsdx, page 2</figcaption></figure>`,
+    from: [['branch-router-guide.pdf', 'page 14', 'If one router fails, the other carries all traffic. Register the serial number of the replacement under Devices.'], ['branch-wiring.vsdx', 'page 2', 'Port 1: WAN. Port 5: LAN.']]},
+  'public-questions': {text: `<p>Hold the button on the back for 10 seconds, until the light turns white. <button class="cite" data-cite="0">1</button></p><p>This deletes the saved Wi-Fi name and password. <button class="cite" data-cite="0">1</button></p>`,
+    from: [['quick-start.pdf', 'page 6', 'To reset, hold the rear button for 10 seconds. The light turns white. Saved Wi-Fi details are deleted.']]}};
+
+function chat(id, kind) {
+  const w = S.widgets[id], signed = w.who === 'signed', state = kind === 'preview' ? 'ready' : S.chat;
+  const answer = ANSWERS[id] || {text: '<p>This is where the answer appears, with its sources.</p>', from: []}, mine = `<p class="mine">${esc(S.asked)}</p>`;
+  const DO = ['Searching the documents', `Reading 12 passages from ${answer.from.length} files`, 'Checking the quotes'];
+  const talk = {
+    signin: `<p class="hello">${esc(w.hello)}</p><div class="stop"><button type="button" class="main-btn" data-do="signer">Sign in to ask</button><p>Your company's sign-in opens in a small window. You get answers only from documents that you may see.</p></div>`,
+    ready: `<p class="hello">${esc(w.hello)}</p><div class="try">${w.ask.filter(a => a.trim()).map(a => `<button type="button" data-ask="${esc(a)}">${esc(a)}</button>`).join('')}</div>`,
+    working: `${mine}<ul class="steps-of">${DO.slice(0, S.step + 1).map((t, i) => `<li class="${i === S.step ? 'now-doing' : ''}">${i === S.step ? '<i class="turn"></i>' : icon('ok')}${t}</li>`).join('')}</ul>`,
+    answer: `${mine}<div class="answer">${answer.text}<div class="sources"><h3>Sources</h3>${answer.from.map(([f, p, q], i) => `<details data-source="${i}"><summary>${i + 1}. ${f}<small>${p}</small></summary><blockquote>${q}</blockquote></details>`).join('')}</div></div>`,
+    line: `${mine}<ul class="steps-of"><li class="now-doing"><i class="turn"></i>Others are asking right now. You are number 2 in line.</li></ul>`,
+    limit: `<p class="hello">You have asked ${w.person} questions in the last hour. You can ask again at 3:40 PM.</p>`}[state];
+  const shut = ['limit', 'line', 'working'].includes(state) || kind === 'preview';
+  return `<section class="chat ${kind === 'frame' ? 'in-page' : ''}" style="${paint(w)}" aria-label="${esc(w.title)}">
+    <header>${eye(30)}<strong>${esc(w.title)}</strong>${state === 'signin' ? '' : `<button type="button" class="square" data-do="anew" aria-label="New chat" title="New chat">${icon('again')}</button>`}${kind === 'site' ? `<button type="button" class="square" data-do="launch" aria-label="Close" title="Close">${icon('shut')}</button>` : ''}</header>
+    <div class="talk" tabindex="0">${talk}</div>
+    ${state === 'signin' ? '' : `<footer><form class="ask"><label class="hide" for="q-${kind}">Your question</label><textarea id="q-${kind}" rows="1" placeholder="Ask a question"${shut ? ' disabled' : ''}></textarea><button class="go" aria-label="Send"${shut ? ' disabled' : ''}>${icon('send')}</button></form>
+      <div class="under-ask">${signed ? '<span>Signed in as Ana Keller</span><button type="button" data-do="signout">Sign out</button>' : '<span>Please don’t enter personal details. Questions are kept for 90 days.</span>'}</div></footer>`}</section>`;
+}
+const launch = (w, open) => `<button type="button" class="launch ${w.picture === 'eye' && !open ? 'with-eye' : ''}" style="${paint(w)}" data-do="launch" aria-expanded="${open}" aria-label="${open ? 'Close the chat' : esc(w.title)}">${open ? icon('down') : w.picture === 'eye' ? eye(42) : icon('ask')}</button>`;
+const signer = () => S.signer ? `<div class="signer"><div role="dialog" aria-label="Sign in"><p class="bar">A small window: login.example.org</p><div class="in"><h2>Your company's sign-in page</h2><p>It is the same page as for other programs. The widget never sees the password.</p><button type="button" class="btn main" data-do="signed">Continue as Ana Keller</button></div></div></div>` : '';
+
+function website(id, text) {
+  const w = S.widgets[id];
+  return `<div class="on-site ${w.corner}"><div class="site"><div class="top"><b>${text.brand}</b>${text.menu.map(m => `<span>${m}</span>`).join('')}</div><div class="body"><h1>${text.title}</h1><p class="lead">${text.lead}</p><div class="parts">${text.parts.map(([h, p]) => `<div><h2>${h}</h2><p>${p}</p></div>`).join('')}</div></div></div>${S.shown ? chat(id, 'site') : ''}${launch(w, S.shown)}${signer()}</div>`;
+}
+
+const MENU = [['', [['list0', 'Overview', 'over'], ['', 'Questions', 'ask'], ['', 'Playground', 'play']]],
+  ['Library', [['dataset', 'Datasets', 'set'], ['', 'Documents', 'file'], ['', 'Reading queue', 'queue'], ['', 'Diagrams', 'pic'], ['', 'Knowledge graph', 'graph'], ['', 'My documents', 'up']]],
+  ['Administration', [['', 'Settings', 'gear'], ['list', 'Widgets', 'chat'], ['', 'Connectors', 'plug'], ['', 'Audit log', 'log']]]];
+const panel = (here, inside, beside = '') => `<div class="app"><div class="rail"><a class="brand" href="#">${eye(40)}<strong>SAURON</strong> ${full}</a><nav aria-label="Pages">${MENU.map(([t, items]) => `${t ? `<h2>${t}</h2>` : ''}${items.map(([go, name, pic]) => `<a href="#" ${go ? `data-go="${go === 'list0' ? 'list' : go}"` : ''}${name === here ? ' aria-current="page"' : ''}>${icon(pic)}${name}</a>`).join('')}`).join('')}</nav>
+  <div class="who"><div><strong>Ana Keller</strong><a href="#">Sign out</a></div></div></div>
+  <div class="small-nav">${eye(34)}<select aria-label="Page"><option>${here}</option></select></div><main class="page">${inside}</main>${beside}</div>`;
+const who = w => w.who === 'signed' ? 'People who sign in' : w.from === 'listed' ? 'Anyone in your networks' : 'Anyone online';
+
+function listPage() {
+  const plain = address().startsWith('http://');
+  return panel('Widgets', `<div class="head"><div><h1>Widgets</h1><p>A widget puts a chat with Sauron on another website. Each one searches only the datasets you choose.</p></div><div class="end"><button type="button" class="btn main" data-do="add">${icon('plus')}New widget</button></div></div>
+  <section class="part"><div class="scroll"><table><thead><tr><th>Name</th><th>Searches</th><th>Who can use it</th><th>Sites</th><th class="num">Questions, 7 days</th><th>State</th></tr></thead><tbody>${Object.entries(S.widgets).map(([id, w]) => `<tr><td class="t"><button type="button" data-widget="${id}">${esc(w.name)}</button></td><td>${w.sets.join(', ') || 'Nothing yet'}</td><td>${who(w)}</td><td>${w.sites.split('\n').filter(Boolean).map(s => esc(s.replace('https://', ''))).join('<br>')}</td><td class="num">${w.count}</td><td>${badge(w.on)}</td></tr>`).join('')}</tbody></table></div></section>
+  <section class="part"><h2>Address for widgets</h2><p>Every widget uses it, and the code to paste contains it.</p>
+    <div class="set tall"><label for="address">Address where visitors' browsers reach Sauron</label>
+      <div class="help stack"><p>If you leave it empty, widgets use the address of My documents, <code>${DOCS}</code>. Enter another one if widgets should be reached at a name of their own, such as <code>https://chat.example.org</code>.</p><p>A proxy in front of Sauron has to pass on <code>/widgets</code> at this address. Nothing else is needed for widgets.</p><p><code>WIDGETS_ADDRESS</code> in Sauron's environment sets it too. What you save here wins.</p></div>
+      <div class="stack"><div class="with"><input id="address" value="${esc(S.address)}" placeholder="${DOCS}" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-do="check">Check</button></div><p class="st ok" id="checked" hidden></p><p class="note" id="plain" ${plain ? '' : 'hidden'}>This address isn't encrypted (http). Websites with https can't show widgets from it.</p></div></div>
+    <div class="savebar"><button type="button" class="btn main" data-do="save">Save changes</button></div></section>`);
+}
+
+const CODE = {site: id => `<script src="${address()}/widgets/chat.js" data-widget="${id}" async><\/script>`, frame: id => `<iframe src="${address()}/widgets/${id}" title="${W().title.replace(/"/g, '&quot;')}" width="400" height="640"></iframe>`};
+function editPage() {
+  const w = W(), id = S.open, signed = w.who === 'signed', radio = (name, value, title, more) => `<label class="tick"><input type="radio" name="${name}" value="${value}"${w[name] === value ? ' checked' : ''}><span>${title}${more ? `<small>${more}</small>` : ''}</span></label>`;
+  return panel('Widgets', `<a class="back" href="#" data-go="list">All widgets</a><div class="head"><div><h1>${esc(w.name)} ${badge(w.on)}</h1><p>${w.on ? `${w.count} questions in the last 7 days.` : 'Nobody can use it while it is off.'}</p></div><div class="end"><button type="button" class="btn show-it" data-do="preview">Preview</button><button type="button" class="btn" data-do="switch">${w.on ? 'Switch off' : 'Switch on'}</button></div></div>
+  <section class="part"><h2>Add it to a site</h2><div class="tabs"><button type="button" data-code="site" aria-pressed="${S.code === 'site'}">Website</button><button type="button" data-code="frame" aria-pressed="${S.code === 'frame'}">SharePoint</button></div>
+    <div class="code"><pre><code>${esc(CODE[S.code](id))}</code></pre><button type="button" class="btn small" data-do="copy">Copy</button></div>
+    <p class="muted">${S.code === 'site' ? 'Paste it once, before <code>&lt;/body&gt;</code>. It adds the chat button. Changes that you save here show up without pasting it again.' : 'Add an Embed web part to the page and paste this. An administrator of the site has to allow Sauron’s address there first. The chat then stands in the page, without a button.'}</p></section>
+  <section class="part"><h2>Access</h2>
+    <div class="set"><b>Who can use it</b><p class="help">${signed ? 'People get answers only from documents that their groups may see, as everywhere in Sauron.' : 'Nobody has to sign in. Only datasets that are open to everyone can be searched.'}</p><div class="pick">${radio('who', 'signed', 'People who sign in', 'With Keycloak, as set under Single sign-on')}${radio('who', 'anyone', 'Anyone, without signing in', '')}</div></div>
+    <div class="set"><b>Datasets</b><p class="help">The widget searches only these.${signed ? '' : ' To open another one, use <a href="#" data-go="dataset">the page of the dataset</a>.'}</p><div class="stack">${S.datasets.map(d => `<label class="tick"><input type="checkbox" name="set" value="${d.name}"${w.sets.includes(d.name) && (signed || d.open) ? ' checked' : ''}${signed || d.open ? '' : ' disabled'}><span>${d.name}<small>${d.files} files${signed ? '' : d.open ? ', open to everyone' : ', not open without sign-in'}</small></span></label>`).join('')}${w.sets.some(n => signed || S.datasets.find(d => d.name === n).open) ? '' : '<p class="fine">Choose at least one before you switch the widget on.</p>'}</div></div>
+    ${signed ? '' : `<div class="set"><b>From where</b><p class="help">The code on a website is public, so others can open the chat directly too. Networks are checked by Sauron itself.</p><div class="pick">${radio('from', 'listed', 'Only from these networks', '')}${w.from === 'listed' ? `<div class="under"><textarea name="networks" rows="2" aria-label="Networks">${esc(w.networks)}</textarea></div>` : ''}${radio('from', 'all', 'From anywhere', '')}${w.from === 'all' ? '<div class="under"><p class="note">Anyone online can then ask questions and read the answers. Use it only for documents that you would also publish.</p></div>' : ''}</div></div>`}
+    <div class="set"><label for="sites">Sites that may show it</label><p class="help">One address per line. Browsers refuse to show the chat on other sites.</p><textarea id="sites" name="sites" rows="3" spellcheck="false">${esc(w.sites)}</textarea></div>
+    <div class="set"><b>Limits</b><p class="help">They keep the model free for everyone else. Further questions wait in line.</p><div class="numbers"><label><input type="number" min="1" name="person" value="${w.person}"> questions per ${signed ? 'person' : 'visitor'} and hour</label><label><input type="number" min="1" name="day" value="${w.day}"> questions per day in all</label><label><input type="number" min="1" name="once" value="${w.once}"> answered at the same time</label></div></div></section>
+  <section class="part"><h2>Text</h2>
+    <div class="set"><label for="name">Name</label><p class="help">Only shown in the control panel.</p><input id="name" name="name" value="${esc(w.name)}"></div>
+    <div class="set"><label for="title">Title</label><input id="title" name="title" value="${esc(w.title)}"></div>
+    <div class="set"><label for="hello">Greeting</label><textarea id="hello" name="hello" rows="4">${esc(w.hello)}</textarea></div>
+    <div class="set"><label for="suggested">Suggested questions</label><p class="help">Up to three, one per line.</p><textarea id="suggested" name="ask" rows="3">${esc(w.ask.join('\n'))}</textarea></div></section>
+  <section class="part"><h2>Look</h2>
+    <div class="set"><label for="color">Color</label><p class="help">Text on it turns black or white, whichever is easier to read.</p><div class="swatch"><input type="color" id="color" name="color" value="${w.color}"><code id="hex">${w.color}</code></div></div>
+    <div class="set"><b>Button</b><div class="pick">${radio('picture', 'chat', 'Speech bubble', '')}${radio('picture', 'eye', 'Eye of Sauron', '')}</div></div>
+    <div class="set"><b>Corner</b><div class="pick">${radio('corner', 'right', 'Bottom right', '')}${radio('corner', 'left', 'Bottom left', '')}</div></div>
+    <div class="set"><label for="theme">Light or dark</label><select id="theme" name="theme"><option>As the visitor's device is set</option><option>Always light</option><option>Always dark</option></select></div></section>
+  <div class="savebar"><button type="button" class="btn main" data-do="save">Save changes</button><button type="button" class="btn quiet bad">Delete widget</button></div>`,
+  `<aside class="details show ${w.corner} ${S.preview ? 'open' : ''}" aria-label="Preview"><header><h2>Preview</h2><button type="button" class="square" data-do="preview" aria-label="Close the preview">${icon('shut')}</button></header><div id="preview" style="display:contents">${preview()}</div></aside>`);
+}
+const preview = () => chat(S.open, 'preview') + launch(W(), false);
+
+function datasetPage() {
+  return panel('Datasets', `<a class="back" href="#">All datasets</a><div class="head"><div><h1>Product guides ${badge(true)}</h1><p>Manuals and quick start guides for customers.</p></div></div>
+  <section class="part"><h2>Access</h2>
+    <div class="set"><b>Who can use it</b><p class="help">People in any of these groups get answers from this dataset.</p><div class="chips"><label class="chip"><input type="checkbox" checked>support</label><label class="chip"><input type="checkbox" checked>sales</label><label class="chip"><input type="checkbox">engineering</label></div></div>
+    <div class="set"><b>Without sign-in</b><p class="help">For widgets that anyone can use. It also takes a widget that searches this dataset.</p><div><label class="tick"><input type="checkbox" id="opened"${S.opened ? ' checked' : ''}><span>Open to everyone<small>Groups no longer matter for reading it</small></span></label></div></div>
+    ${S.opened ? `<div class="note"><strong>30 of 32 files can be read by anyone who reaches a widget</strong>2 files have groups of their own and stay closed. Files that are added later are open too, and people see that in My documents before they upload.</div><p>Used by the widget <a href="#" data-widget="public-questions">Public questions</a>, which is off.</p>` : '<p class="muted">No widget without sign-in can search this dataset.</p>'}
+    <div class="savebar"><button type="button" class="btn main" data-do="save">Save changes</button></div></section>`);
+}
+
+const VIEWS = {
+  site: () => website('engineering-help', {brand: 'Example Telecom', menu: ['Field work', 'Tools', 'People'], title: 'Everything for your next site visit', lead: 'Checklists, contacts and news for field engineers.', parts: [['Before you leave', 'Check the spare parts and confirm the time with the branch.'], ['On site', 'Take pictures of the rack before you change anything.'], ['Afterwards', 'Close the ticket on the same day.']]}),
+  open: () => website('public-questions', {brand: 'Example Devices', menu: ['Products', 'Support', 'Contact'], title: 'Help with your device', lead: 'Find guides, or ask a question.', parts: [['Set up', 'Connect the device in three steps.'], ['Update', 'New versions install themselves at night.'], ['Return', 'Send it back within 30 days.']]}),
+  team: () => `<div class="on-site"><div class="site team"><div class="top"><b>Branch engineering</b><span>Home</span><span>Documents</span><span>Calendar</span></div><div class="body"><h1>Welcome to the team</h1><div class="cols"><div class="parts"><div><h2>Your first week</h2><p>Read the branch router guide and join a site visit.</p></div><div><h2>Who to ask</h2><p>Your mentor, or the chat on this page.</p></div><div><h2>Next visits</h2><p>Monday: Springfield. Thursday: Riverside.</p></div></div><div class="frame">${chat('engineering-help', 'frame')}</div></div></div></div>${signer()}</div>`,
+  list: listPage, edit: editPage, dataset: datasetPage};
+
+const stage = document.getElementById('stage'), view = document.getElementById('view'), state = document.getElementById('state'), said = document.getElementById('said');
+let hush, run = [];
+const say = t => { said.textContent = t; said.hidden = false; clearTimeout(hush); hush = setTimeout(() => said.hidden = true, 1800); };
+const visitors = () => ['site', 'open', 'team'].includes(S.view);
+function draw(keep) { const top = keep && stage.querySelector('.page')?.scrollTop; stage.innerHTML = VIEWS[S.view](); view.value = S.view; document.getElementById('chat-state').hidden = !visitors(); state.options[0].disabled = S.view === 'open'; state.value = S.chat === 'working' ? 'ready' : S.chat; if (top) stage.querySelector('.page').scrollTop = top; }
+function go(v) { run.forEach(clearTimeout); S.view = v; S.signer = S.preview = false; S.shown = true; if (visitors()) { S.chat = v === 'open' ? 'ready' : 'signin'; S.asked = S.widgets[v === 'open' ? 'public-questions' : 'engineering-help'].ask[0]; } history.replaceState(null, '', '#' + v); draw(); }
+function ask(text) { run.forEach(clearTimeout); S.asked = text; S.chat = 'working'; S.step = 0; draw(); run = [1, 2, 3].map(i => setTimeout(() => { if (i < 3) S.step = i; else S.chat = 'answer'; draw(); }, i * 1100)); }
+document.addEventListener('submit', e => { e.preventDefault(); const t = e.target.querySelector('textarea').value.trim(); if (t) ask(t); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && e.target.matches('.ask textarea')) { e.preventDefault(); e.target.form.requestSubmit(); } if (e.key === 'Escape' && visitors() && S.view !== 'team') { S.signer = false; S.shown = false; draw(); } });
+document.addEventListener('click', e => {
+  const b = e.target.closest('button, a'); if (!b) return; if (b.matches('a')) e.preventDefault();
+  const d = b.dataset, inPreview = b.closest('#preview'); if (inPreview) return;
+  if (d.widget) { S.open = d.widget; return go('edit'); }
+  if (d.go) return go(d.go);
+  if (d.ask) return ask(d.ask);
+  if (d.cite) { const s = stage.querySelector(`[data-source="${d.cite}"]`); s.open = true; s.scrollIntoView({block: 'nearest'}); return; }
+  if (d.code) { S.code = d.code; return draw(true); }
+  const act = {theme: () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; }, launch: () => { S.shown = !S.shown; draw(); }, signer: () => { S.signer = true; draw(); stage.querySelector('.signer button').focus(); }, signed: () => { S.signer = false; S.chat = 'ready'; draw(); },
+    signout: () => { S.chat = 'signin'; draw(); }, anew: () => { run.forEach(clearTimeout); S.chat = 'ready'; draw(); }, copy: () => say('Copied'), add: () => { S.widgets['new-widget'] = {name: 'New widget', title: 'Ask a question', hello: 'I answer from our documents and show where it says so.', ask: [], sets: [], who: 'signed', from: 'listed', networks: '', sites: '', person: 30, day: 1000, once: 2, color: '#0b6477', picture: 'chat', corner: 'right', theme: 'device', on: false, count: 0}; S.open = 'new-widget'; go('edit'); }, save: () => say('Saved'), preview: () => { S.preview = !S.preview; draw(true); }, switch: () => { W().on = !W().on; draw(true); },
+    check: () => { const c = document.getElementById('checked'), fine = address().startsWith('https://'); c.hidden = !fine; c.innerHTML = icon('ok') + `Sauron answers at ${esc(address())}`; document.getElementById('plain').hidden = fine; }}[d.do];
+  if (act) act();
+});
+document.addEventListener('change', e => {
+  const t = e.target, w = W();
+  if (t === view) return go(t.value);
+  if (t === state) { run.forEach(clearTimeout); S.chat = t.value; S.shown = true; return draw(); }
+  if (t.id === 'opened') { S.opened = S.datasets[1].open = t.checked; return draw(true); }
+  if (S.view !== 'edit') return;
+  if (t.name === 'set') { w.sets = t.checked ? [...w.sets, t.value] : w.sets.filter(s => s !== t.value); return draw(true); }
+  if (t.type === 'radio') { w[t.name] = t.value; draw(true); }
+});
+document.addEventListener('input', e => {
+  const t = e.target, w = W();
+  if (t.id === 'address') { S.address = t.value; document.getElementById('checked').hidden = true; document.getElementById('plain').hidden = !address().startsWith('http://'); return; }
+  if (S.view !== 'edit' || !t.name || ['radio', 'checkbox'].includes(t.type) || t.name === 'theme') return;
+  w[t.name] = t.name === 'ask' ? t.value.split('\n').slice(0, 3) : t.value;
+  if (t.name === 'color') document.getElementById('hex').textContent = t.value;
+  document.getElementById('preview').innerHTML = preview();
+});
+document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+const wish = location.hash.slice(1); go(VIEWS[wish] ? wish : 'site');
+</script>
+</body>
+</html>

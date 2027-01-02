@@ -165,45 +165,5 @@ for (const id of ['kg-app', 'kg-persona']) el(id).addEventListener('change', asy
 });
 document.addEventListener('sauron:theme', draw);
 
-// Building it again
-const WORDS = {queued: 'waiting', complete: 'finished', failed: 'failed'};
-async function rebuildState() {
-  const answer = await fetch('/admin/api/knowledge-graph/rebuild');
-  if (!answer.ok) throw Object.assign(new Error('The progress could not be loaded. Reload the page.'), {over: [401, 403].includes(answer.status)});
-  const {running, jobs} = await answer.json();
-  el('kg-rebuild-button').disabled = running;
-  el('kg-rebuild-jobs').replaceChildren(...jobs.map(job => {
-    const item = document.createElement('li');
-    item.textContent = [`${job.filename}: ${WORDS[job.status] || 'in progress'}`, job.error || job.progress, ...job.warnings].filter(Boolean).join('. ');
-    return item;
-  }));
-  el('kg-rebuild-details').hidden = !jobs.length;
-  if (jobs.length) {
-    const failed = jobs.filter(job => job.status === 'failed').length, done = jobs.filter(job => ['complete', 'failed'].includes(job.status)).length;
-    el('kg-rebuild-message').textContent = running ? `${done} of ${jobs.length} documents are done.`
-      : `Finished. ${failed ? `${failed} of ${jobs.length} documents failed.` : 'Reload this page to see the new graph.'}`;
-  }
-  if (running) setTimeout(watch, 3000);
-}
-async function watch() {
-  try { await rebuildState(); } catch (error) {
-    el('kg-rebuild-message').textContent = error.message;
-    if (!error.over) setTimeout(watch, 5000);
-  }
-}
-el('kg-rebuild-button').addEventListener('click', async event => {
-  event.target.disabled = true;
-  try {
-    const answer = await fetch('/admin/api/knowledge-graph/rebuild', {method: 'POST'}), {queued, detail} = await answer.json();
-    if (!answer.ok) throw new Error(detail || 'That did not start. Try again.');
-    el('kg-rebuild-message').textContent = `${queued} documents are waiting.`;
-    await rebuildState();
-  } catch (error) {
-    el('kg-rebuild-message').textContent = error.message;
-    event.target.disabled = false;
-  }
-});
-
 take(read.entities, read.relationships);
 draw();
-watch();

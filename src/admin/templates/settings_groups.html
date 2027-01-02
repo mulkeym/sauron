@@ -1,0 +1,58 @@
+{% extends "settings_base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Groups - Sauron{% endblock %}
+{# A company group as people know it. One that is only an ID can get a name. #}
+{% macro company(g, is_id=false) %}{% if is_id %}<form class="with" method="post" action="{{ api }}/waiting/{{ g.id }}"><input type="text" name="label" value="{{ g.label }}" placeholder="Name for this group" aria-label="Name for {{ g.value }}" maxlength="200" autocomplete="off" data-submit></form><small class="sub"><code>{{ g.value }}</code></small>
+  {%- elif g.shown != g.value %}{{ g.shown }}<small class="sub"><code>{{ g.value }}</code></small>{% else %}<code>{{ g.value }}</code>{% endif %}{% endmacro %}
+{% block settings_content %}
+{# Every form and link in here renews only this part. The answer to a form is the page itself. #}
+<div id="groups" hx-boost="true" hx-target="#groups" hx-select="#groups" hx-swap="outerHTML show:none" hx-push-url="false">
+{% call ui.head("Groups", "A person sees a document if they are in one of its groups. " ~ ("Company groups lead to the groups of Sauron." if services else "The names are compared with the groups in Open WebUI, letter by letter.")) %}{% if not adding %}<a class="btn" href="{{ page }}?add=1">Add a group</a>{% endif %}{% endcall %}
+{% if adding %}<section class="part" id="add"><h2>Add a group</h2>
+  <form class="stack" method="post" action="{{ api }}"><div class="fields">
+    <div class="f"><label for="name">Name</label><input type="text" id="name" name="name" value="{{ typed.name }}" placeholder="engineers" required maxlength="200" autocomplete="off" autofocus{% if wrong.add %} aria-invalid="true" aria-describedby="add-wrong"{% endif %}><small>{% if only_company %}Datasets and documents use this name.{% else %}Exactly as in Open WebUI, if people get it there.{% endif %}</small></div>
+    <div class="f"><label for="display_name">Shown as</label><input type="text" id="display_name" name="display_name" value="{{ typed.display_name }}" placeholder="Engineers" maxlength="200" autocomplete="off"></div>
+    <div class="f all"><label for="description">Description</label><input type="text" id="description" name="description" value="{{ typed.description }}" maxlength="1000" autocomplete="off"></div></div>
+    {% if wrong.add %}<p class="status-err" id="add-wrong" role="alert">{{ wrong.add }}</p>{% endif %}
+    <div class="acts gap"><button type="submit" class="btn main">Add group</button><a class="btn" href="{{ page }}">Cancel</a></div></form></section>{% endif %}
+{% if unlisted %}<div class="note gap-after" id="unlisted"><strong>Names in use that aren't in the list</strong>Documents or datasets have {{ unlisted|join(", ") }}.
+  <form class="acts gap" method="post" action="{{ api }}/unlisted"><button type="submit" class="btn small">Add to the list</button></form></div>{% endif %}
+{% if waiting %}<section class="part" id="waiting"><h2>Waiting <span class="badge warn"><i></i>{{ waiting|length }}</span></h2><p>People came with these groups, but they lead nowhere yet. Nobody gets access through them.</p>
+  {% if waiting|length > many %}<div class="acts gap-after">{{ ui.find("waiting-rows", "Find one of the waiting groups", "Find a group") }}<form method="post" action="{{ api }}/waiting" hx-confirm="Ignore all {{ waiting|length }} waiting groups? They give no access, as before. You can take each one back." data-yes="Ignore them"><input type="hidden" name="last" value="{{ last }}"><button type="submit" class="btn">Ignore all {{ waiting|length }}</button></form></div>{% endif %}
+  <div class="scroll"><table class="maps"><thead><tr><th>Company group</th><th>Service</th><th>First seen</th><th>Leads to</th></tr></thead><tbody id="waiting-rows">{% for row in waiting %}{% set g = row.group %}
+    <tr class="plain" id="waiting-{{ g.id }}" data-find="{{ g.label }} {{ g.value }}"><td class="t">{{ company(g, row.is_id or g.label) }}</td><td>{{ service[g.service_id].name }}</td><td>{{ ui.when(g.first_seen, "date") }}</td>
+    <td><form class="acts" method="post" action="{{ api }}/waiting/{{ g.id }}">
+      {% if row.like %}<button type="submit" class="btn small main" name="add" value="{{ row.like }}">Use “{{ row.like }}”</button>{% elif row.new %}<button type="submit" class="btn small" name="add" value="new:{{ row.new }}">Create “{{ row.new }}”</button>{% endif %}
+      {% if row.names %}<select name="add" aria-label="A Sauron group for {{ g.shown }}" data-submit autocomplete="off"><option value="">{{ "Choose another" if row.like else "Choose a group" }}</option>{% for name in row.names %}<option>{{ name }}</option>{% endfor %}</select><noscript><button type="submit" class="btn small">Add</button></noscript>{% endif %}
+      <button type="submit" class="btn small quiet" name="ignore" value="1" aria-label="Ignore {{ g.shown }}">Ignore</button>
+      {% if wrong["waiting-" ~ g.id] %}<span class="status-err" role="alert">{{ wrong["waiting-" ~ g.id] }}</span>{% endif %}</form></td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
+<section class="part"><h2>Groups of Sauron</h2>
+  {% if groups|length > many %}<div class="acts gap-after">{{ ui.find("group-rows", "Find one of the groups of Sauron", "Find a group") }}</div>{% endif %}
+  {% if groups %}<div class="scroll"><table><thead><tr><th>Name</th>{% if services %}<th>Company groups that lead here</th>{% endif %}<th class="num">Datasets</th><th class="num">Documents</th><th><span class="hide">Actions</span></th></tr></thead><tbody id="group-rows">{% for row in groups %}{% set g = row.group %}
+    <tr id="group-{{ g.id }}" data-find="{{ g.name }} {{ g.display_name }} {{ g.description }}"{% if not g.active %} class="idle"{% endif %}>{% if editing == g.id %}<td colspan="{{ 5 if services else 4 }}"><div class="stack"><p><code>{{ g.name }}</code></p>
+      <form class="stack" method="post" action="{{ api }}/{{ g.id }}"><div class="fields">
+        <div class="f"><label for="shown-{{ g.id }}">Shown as</label><input type="text" id="shown-{{ g.id }}" name="display_name" value="{{ g.display_name }}" maxlength="200" autocomplete="off"></div>
+        <div class="f"><label for="about-{{ g.id }}">Description</label><input type="text" id="about-{{ g.id }}" name="description" value="{{ g.description }}" maxlength="1000" autocomplete="off"></div></div>
+        <div class="acts"><button type="submit" class="btn small main">Save</button><a class="btn small" href="{{ page }}">Cancel</a></div></form>
+      {% if wrong["group-" ~ g.id] %}<p class="status-err" role="alert">{{ wrong["group-" ~ g.id] }}</p>{% endif %}
+      <div class="acts"><form method="post" action="{{ api }}/{{ g.id }}/active"><button type="submit" class="btn small" name="active" value="{{ "false" if g.active else "true" }}">{{ "Turn off" if g.active else "Turn on" }}</button></form>
+        {% if not row.use %}<form method="post" action="{{ api }}/{{ g.id }}/delete" hx-confirm="Delete the group “{{ g.name }}”? Nothing in Sauron uses it." data-yes="Delete it"><button type="submit" class="btn small bad">Delete</button></form>{% endif %}
+        <span class="fine">{% if g.active %}A group that is off keeps working for what has it, but can't be chosen any more.{% endif %}{% if row.use %} It can't be deleted, because it is used by {{ row.use.said }}.{% endif %}</span></div></div></td>
+    {% else %}<td class="t"><code>{{ g.name }}</code>{% if row.about %}<small class="sub">{{ row.about }}</small>{% endif %}</td>
+      {% if services %}<td><div class="acts">{% for lead in row.leads %}<span class="tag{% if lead.service.state != "on" %} idle{% endif %}">{{ lead.group.shown }}{% if services|length > 1 %}<small>{{ lead.service.name }}</small>{% endif %}{% if lead.service.state != "on" %}<small>not in use</small>{% endif %}</span>{% else %}{% if only_company %}<span class="st warn">Nobody gets in yet</span>{% else %}<span class="muted">None yet</span>{% endif %}{% endfor %}</div></td>{% endif %}
+      <td class="num">{{ row.use.datasets|length }}</td><td class="num">{{ row.use.documents }}</td>
+      <td class="num"><div class="acts end">{% if not g.active %}{{ ui.badge(false) }}{% endif %}<a class="btn small" href="{{ page }}?edit={{ g.id }}" aria-label="Edit {{ g.name }}">Edit</a></div></td>{% endif %}</tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="muted">No groups yet. Add the ones that people have {{ "in your company" if services else "in Open WebUI" }}, and give them to datasets.</p>{% endif %}
+  {% if services %}<p class="fine" hx-boost="false">What each company group gives is under {% for s in services %}<a href="/admin/settings/sign-on/{{ s.id }}/map">{{ s.name }}</a>{% if loop.revindex > 2 %}, {% elif loop.revindex == 2 %} and {% endif %}{% endfor %}.{% if not only_company %} In chats, the names that Open WebUI sends count too.{% endif %}</p>{% endif %}
+</section>
+{% if ignored %}<section class="part"><details><summary>Ignored ({{ ignored|length }})</summary><p class="fine">These company groups give no access.</p>
+  <div class="scroll"><table class="maps"><tbody>{% for g in ignored %}<tr class="plain" id="ignored-{{ g.id }}"><td class="t">{{ company(g) }}</td><td>{{ service[g.service_id].name }}</td><td class="num"><form method="post" action="{{ api }}/waiting/{{ g.id }}"><button type="submit" class="btn small" name="ignore" value="" aria-label="Take {{ g.shown }} back">Take back</button></form></td></tr>{% endfor %}</tbody></table></div></details></section>{% endif %}
+{% if examples.groups %}<section class="part" id="examples"><h2>Example groups</h2><p>Sauron came with example groups and test persons. Apart from other examples, nothing uses {{ "this one" if examples.groups|length == 1 else "these " ~ examples.groups|length }}.</p>
+  <details><summary>Show and remove them</summary><form class="stack" method="post" action="{{ api }}/examples" hx-confirm="Remove {{ examples.groups|length }} example groups{% if examples.people %} and {{ examples.people|length }} test persons{% endif %}?" data-yes="Remove them">
+    <div class="acts">{% for name in examples.groups %}<input type="hidden" name="group" value="{{ name }}"><span class="tag">{{ name }}</span>{% endfor %}</div>
+    {% if examples.people %}<p>These test persons go too, because they have no other groups: {{ examples.people|join(", ") }}.</p>{% endif %}
+    {% if examples.less %}<p>These test persons only lose the groups above: {{ examples.less|join(", ") }}.</p>{% endif %}
+    {% if examples.categories %}<p>New documents in these categories don't get the groups any more: {{ examples.categories|join(", ") }}.</p>{% endif %}
+    <div class="acts gap"><button type="submit" class="btn">Remove them</button></div></form></details></section>{% endif %}
+</div>
+{% endblock %}

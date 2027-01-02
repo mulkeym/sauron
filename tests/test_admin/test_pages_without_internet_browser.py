@@ -9,8 +9,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from jinja2 import Environment, FileSystemLoader, select_autoescape
 from PIL import Image
+
+from src.admin.routes import templates
 
 playwright = pytest.importorskip("playwright.sync_api")
 ADMIN = Path(__file__).resolve().parents[2] / "src/admin"
@@ -29,23 +30,24 @@ def open_page():
             pytest.skip("Install Playwright Chromium or set SAURON_TEST_BROWSER")
         browser = pw.chromium.launch(executable_path=executable, headless=True, args=[
             "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
-        env = Environment(loader=FileSystemLoader(ADMIN / "templates"), autoescape=select_autoescape())
 
-        def open_template(template, answers=None, before="", **context):
+        def open_template(template, answers=None, before="", slow=(), **context):
+            """Files in ``slow`` don't arrive."""
             page, blocked, errors = browser.new_page(viewport={"width": 1200, "height": 1000}), [], []
-            body = env.get_template(template).render(**context)
+            body = templates.get_template(template).render(**context)
 
             def route_request(route):
                 url = urlsplit(route.request.url)
                 if url.netloc != "sauron.test":
                     blocked.append(route.request.url)
                     route.abort()
+                elif url.path.removeprefix("/admin/static/") in slow:
+                    return
                 elif url.path.startswith("/admin/static/"):
                     route.fulfill(path=str(ADMIN / "static" / url.path.removeprefix("/admin/static/")))
                 elif url.path == "/admin/page":
                     route.fulfill(body=body, content_type="text/html")
-                elif url.path in (answers or {}):
-                    answer = answers[url.path]
+                elif answer := (answers or {}).get(f"{url.path}?{url.query}") or (answers or {}).get(url.path):
                     route.fulfill(**(answer() if callable(answer) else answer))
                 else:
                     route.fulfill(body="", content_type="text/html")
@@ -53,7 +55,7 @@ def open_page():
             page.route("**/*", route_request)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.add_init_script(before)
-            page.goto("http://sauron.test/admin/page")
+            page.goto("http://sauron.test/admin/page", wait_until="commit" if slow else "load")
             return page, blocked, errors
         yield open_template
         browser.close()

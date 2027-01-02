@@ -9,7 +9,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
+from src.branding import brand
 from src.config import settings
+from src.workers import Workers
 
 logger = logging.getLogger(__name__)
 
@@ -74,9 +76,7 @@ class IngestJob:
 class IngestQueue:
     def __init__(self):
         self._jobs: dict[str, IngestJob] = {}
-        self._queue: asyncio.Queue | None = None
-        self._worker_running = False
-        self._workers: list[asyncio.Task] = []
+        self._workers: Workers | None = None
         self._graph_rebuild_lock = asyncio.Lock()
 
     def enqueue(self, filename: str, file_path: str, acl_groups: list[str],
@@ -94,8 +94,8 @@ class IngestQueue:
         return self._start(job)
 
     def _start(self, job) -> str:
-        if self._queue:
-            self._queue.put_nowait(job.job_id)
+        if self._workers:
+            self._workers.queue.put_nowait(job.job_id)
         return job.job_id
 
     async def submit(self, store, *, action: str = "add", doc=None, **fields) -> str:
@@ -144,7 +144,7 @@ class IngestQueue:
             inherited_groups=None if doc.own_groups else list(doc.acl_groups or []),
             progress="Waiting to be read again" if action == "read again" else "Waiting to be read", **fields)
 
-    def enqueue_graph_rebuild(self, doc) -> str:
+    def enqueue_graph_rebuild(self, doc, uploaded_by: str = "admin") -> str:
         """Rebuild one existing document without uploading, parsing, or reindexing it."""
         for job in self._jobs.values():
             if job.graph_only and job.doc_id == doc.doc_id and job.step not in TERMINAL:
@@ -152,19 +152,17 @@ class IngestQueue:
         job_id = str(uuid.uuid4())[:8]
         job = IngestJob(
             job_id=job_id, filename=doc.filename, file_path="",
-            acl_groups=list(doc.acl_groups), uploaded_by="admin", doc_id=doc.doc_id,
+            acl_groups=list(doc.acl_groups), uploaded_by=uploaded_by, doc_id=doc.doc_id,
             dataset_id=doc.dataset_id, graph_only=True, chunk_count=doc.chunk_count,
         )
         self._jobs[job_id] = job
-        if self._queue:
-            self._queue.put_nowait(job_id)
-        return job_id
+        return self._start(job)
 
-    def enqueue_read_again(self, doc) -> str:
+    def enqueue_read_again(self, doc, uploaded_by: str = "admin") -> str:
         """Read a document's kept original again. It stays the same document, with new content."""
         if active := self.changing(doc.doc_id):
             return active.job_id
-        job = self._about(doc, "read again", uploaded_by="admin")
+        job = self._about(doc, "read again", uploaded_by=uploaded_by)
         self._jobs[job.job_id] = job
         return self._start(job)
 
@@ -205,47 +203,38 @@ class IngestQueue:
             job.error = error
             job.completed_at = time.time()
 
-    max_parallel: int = 3  # max concurrent ingestion jobs
-
     async def start_worker(self, vector_store, metadata_store):
-        """Start the background worker that processes the queue."""
-        if self._worker_running:
+        """Start the workers that process the queue (idempotent)."""
+        if self._workers:
             return
-        self._queue = asyncio.Queue()
-        self._worker_running = True
-
-        # Re-queue any jobs that were queued before worker started
+        self._workers = Workers(asyncio.Queue(), lambda job_id: self._work(job_id, vector_store, metadata_store))
+        # Re-queue any jobs that were queued before the workers started
         for job in self._jobs.values():
             if job.step == IngestStep.QUEUED:
-                self._queue.put_nowait(job.job_id)
+                self._workers.queue.put_nowait(job.job_id)
+        self.fit()
 
-        # Start multiple worker tasks for parallel processing
-        from src.config import settings
-        self.max_parallel = settings.max_parallel_ingestion
-        for i in range(self.max_parallel):
-            self._workers.append(asyncio.create_task(self._worker_loop(vector_store, metadata_store)))
+    def fit(self):
+        """Read as many files side by side as the settings say now."""
+        if self._workers:
+            self._workers.fit(settings.max_parallel_ingestion)
 
     async def stop_worker(self):
         """Cancel indexing tasks and reap any active extraction subprocess."""
-        for task in self._workers:
-            task.cancel()
-        await asyncio.gather(*self._workers, return_exceptions=True)
-        self._workers.clear()
-        self._worker_running = False
+        if self._workers:
+            await self._workers.stop()
+            self._workers = None
 
-    async def _worker_loop(self, vector_store, metadata_store):
+    async def _work(self, job_id, vector_store, metadata_store):
         import traceback
-        while True:
-            job_id = await self._queue.get()
-            job = self._jobs.get(job_id)
-            if not job or job.taken:
-                self._queue.task_done()
-                continue
+        from src.retrieval import index_model
+        await index_model.until_ready()
+        job = self._jobs.get(job_id)
+        if job and not job.taken:
             job.taken, stopped = True, False
             try:
-                from src.retrieval import index_model
-                await index_model.until_ready()
-                await self._process_job(job, vector_store, metadata_store)
+                with index_model.used_by("files"):
+                    await self._process_job(job, vector_store, metadata_store)
             except asyncio.CancelledError:
                 stopped = True  # its upload stays open, and is called interrupted at the next start
                 self.fail_job(job_id, "Ingestion interrupted by application shutdown")
@@ -268,7 +257,6 @@ class IngestQueue:
                         await self._note(metadata_store, "fail_upload", job, job.problem["why"], job.problem["fix"])
                     else:
                         await self._note(metadata_store, "close_upload", job)
-                self._queue.task_done()
                 # Worker failures must not leak uploaded source files.
                 if job.file_path and job.step in (IngestStep.COMPLETE, IngestStep.FAILED):
                     try:
@@ -296,11 +284,11 @@ class IngestQueue:
             return {"why": f"{ALREADY}in the dataset {elsewhere.name}, as {existing.filename}.",
                     "fix": "Everyone who can read this dataset can use it there."}
         if existing.dataset_id != job.dataset_id:
-            return {"why": f"{ALREADY}in Sauron, as {existing.filename}, but in no dataset.",
+            return {"why": f"{ALREADY}in {brand}, as {existing.filename}, but in no dataset.",
                     "fix": "Ask an administrator to move it to this dataset."}
         return {"why": "This is the same file as the one that is here." if existing.doc_id == job.doc_id
                 else f"{ALREADY}here, as {existing.filename}.",
-                "fix": 'To have Sauron read that one once more, choose "Read again" for it.'}
+                "fix": f'To have {brand} read that one once more, choose "Read again" for it.'}
 
     @staticmethod
     def _explain(job, error) -> dict:
@@ -572,7 +560,7 @@ class IngestQueue:
             content_hash, job.reader_groups, job.acl_groups)
         if existing:
             self.fail_job(job.job_id, f"Duplicate: identical content already ingested as '{existing.filename}' (doc_id: {existing.doc_id[:8]}...). "
-                                      'To have Sauron read that file once more, choose "Read again" for it on the Documents page.')
+                                      f'To have {brand} read that file once more, choose "Read again" for it on the Documents page.')
             job.problem = await self._already_there(job, existing, metadata_store)
             try:
                 file_path.unlink(missing_ok=True)

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}{{ widget.name if widget else "New widget" }} - Sauron{% endblock %}
+{% macro wrong(field) %}{% if problem and problem.field == field %}<p class="status-err" id="{{ field }}-problem">{{ problem }}</p>{% endif %}{% endmacro %}
+{% macro marks(field) %}{% if problem and problem.field == field %} aria-invalid="true" aria-describedby="{{ field }}-problem"{% endif %}{% endmacro %}
+{% macro radio(name, value, title) %}<label class="tick"><input type="radio" name="{{ name }}" value="{{ value }}"{% if w[name] == value %} checked{% endif %}><span>{{ title }}{% if caller %}<small>{{ caller() }}</small>{% endif %}</span></label>{% endmacro %}
+{% macro number(name, text) %}<label><input type="number" id="{{ name }}" name="{{ name }}" value="{{ w[name] }}" min="1" max="{{ largest[name] }}" required{{ marks(name) }}> <span>{{ text }}</span></label>{{ wrong(name) }}{% endmacro %}
+{% block content %}
+{% set at = api ~ "/" ~ widget.id if widget else api %}
+<a class="back" href="{{ page }}">All widgets</a>
+<div class="head"><div><h1>{{ widget.name if widget else "New widget" }} {% if widget %}{{ ui.badge(widget.on) }}{% endif %}</h1>
+  <p>{% if widget and widget.on %}<a href="/admin/questions?from=widget">{{ asked }} question{{ "" if asked == 1 else "s" }}</a> in the last 7 days.{% else %}Nobody can use it while it is off.{% endif %}</p></div>
+  <div class="end"><button type="button" class="btn show-it" data-opens="preview" hidden>Preview</button>
+  {% if widget and widget.on %}<form method="post" action="{{ at }}/off"><button type="submit" class="btn" id="off">Switch off</button></form>{% else %}<button type="submit" class="btn" form="widget" name="switch" value="on">Switch on</button>{% endif %}</div></div>
+{% if done %}<p class="note plain gap-after" role="status">{{ done }}</p>{% endif %}
+{% if problem %}<p class="note bad gap-after" role="alert"><strong>{% if still_off %}Your changes are saved, but the widget is still off.{% else %}Nothing was saved yet.{% endif %}</strong>{{ problem }}{% if problem.field == "address" %} <a href="{{ page }}#address">Enter the address</a>{% endif %}</p>{% endif %}
+{% if widget %}<section class="part"><h2>Add it to a site</h2>
+{% if address %}
+{# What to paste. The title is text in an attribute there, and all of it is text here. #}
+{% set site %}<script src="{{ address }}/chat.js" data-widget="{{ widget.slug }}" async></script>{% endset %}
+{% set frame %}<iframe src="{{ address }}/{{ widget.slug }}" title="{{ widget.title }}" width="400" height="640"></iframe>{% endset %}
+{% set codes = [("site", "Website", site), ("frame", "SharePoint", frame)] %}
+<div class="tabs" id="code-tabs" hidden>{% for id, name, _ in codes %}<button type="button" data-code="{{ id }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ name }}</button>{% endfor %}</div>
+{% for id, _, text in codes %}<div class="for-code" id="code-{{ id }}"><div class="code"><pre><code>{{ text|forceescape }}</code></pre><button type="button" class="btn small" data-copy="{{ text|forceescape }}">Copy</button></div>
+  <p class="muted">{% if id == "site" %}Paste it once, before <code>&lt;/body&gt;</code>. It adds the chat button. Changes that you save here show up without pasting it again.{% else %}Add an Embed web part to the page and paste this. An administrator of the site has to allow Sauron's address there first. The chat then stands in the page, without a button.{% endif %}</p></div>{% endfor %}
+{% else %}<p class="note">Enter the address for widgets first. The code to paste contains it. <a href="{{ page }}#address">Enter the address</a></p>{% endif %}</section>{% endif %}
+<form id="widget" method="post" action="{{ at }}" autocomplete="off">
+<section class="part"><h2>Access</h2>
+  <div class="set"><b>Who can use it</b><p class="help" data-for="who=signed">People get answers only from documents that their groups may see, as everywhere in Sauron.</p><p class="help" data-for="who=anyone">Nobody has to sign in. Only datasets that are open to everyone can be searched.</p>
+    <div class="pick" id="who">{% call radio("who", "signed", "People who sign in") %}{% if services %}With {{ services|join(" or ") }}, as set under Single sign-on{% else %}Nobody can sign in yet. Set up <a href="/admin/settings/sign-on">Single sign-on</a> first{% endif %}{% endcall %}{{ radio("who", "anyone", "Anyone, without signing in") }}{{ wrong("who") }}</div></div>
+  <div class="set"><b>Datasets</b><p class="help">The widget searches only these.<span data-for="who=anyone"> To open another one, use the page of the dataset under <a href="/admin/datasets">Datasets</a>.</span></p>
+    <div class="pick" id="datasets">{% for d in datasets %}<label class="tick"><input type="checkbox" name="datasets" value="{{ d.id }}"{% if d.id in chosen %} checked{% endif %}{% if not d.open %} data-closed{% endif %}><span>{{ d.name }}<small>{{ d.files }} file{{ "" if d.files == 1 else "s" }}{% if not d.on %}, switched off{% endif %}<span data-for="who=anyone">, {{ "open to everyone" if d.open else "not open without sign-in" }}</span></small></span></label>{% endfor %}
+      {% if not datasets %}<p class="fine">There are no datasets yet. Add one under <a href="/admin/datasets">Datasets</a>.</p>{% elif not chosen %}<p class="fine" id="none-chosen">Choose at least one before you switch the widget on.</p>{% endif %}{{ wrong("datasets") }}</div></div>
+  <div class="set" data-for="who=anyone"><b>From where</b><p class="help">The code on a website is public, so others can open the chat directly too. Networks are checked by Sauron itself.</p>
+    <div class="pick" id="from_where">{{ radio("from_where", "listed", "Only from these networks") }}<div class="under" data-for="from_where=listed"><textarea id="networks" name="networks" rows="2" aria-label="Networks" placeholder="10.20.0.0/16" spellcheck="false"{{ marks("networks") }}>{{ w.networks }}</textarea><p class="fine">IP addresses or networks, one per line. “Check” on the page with <a href="{{ page }}#address">all widgets</a> shows which address Sauron sees.</p>{{ wrong("networks") }}</div>
+      {{ radio("from_where", "anywhere", "From anywhere") }}<div class="under" data-for="from_where=anywhere"><p class="note">Anyone online can then ask questions and read the answers. Use it only for documents that you would also publish.</p></div></div></div>
+  <div class="set"><label for="sites">Sites that may show it</label><p class="help">One address per line. Browsers refuse to show the chat on other sites.</p><div><textarea id="sites" name="sites" rows="3" placeholder="https://portal.example.org" spellcheck="false"{{ marks("sites") }}>{{ w.sites }}</textarea>{{ wrong("sites") }}</div></div>
+  <div class="set"><b>Limits</b><p class="help">They keep the model free for everyone else. Further questions wait in line.</p><div class="numbers">{{ number("per_person", "questions per person and hour") }}{{ number("per_day", "questions per day in all") }}{{ number("at_once", "answered at the same time") }}</div></div>
+</section>
+<section class="part"><h2>Text</h2>
+  <div class="set"><label for="name">Name</label><p class="help">Only shown in the control panel.</p><div><input type="text" id="name" name="name" value="{{ w.name }}" maxlength="100" required{{ marks("name") }}>{{ wrong("name") }}</div></div>
+  <div class="set"><label for="title">Title</label><div><input type="text" id="title" name="title" value="{{ w.title }}" maxlength="100" required{{ marks("title") }}>{{ wrong("title") }}</div></div>
+  <div class="set"><label for="greeting">Greeting</label><div><textarea id="greeting" name="greeting" rows="4" maxlength="1000"{{ marks("greeting") }}>{{ w.greeting }}</textarea>{{ wrong("greeting") }}</div></div>
+  <div class="set"><label for="questions">Suggested questions</label><p class="help">Up to three, one per line.</p><div><textarea id="questions" name="questions" rows="3"{{ marks("questions") }}>{{ w.questions }}</textarea>{{ wrong("questions") }}</div></div>
+</section>
+<section class="part"><h2>Look</h2>
+  <div class="set"><label for="color">Color</label><p class="help">Text on it turns black or white, whichever is easier to read.</p><div><div class="swatch"><input type="text" id="color" name="color" value="{{ w.color }}" pattern="#[0-9a-fA-F]{6}" maxlength="7" spellcheck="false"{{ marks("color") }}></div>{{ wrong("color") }}</div></div>
+  <div class="set"><b>Button</b><div class="pick">{{ radio("picture", "bubble", "Speech bubble") }}{{ radio("picture", "eye", "Your picture" if brand.picture else "Eye of Sauron" if brand.own else "The eye") }}</div></div>
+  <div class="set"><b>Corner</b><div class="pick">{{ radio("corner", "right", "Bottom right") }}{{ radio("corner", "left", "Bottom left") }}</div></div>
+  <div class="set"><label for="theme">Light or dark</label><select id="theme" name="theme">{% for value, text in (("device", "As the visitor's device is set"), ("light", "Always light"), ("dark", "Always dark")) %}<option value="{{ value }}"{% if w.theme == value %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></div>
+</section>
+</form>
+<div class="savebar"><button type="submit" form="widget" class="btn main">{{ "Save changes" if widget else "Add widget" }}</button>
+{% if widget %}<form method="post" action="{{ at }}/delete"><button type="submit" class="btn quiet bad" data-sure="Delete “{{ widget.name }}”? Websites with its code then show no chat. It can't be undone." data-yes="Delete">Delete widget</button></form>{% endif %}</div>
+{% endblock %}
+{% block beside %}<aside class="details show" id="preview" aria-label="Preview" data-dark="{{ text_colors[0] }}" data-light="{{ text_colors[1] }}" hidden><header><h2>Preview</h2><button type="button" class="square" data-opens="preview" aria-label="Close the preview">{{ ui.icon("shut") }}</button></header>
+<iframe class="chat-frame" title="Preview of the chat" data-src="{{ page }}/preview"></iframe><div class="launch" aria-hidden="true">{{ ui.icon("ask") }}<span hidden>{{ ui.eye(42) }}</span></div></aside><script src="/admin/static/widgets.js" defer></script>{% endblock %}

@@ -8,7 +8,9 @@ from fastapi.responses import HTMLResponse
 
 from src.admin import my_documents_routes
 from src.datasets import service
-from src.datasets.service import DatasetError, Outdated, clean_groups, version
+from src.datasets.everyone import OPEN, is_open, without_open
+from src.datasets.service import DatasetError, Outdated, clean_groups, reading_groups, version
+from src.widgets import store as widgets
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -74,7 +76,7 @@ def _chosen(form, present, field="groups") -> list[str]:
 async def _group_options(store, *in_use) -> list[dict]:
     """Every group to offer: Sauron's list, and any other that is in use here."""
     known = {g.name: g.display_name for g in await store.list_acl_groups()}
-    names = set(known).union(*in_use)
+    names = set(known).union(*in_use) - {OPEN}
     return [{"name": n, "label": known.get(n) or n, "known": n in known} for n in sorted(names, key=str.casefold)]
 
 
@@ -103,19 +105,20 @@ async def dataset_page(request: Request, dataset_id: int, done: str = ""):
     return _render(request, "dataset.html", dataset=dataset, documents=docs, version=version(dataset), my_documents=my_documents_routes.shown(),
                    kept=await _admin().kept_originals(docs),
                    tables=await service.tables_of(store, [d.doc_id for d in docs]),
-                   group_options=await _group_options(store, groups, managing), chosen=groups, managing=managing,
+                   group_options=await _group_options(store, groups, managing), chosen=without_open(groups), decided=bool(groups), managing=managing,
                    done=DONE.get(done, ""), **await _effect(store, dataset, groups, managing, dataset.active, False))
 
 
 async def _effect(store, dataset, groups, managing, active, include_own) -> dict:
-    """What the page says about saving these choices."""
+    """What the page says about saving these choices. ``groups`` has the one that everybody has if it will be open."""
     plan = await service.plan_dataset(store, dataset, groups, include_own)
-    known = {g.name for g in await store.list_acl_groups()}
-    return {"effects": service.effects(plan), "own": plan.own, "things": service.things(plan.documents, plan.tables),
+    known = {g.name for g in await store.list_acl_groups()} | {OPEN}
+    using = [w for w in await widgets.all_of(store) if w.who == "anyone" and dataset.id in w.datasets]
+    return {"opened": OPEN in groups, "was_open": is_open(dataset), "files": plan.documents, "using": using, "effects": service.effects(plan), "own": plan.own, "things": service.things(plan.documents, plan.tables),
             "turning": None if active == dataset.active else ("on" if active else "off"),
             "nobody": not groups and bool(dataset.default_acl_groups), "undecided": not groups and not dataset.default_acl_groups,
             "unknown": [g for g in dict.fromkeys([*groups, *managing]) if g not in known],
-            "readers": groups, "managers": [g for g in managing if g not in groups], "both": [g for g in managing if g in groups],
+            "readers": groups, "managers": [g for g in managing if g not in groups and OPEN not in groups], "both": [g for g in managing if g in groups or OPEN in groups],
             "saving_fixes": set(groups) == set(dataset.default_acl_groups or []) and not include_own}
 
 
@@ -131,7 +134,7 @@ async def preview_dataset(request: Request, dataset_id: int):
     store, _, _ = _stores()
     dataset = await _found(store.get_dataset(dataset_id), "Dataset")
     form = await request.form()
-    groups, managing = _chosen(form, dataset.default_acl_groups), _chosen(form, dataset.managing_groups, "managing")
+    groups, managing = reading_groups(dataset, _chosen(form, dataset.default_acl_groups), bool(form.get("open"))), _chosen(form, dataset.managing_groups, "managing")
     return _render(request, "dataset_effect.html", **await _effect(
         store, dataset, groups, managing, bool(form.get("active")), bool(form.get("include_own"))))
 
@@ -144,8 +147,11 @@ async def save_dataset(request: Request, dataset_id: int):
     await _run(service.save_dataset(
         store, vectors, registry, dataset_id, name=form.get("name", ""), description=form.get("description", ""),
         groups=_chosen(form, dataset.default_acl_groups), managing=_chosen(form, dataset.managing_groups, "managing"),
-        active=bool(form.get("active")),
+        active=bool(form.get("active")), open_to_all=bool(form.get("open")),
         include_own=bool(form.get("include_own")), seen=form.get("seen")))
+    if is_open(dataset) != bool(form.get("open")):
+        name = (await store.get_dataset(dataset_id)).name
+        await _admin()._record(request, f'Opened the dataset "{name}" to everyone' if form.get("open") else f'Closed the dataset "{name}" to people without its groups')
     return _go_to(dataset_id, "saved")
 
 

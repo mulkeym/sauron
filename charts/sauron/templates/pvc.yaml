@@ -5,9 +5,14 @@ metadata:
   name: {{ include "sauron.pvcName" . }}
   labels:
     {{- include "sauron.labels" . | nindent 4 }}
-  {{- with .Values.persistence.annotations }}
+  {{- if or .Values.persistence.keep .Values.persistence.annotations }}
   annotations:
+    {{- if .Values.persistence.keep }}
+    helm.sh/resource-policy: keep
+    {{- end }}
+    {{- with .Values.persistence.annotations }}
     {{- toYaml . | nindent 4 }}
+    {{- end }}
   {{- end }}
 spec:
   accessModes:

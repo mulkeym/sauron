@@ -8,6 +8,7 @@ from src.config import settings
 from src.db.metadata import MetadataStore
 from src.retrieval.vector_store import VectorStore
 from src.retrieval.models import ChunkMetadata
+from tests.panel import TOKEN
 
 
 def test_admin_permission_edit_updates_real_retrieval(tmp_path, monkeypatch):
@@ -27,7 +28,7 @@ def test_admin_permission_edit_updates_real_retrieval(tmp_path, monkeypatch):
     app = FastAPI(); app.include_router(routes.router)
     with TestClient(app) as client:
         assert client.put('/admin/api/documents/d', data={'acl_groups': 'engineering'}).status_code == 401
-        client.cookies.set('sauron_session', routes._create_session())
+        client.cookies.set('sauron_session', TOKEN)
         assert client.put('/admin/api/documents/d', data={'acl_groups': 'engineering'}).status_code == 200
         assert len(vectors.search([1., 0., 0.], ['engineering'])) == 1
         assert vectors.search([1., 0., 0.], ['old']) == []

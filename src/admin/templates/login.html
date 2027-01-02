@@ -11,15 +11,25 @@
 </head>
 <body class="message">
 <main>
-  <img src="/admin/static/eye.svg" alt="" width="96" height="96">
+  {{ ui.eye(96) }}
   <h1>SAURON</h1>
-  <p>{{ ui.full_name() }}</p>
-  <form method="post" action="/admin/login">
-    {% if error %}<div class="note bad" role="alert">{{ error }}</div>{% endif %}
+  {% if ui.full_name() %}<p>{{ ui.full_name() }}</p>{% endif %}
+  {% if out %}<div class="note plain" role="status">You are signed out of Sauron. With your company account, you may still be signed in elsewhere, so close the browser on a shared computer.</div>{% endif %}
+  {% if services %}
+  <div class="ways">{% for service in services %}<a class="btn{% if loop.first %} main{% endif %}" href="/admin/sign-in/{{ service.id }}?next={{ next|urlencode }}">Sign in with {{ service.name }}</a>{% endfor %}</div>
+  {% if emergency %}<p class="under"><a href="/admin/emergency?next={{ next|urlencode }}">Use the emergency account</a></p>{% endif %}
+  {% elif password and emergency %}
+  <form method="post" action="/admin/emergency">
+    {% if error %}<div class="note bad" role="alert">{% if wrong %}Wrong user name or password.{% if wait %} The next try counts in {{ wait }}.{% endif %}{% else %}There were too many wrong passwords. Try again in {{ wait }}.{% endif %}</div>{% endif %}
+    <input type="hidden" name="next" value="{{ next }}">
     <div class="f"><label for="username">User name</label><input type="text" id="username" name="username" autocomplete="username" autofocus required></div>
     <div class="f"><label for="password">Password</label><input type="password" id="password" name="password" autocomplete="current-password" required></div>
     <button type="submit" class="btn main">Sign in</button>
   </form>
+  {% else %}
+  <div class="note"><strong>Nobody can sign in at the moment</strong>No sign-in service is switched on, and the emergency account is off. This command on the server brings the account back: <code>python -m src.auth.emergency on</code></div>
+  {% endif %}
+  {% if my_documents_front() %}<div class="instead"><p>Looking after the files that Sauron answers from?</p><a class="btn" href="{{ my_documents_front() }}">Open My documents</a></div>{% endif %}
 </main>
 </body>
 </html>

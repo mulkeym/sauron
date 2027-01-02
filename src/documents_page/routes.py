@@ -10,19 +10,22 @@ import asyncio
 import html
 import time
 from pathlib import Path
-from string import Template
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from src import branding
+from src.branding import brand, branded
 from src.api.routes_ingest import get_metadata_store, get_schema_registry, get_vector_store
 from src.api.routes_sources import OriginalFileResponse
 from src.auth.http import same_origin
 from src.config import settings
 from src.datasets import removal
 from src.datasets.access import managed, manages, sees
-from src.documents_page import links, pieces, view
+from src.datasets.everyone import is_open, without_open
+from src.documents_page import links, pieces, sign_in_routes, view
+from src.documents_page.sign_in_routes import COOKIE, message as _message
 from src.figures.service import image_bytes, reference
 from src.ingestion.queue import Busy, ingest_queue
 from src.ingestion.reading import TYPES as READABLE, explain
@@ -30,7 +33,6 @@ from src.ingestion.uploads import TooLarge, chunks_of, file_of_form, save_stream
 from src.sources.service import presentation
 from src.sources.storage import CHUNK_SIZE, OriginalStore
 
-COOKIE = "sauron_my_documents"
 STATIC = Path(__file__).parent / "static"
 # The eye is the control panel's own file, so that both always show the same.
 ICONS = {"eye.svg": "image/svg+xml", "eye.png": "image/png"}
@@ -38,7 +40,7 @@ FILES = {"page.css": "text/css", "page.js": "text/javascript", "theme.js": "text
 TYPES = (".pdf .docx .pptx .xlsx .xlsm .xls .csv .tsv .vsdx .emf .txt .md .conf .cfg .ini .yaml .yml .json .xml .log .sh .bat .ps1 "
          ".py .html .htm").split()
 SHOTS = 4
-NO_SESSION = "Your session here has ended, or hasn't begun. Write my documents to Sauron in Open WebUI to get a new link."
+NO_SESSION = "Your session here has ended, or hasn't begun. Open the page again, or write my documents to Sauron in Open WebUI to get a new link."
 GONE = "This isn't here any more, or you no longer manage it."
 
 # Names are compared and an upload is noted in one go, so that two of one name can't slip in together.
@@ -59,9 +61,9 @@ def _own(request: Request) -> bool:
 
 
 async def _person(request: Request) -> links.Person:
-    person = await links.person(get_metadata_store(), request.cookies.get(COOKIE, ""))
+    person = await sign_in_routes.person(request)
     if person is None:
-        raise HTTPException(401, NO_SESSION)
+        raise HTTPException(401, branded(NO_SESSION))
     return person
 
 
@@ -70,21 +72,16 @@ router = APIRouter(prefix=links.PATH, include_in_schema=False, dependencies=[Dep
 
 # Opening the page
 
-def _message(title: str, text: str, status: int = 200, button: str = "") -> HTMLResponse:
-    page = Template((STATIC / "message.html").read_text())
-    return HTMLResponse(page.substitute(base=urlsplit(links.address()).path, title=title, text=text, button=button), status)
-
-
 def _used_link():
     return _message("This link has been used or is too old", "Each link works once, within 10 minutes. Write <b>my documents</b> "
-                    "to Sauron in Open WebUI to get a new one.", 410)
+                    f"to {brand} in Open WebUI to get a new one.", 410)
 
 
 def _wrong_address(origin: str):
     """Mostly a proxy that turns http into https, while Sauron's address still says http."""
     at = f"at <b>{html.escape(origin[:200])}</b>" if "://" in origin else "from somewhere else"
-    return _message("Sauron's address isn't right", f"This page was opened {at}, but Sauron's address is set to "
-                    f"<b>{html.escape(settings.figure_public_base_url)}</b>. An administrator can correct it in Sauron, under "
+    return _message(f"{brand}'s address isn't right", f"This page was opened {at}, but {brand}'s address is set to "
+                    f"<b>{html.escape(settings.figure_public_base_url)}</b>. An administrator can correct it in {brand}, under "
                     "<b>Settings → My documents</b>. Your link still works after that.", 403)
 
 
@@ -92,7 +89,7 @@ def _wrong_address(origin: str):
 async def look_at_link(token: str):
     if not await links.exists(get_metadata_store(), token):
         return _used_link()
-    return _message("My documents", "Look after the files that Sauron answers from. This opens the page in this browser for one hour.",
+    return _message("My documents", f"Look after the files that {brand} answers from. This opens the page in this browser for one hour.",
                     button='<form method="post"><button class="btn main" autofocus>Continue</button></form>')
 
 
@@ -103,10 +100,8 @@ async def open_page(token: str, request: Request):
     session = await links.redeem(get_metadata_store(), token)
     if session is None:
         return _used_link()
-    site = urlsplit(links.address())
     response = RedirectResponse(links.address() + "/", 303)
-    response.set_cookie(COOKIE, session, max_age=links.SESSION_SECONDS, path=site.path, secure=site.scheme == "https",
-                        httponly=True, samesite="strict")
+    sign_in_routes.keep(response, COOKIE, session, links.SESSION_SECONDS, samesite="strict")
     return response
 
 
@@ -117,10 +112,9 @@ async def without_slash():
 
 @router.get("/")
 async def page(request: Request):
-    if await links.person(get_metadata_store(), request.cookies.get(COOKIE, "")) is None:
-        return _message("Open this page from Open WebUI", "Write <b>my documents</b> to Sauron there. It answers with a link that "
-                        "opens this page for an hour.", 401)
-    return FileResponse(STATIC / "page.html", media_type="text/html")
+    if await sign_in_routes.person(request) is None:
+        return await sign_in_routes.nobody(request)
+    return HTMLResponse(branding.dressed((STATIC / "page.html").read_text()))
 
 
 def file_of(name: str) -> Path:
@@ -128,7 +122,9 @@ def file_of(name: str) -> Path:
 
 
 @router.get("/static/{name}")
-async def static(name: str):
+async def static(name: str, v: str = ""):
+    if name == "brand.png":
+        return branding.answer(v)
     if name not in FILES:
         raise HTTPException(404)
     return FileResponse(file_of(name), media_type=FILES[name])
@@ -173,9 +169,9 @@ async def _row(row_id: str, dataset, person) -> dict:
 async def me(person=Depends(_person)):
     found = await managed(get_metadata_store(), person.groups)
     rows = await _rows(found.datasets, person)
-    return {"name": person.username, "seconds": person.expires_at - int(time.time()), "reader_missing": found.reader_missing,
+    return {"name": person.username, "service": person.service, "seconds": person.expires_at - int(time.time()), "reader_missing": found.reader_missing,
             "types": TYPES, "readable": READABLE, "max_mb": _limit_mb(),
-            "datasets": [{"id": d.id, "name": d.name, "readers": list(d.default_acl_groups or []), "files": len(rows[d.id]),
+            "datasets": [{"id": d.id, "name": d.name, "readers": without_open(d.default_acl_groups), "open": is_open(d), "files": len(rows[d.id]),
                           "attention": sum(r["state"] in ("attention", "failed", "interrupted") for r in rows[d.id])}
                          for d in found.datasets]}
 
@@ -222,7 +218,7 @@ async def original(doc_id: str, person=Depends(_person)):
     try:
         stream, size = await asyncio.to_thread(OriginalStore().open_verified, doc.doc_id, doc.content_hash)
     except (OSError, ValueError, TypeError):
-        raise HTTPException(404, "Sauron doesn't have the original of this file.") from None
+        raise HTTPException(404, f"{brand} doesn't have the original of this file.") from None
     _, mime, disposition = presentation(doc.filename, b"")  # without its first bytes, nothing opens in the browser
 
     async def chunks():
@@ -358,7 +354,7 @@ async def read_again(doc_id: str, person=Depends(_person)):
     doc, dataset = await _document(doc_id, person)
     store = get_metadata_store()
     if not await asyncio.to_thread(OriginalStore().kept, doc.doc_id, doc.content_hash):
-        return _refused(409, f"Sauron doesn't have the original of {doc.filename}.", "Replace it with the file you have.")
+        return _refused(409, f"{brand} doesn't have the original of {doc.filename}.", "Replace it with the file you have.")
     await ingest_queue.start_worker(get_vector_store(), store)
     try:
         await ingest_queue.submit(store, action="read again", doc=doc, uploaded_by=person.username)
@@ -376,7 +372,7 @@ async def delete(doc_id: str, person=Depends(_person)):
     try:
         await removal.delete_document(store, get_vector_store(), get_schema_registry(), doc_id, person.username)
     except removal.GraphNotCleaned:
-        return {"note": "Answers no longer use this file, but Sauron's knowledge graph still has some of it. Tell an administrator."}
+        return {"note": f"Answers no longer use this file, but {brand}'s knowledge graph still has some of it. Tell an administrator."}
     return {"note": ""}
 
 
@@ -393,3 +389,6 @@ async def take_back(job_id: str, person=Depends(_person)):
     elif not await ingest_queue.cancel(store, job_id):
         return _refused(409, f"{upload.filename} is being read now.", "Delete it once it is ready.")
     return {"note": ""}
+
+
+router.include_router(sign_in_routes.router)

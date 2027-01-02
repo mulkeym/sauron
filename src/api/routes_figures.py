@@ -4,6 +4,7 @@ from fastapi.responses import Response
 from src.auth.dependencies import require_auth
 from src.auth.models import UserContext
 from src.api.routes_ingest import get_metadata_store, get_vector_store
+from src.datasets.everyone import with_open
 from src.figures.service import image_bytes, search_diagrams
 
 router = APIRouter(prefix="/api/v1", tags=["figures"])
@@ -49,16 +50,19 @@ async def admin_figure_content(doc_id: str, figure_id: str, variant: str = "prev
 
 @admin_router.get("/figures/search")
 async def admin_search(query: str = Query(min_length=1, max_length=5000), top_k: int = Query(5, ge=1, le=20), groups: str = "ALL"):
-    return await search_diagrams(query, [g.strip() for g in groups.split(",") if g.strip()], get_vector_store(), get_metadata_store(), top_k)
+    store = get_metadata_store()
+    return await search_diagrams(query, await with_open(store, [g.strip() for g in groups.split(",") if g.strip()]), get_vector_store(), store, top_k)
 
 
 @admin_router.post("/figure-documents/{doc_id}/backfill")
 async def admin_backfill(doc_id: str, file: UploadFile = File(...)):
     from src.ingestion.uploads import save_upload
     from src.figures.backfill import backfill_figures
+    from src.retrieval import index_model
     path = await save_upload(file)
     try:
-        return await backfill_figures(doc_id, path, get_metadata_store(), get_vector_store())
+        with index_model.file():
+            return await backfill_figures(doc_id, path, get_metadata_store(), get_vector_store())
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
     finally:

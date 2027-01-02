@@ -1,68 +1,74 @@
+from src.branding import brand
 from src.citations import page_label, render_citations
 import asyncio
 import hashlib
 import json
 import logging
-import secrets
 import tempfile
 import time
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, ExitStack
 from pathlib import Path
-from typing import List
+from typing import List, Literal
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request, Form, UploadFile, File, HTTPException, Depends
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
-from src.admin.assets import Marked
+from src.admin import sign_in_routes
+from src.admin.assets import Branded, Marked
 from src.api.routes_ingest import get_metadata_store, get_vector_store, get_schema_registry
 from src.audit.statistics import KINDS, duration
 from src.config import settings
+from src.datasets.everyone import REFUSED, meant, named, without_open
+from src.documents_page import links as documents_links
 from src.ingestion.queue import ingest_queue
 from src.ingestion.uploads import save_upload
+from src.sso import store as sso
+from src.sso.sessions import EMERGENCY
 
 logger = logging.getLogger(__name__)
 
 
 async def _require_admin_api(request: Request):
+    if getattr(request.state, "person", None) is None:  # src/auth/http.py has looked already, if it stands in front
+        request.state.person = await sign_in_routes.person_here(request)
     if request.url.path.startswith("/admin/api/"):
-        if not _is_authenticated(request):
+        if request.state.person is None:
             raise HTTPException(status_code=401, detail="Admin login required")
-        from src.auth.http import same_origin
+        from src.auth.http import from_here
         origin = request.headers.get("origin")
-        if origin and not same_origin(origin, str(request.url)):
+        if origin and not from_here(origin, request):
             raise HTTPException(status_code=403, detail="Admin requests must use the same origin")
 
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(_require_admin_api)])
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+templates.env.filters.update(named=named, typed=without_open)  # groups, as people read and as they type them
 templates.env.add_extension(Marked)
-templates.env.globals["admin_name"] = lambda: settings.admin_username
+templates.env.add_extension(Branded)
+templates.env.globals["brand"] = brand
 templates.env.globals["duration"] = duration
 templates.env.globals["page_label"] = page_label
-
-# Session management — simple signed cookie
-_session_secret = secrets.token_hex(32)
-_active_sessions: set[str] = set()
-
-
-def _create_session() -> str:
-    token = secrets.token_hex(32)
-    _active_sessions.add(token)
-    return token
-
-
-def _is_authenticated(request: Request) -> bool:
-    token = request.cookies.get("sauron_session", "")
-    return token in _active_sessions
+templates.env.globals["my_documents_front"] = documents_links.front
 
 
 def _require_login(request: Request):
     """Check if request is authenticated, redirect to login if not."""
-    if not _is_authenticated(request):
+    if request.state.person is None:
         return RedirectResponse(url="/admin/login", status_code=302)
     return None
+
+
+def _who(request: Request) -> str:
+    """The name to put on record for a change. "admin" stands for the emergency account, whatever its name is."""
+    person = request.state.person
+    return "admin" if person.service_id == EMERGENCY else person.name
+
+
+async def _record(request: Request, what: str) -> None:
+    """Put a change of who may do what into the audit log."""
+    await sso.record(get_metadata_store(), request.state.person.name, what, "change")
 
 
 def _escape_html(s: str) -> str:
@@ -87,6 +93,13 @@ def _is_on(value) -> bool:
 def _names(text: str) -> list[str]:
     """What someone wrote with commas in between."""
     return [name.strip() for name in text.split(",") if name.strip()]
+
+
+def _groups(names: list[str]) -> list[str]:
+    """Names of groups that somebody typed or chose."""
+    if meant(names):
+        raise HTTPException(422, REFUSED)
+    return names
 
 
 def _count(number: int, one: str) -> str:
@@ -127,30 +140,6 @@ async def _play_result(store, question, answer, citations, user_groups, facts, *
     text = render_citations(inline_images(answer, images, url_field="content_url"), citations or [], local_links=True)
     return _part("play_result.html", answer=text, figures=preview_html(images), citations=None if citations is None else cards, warnings=warnings,
                  groups=user_groups, facts=facts, steps=steps, names=STEPS_OF_ANSWERING), images
-
-
-@router.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request):
-    return templates.TemplateResponse(request, "login.html", {"error": ""})
-
-
-@router.post("/login")
-async def login_submit(request: Request, username: str = Form(""), password: str = Form("")):
-    if username == settings.admin_username and password == settings.admin_password:
-        token = _create_session()
-        response = RedirectResponse(url="/admin/", status_code=302)
-        response.set_cookie("sauron_session", token, httponly=True, samesite="lax", max_age=86400)
-        return response
-    return templates.TemplateResponse(request, "login.html", {"error": "Invalid username or password"})
-
-
-@router.get("/logout")
-async def logout(request: Request):
-    token = request.cookies.get("sauron_session", "")
-    _active_sessions.discard(token)
-    response = RedirectResponse(url="/admin/login", status_code=302)
-    response.delete_cookie("sauron_session")
-    return response
 
 
 async def kept_originals(docs) -> set[str]:
@@ -209,7 +198,7 @@ def _connector_form(
 ) -> dict:
     """The fields of a connector as they are stored, and what is wrong with them."""
     return {"name": name.strip(), "base_url": base_url.strip(), "dataset_id": dataset_id, "category": category.strip(),
-            "acl_groups": _names(acl_groups), "crawl_depth": crawl_depth, "url_pattern": url_pattern.strip(), "max_pages": max_pages,
+            "acl_groups": _groups(_names(acl_groups)), "crawl_depth": crawl_depth, "url_pattern": url_pattern.strip(), "max_pages": max_pages,
             "additional_urls": [url.strip() for url in additional_urls.splitlines() if url.strip()],
             "download_file_types": [kind.lstrip(".") for kind in _names(download_file_types)],
             "problem": "" if name.strip() and base_url.strip() else "Enter a name and the first page."}
@@ -294,7 +283,7 @@ async def audit_page(request: Request):
                 continue
     store = get_metadata_store()
     return templates.TemplateResponse(request, "audit.html", {
-        "entries": entries, "active": "audit", "changes": await store.list_activity(),
+        "entries": entries, "active": "audit", "access": await sso.events(store), "kept": settings.access_log_days, "changes": await store.list_activity(),
         "dataset_names": {d.id: d.name for d in await store.list_datasets(active_only=False)}})
 
 async def _recategorize_uncategorized(store):
@@ -341,15 +330,15 @@ async def _category_row(name: str, editing: bool = False) -> HTMLResponse:
 
 
 @router.post("/api/proposals/{proposal_id}/approve")
-async def approve_proposal(proposal_id: int):
+async def approve_proposal(request: Request, proposal_id: int):
     store = get_metadata_store()
-    await store.approve_proposal(proposal_id, approved_by="admin")
+    await store.approve_proposal(proposal_id, approved_by=_who(request))
     return HTMLResponse(_part("decided.html", columns=7, text="Accepted." + _sorted_now(await _recategorize_uncategorized(store))))
 
 @router.post("/api/proposals/{proposal_id}/reject")
-async def reject_proposal(proposal_id: int):
+async def reject_proposal(request: Request, proposal_id: int):
     store = get_metadata_store()
-    await store.reject_proposal(proposal_id, rejected_by="admin")
+    await store.reject_proposal(proposal_id, rejected_by=_who(request))
     return HTMLResponse(_part("decided.html", columns=7, text="Rejected."))
 
 @router.post("/api/categories/add")
@@ -366,7 +355,7 @@ async def add_category(
     store = get_metadata_store()
     if await store.get_category(name):
         return HTMLResponse(_said(f"There is already a category called {name}.", False))
-    await store.add_category(name=name, description=description.strip(), acl_groups=_names(acl_groups), routing_keywords=_names(routing_keywords), grs_number=grs_number.strip())
+    await store.add_category(name=name, description=description.strip(), acl_groups=_groups(_names(acl_groups)), routing_keywords=_names(routing_keywords), grs_number=grs_number.strip())
     said = f"{name} was added." + _sorted_now(await _recategorize_uncategorized(store))
     return HTMLResponse(_said(said) + _part("categories_list.html", categories=await store.list_categories(), swapped=True))
 
@@ -393,7 +382,7 @@ async def update_category(
     from src.db.models import Category
     async with get_metadata_store().session_factory() as session:
         await session.execute(update(Category).where(Category.name == name).values(
-            description=description.strip(), grs_number=grs_number.strip(), acl_groups=_names(acl_groups), routing_keywords=_names(routing_keywords)))
+            description=description.strip(), grs_number=grs_number.strip(), acl_groups=_groups(_names(acl_groups)), routing_keywords=_names(routing_keywords)))
         await session.commit()
     return await _category_row(name)
 
@@ -455,19 +444,19 @@ async def delete_hint_impl(hint_id):
 
 
 @router.post("/api/hints")
-async def create_hint_route(body: dict):
+async def create_hint_route(request: Request, body: dict):
     hid = await create_hint_impl(
         scope_type=body["scope_type"], scope_value=body["scope_value"],
         hint_type=body["hint_type"], target_column=body.get("target_column"),
         payload=body.get("payload") or {}, provenance=body.get("provenance", "curated"),
-        confidence=body.get("confidence", 1.0), created_by=body.get("created_by", "admin"))
+        confidence=body.get("confidence", 1.0), created_by=body.get("created_by") or _who(request))
     return {"id": hid}
 
 
 @router.post("/api/hints/bulk")
-async def bulk_import_hints_route(body: dict):
+async def bulk_import_hints_route(request: Request, body: dict):
     return {"imported": await bulk_import_hints_impl(body.get("hints", []),
-                                                     created_by=body.get("created_by", "admin"))}
+                                                     created_by=body.get("created_by") or _who(request))}
 
 
 @router.get("/api/hints")
@@ -531,7 +520,7 @@ async def delete_hint_route(hint_id: int):
 
 
 @router.post("/api/documents/read-again")
-async def read_documents_again(doc_ids: list[str] = Form([])):
+async def read_documents_again(request: Request, doc_ids: list[str] = Form([])):
     """Queue documents to be read from their kept originals. They stay the same documents."""
     chosen = set(doc_ids)
     docs = [d for d in await get_metadata_store().list_documents() if d.doc_id in chosen]
@@ -541,7 +530,7 @@ async def read_documents_again(doc_ids: list[str] = Form([])):
         await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
     for doc in ready:
         if not ingest_queue.changing(doc.doc_id):
-            await ingest_queue.submit(get_metadata_store(), action="read again", doc=doc, uploaded_by="admin")
+            await ingest_queue.submit(get_metadata_store(), action="read again", doc=doc, uploaded_by=_who(request))
     return HTMLResponse(_part("read_again.html", ready=ready, missing=[d.filename for d in docs if d.doc_id not in kept]))
 
 
@@ -571,7 +560,7 @@ async def document_row(request: Request, doc_id: str):
 async def update_document(request: Request, doc_id: str, category: str = Form(""), acl_groups: str = Form(""),
                           seen: str | None = Form(None)):
     from src.datasets.service import Outdated, set_document
-    groups = [g.strip() for g in acl_groups.split(",") if g.strip()]
+    groups = _groups(_names(acl_groups))
     try:
         await set_document(get_metadata_store(), get_vector_store(), get_schema_registry(), doc_id,
                            groups=groups, category=category or "uncategorized", seen=seen)
@@ -586,12 +575,12 @@ async def update_document(request: Request, doc_id: str, category: str = Form(""
 
 
 @router.delete("/api/documents/{doc_id}")
-async def delete_document(doc_id: str):
+async def delete_document(request: Request, doc_id: str):
     from src.datasets import removal
     # Do not return success while a background cleanup may still fail silently.
     # The next insertion also reconciles stale IDs if this request is interrupted.
     try:
-        await removal.delete_document(get_metadata_store(), get_vector_store(), get_schema_registry(), doc_id, "admin")
+        await removal.delete_document(get_metadata_store(), get_vector_store(), get_schema_registry(), doc_id, _who(request))
     except removal.GraphNotCleaned as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     return HTMLResponse("")
@@ -670,7 +659,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
     user_groups = await store.resolve_play_user_groups(play_user)
 
     # Look up doc_ids for the selected dataset, filtered by user's ACL groups
-    allowed_doc_ids = None
+    allowed_doc_ids, dataset_ids = None, [app_id] if app_id else None
     if app_id:
         docs = await store.list_documents(user_groups)
         allowed_doc_ids = [d.doc_id for d in docs if d.dataset_id == app_id]
@@ -685,6 +674,8 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
     async def run_query():
         from src.generation.llm_client import llm_session
+        from src.retrieval import index_model
+        from src.retrieval.services import NotAvailable
         from src.audit import answers
         from src.audit.activity import query_activity_span
         recording = AsyncExitStack()
@@ -693,9 +684,10 @@ async def playground_start(request: Request, question: str = Form(""), play_user
             username=play_user, user_groups=user_groups,
             query_text=question,
         ))
-        _session_cm = llm_session(session_id=_llm_sid, agent_id=_llm_aid)
-        _session_cm.__enter__()
+        _session_cm = ExitStack()
+        _session_cm.enter_context(llm_session(session_id=_llm_sid, agent_id=_llm_aid))
         try:
+            _session_cm.enter_context(index_model.question())
             asked = time.time()
 
             # Check query cache first (unless skip_cache is set) — shared decision
@@ -705,7 +697,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
             _skip_cache = skip_cache == "true"
             _playground_jobs[query_id]["step"] = "cache_check"
             from src.retrieval.query_cache import judged_cache_lookup, cache_store
-            _decision = await judged_cache_lookup(question, user_groups, skip_cache=_skip_cache, metadata_store=store, dataset_id=app_id, allowed_doc_ids=allowed_doc_ids, mode=mode, answer_profile=answer_profile)
+            _decision = await judged_cache_lookup(question, user_groups, skip_cache=_skip_cache, metadata_store=store, dataset_ids=dataset_ids, allowed_doc_ids=allowed_doc_ids, mode=mode, answer_profile=answer_profile)
             query_vector = _decision.query_vector
             cached = _decision.cached
             cache_time = _decision.cache_time
@@ -760,7 +752,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                 start_time = time.time()
                 from src.retrieval.query_scope import resolve_query_scope
                 from src.agent.synthesizer import edition_clarification
-                scope = await resolve_query_scope(user_groups, store, dataset_id=app_id,
+                scope = await resolve_query_scope(user_groups, store, dataset_ids=dataset_ids,
                     allowed_doc_ids=allowed_doc_ids, mode=mode, answer_profile=answer_profile, question=question)
                 clarification = edition_clarification({'answer_profile':answer_profile,
                     'revision_missing_details':scope.missing_details, 'warnings':scope.warnings})
@@ -768,7 +760,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                     result = {'context':clarification['answer']}
                 else:
                     result = await query_graph(question, mode="hybrid", user_groups=user_groups,
-                        dataset_id=app_id, allowed_doc_ids=list(scope.doc_ids))
+                        dataset_ids=dataset_ids, allowed_doc_ids=list(scope.doc_ids))
                     if scope.warnings:
                         result['context'] = result.get('context','') + '\n\n' + '\n'.join(scope.warnings)
                 elapsed = round(time.time() - start_time, 1)
@@ -804,7 +796,7 @@ async def playground_start(request: Request, question: str = Form(""), play_user
                 needs_reretrieval=False, answer="", citations=[], warnings=[],
                 skip_graph=(mode == "vector_only"),
                 answer_profile=answer_profile,
-                dataset_id=app_id or 0,
+                dataset_ids=dataset_ids,
                 **({"allowed_doc_ids": allowed_doc_ids} if allowed_doc_ids is not None else {}),
             )
             # Live classify sub-step reporter -> records onto the job dict, which
@@ -1002,13 +994,13 @@ async def playground_start(request: Request, question: str = Form(""), play_user
 
         except Exception as e:
             import traceback
-            _playground_jobs[query_id] = {"step": "error", "result_html": "", "error": f"{e}\n{traceback.format_exc()}"}
+            _playground_jobs[query_id] = {"step": "error", "result_html": "", "error": str(e) if isinstance(e, NotAvailable) else f"{e}\n{traceback.format_exc()}"}
             span.failed(e)
         except asyncio.CancelledError:  # Only the overall deadline ends it early.
             span.failed(TimeoutError(f"Stopped after {settings.answer_time_limit} seconds"))
             raise
         finally:
-            _session_cm.__exit__(None, None, None)
+            _session_cm.close()
             await recording.aclose()
 
     asyncio.create_task(_run_playground_with_deadline(query_id, run_query(), settings.answer_time_limit))
@@ -1108,13 +1100,15 @@ async def playground_query(question: str = Form(""), play_user: str = Form("mike
     ) as span:
         try:
             from src.agent.graph import run_agent_with_trace
-            result, trace = await run_agent_with_trace(
-                question=question,
-                user_groups=user_groups,
-                vector_store=get_vector_store(),
-                schema_registry=get_schema_registry(),
-                metadata_store=get_metadata_store(),
-            )
+            from src.retrieval import index_model
+            with index_model.question():
+                result, trace = await run_agent_with_trace(
+                    question=question,
+                    user_groups=user_groups,
+                    vector_store=get_vector_store(),
+                    schema_registry=get_schema_registry(),
+                    metadata_store=get_metadata_store(),
+                )
             span.strategy = trace.query_type or result.query_type or ""
 
             shown, _ = await _play_result(store, question, result.answer, result.citations, user_groups, [
@@ -1131,6 +1125,7 @@ async def playground_query(question: str = Form(""), play_user: str = Form("mike
 
 @router.post("/api/documents/upload")
 async def bulk_upload(
+    request: Request,
     files: List[UploadFile] = File(...),
     acl_groups: str = Form(""),
     category: str = Form(""),
@@ -1138,7 +1133,7 @@ async def bulk_upload(
     auto_categorize: str = Form(""),
     build_graph: str = Form(""),
 ):
-    groups = _names(acl_groups)
+    groups = _groups(_names(acl_groups))
     do_auto_cat = auto_categorize == "true"
     do_build_graph = build_graph == "true"
 
@@ -1156,7 +1151,7 @@ async def bulk_upload(
         tmp_path = await save_upload(file)
         await ingest_queue.submit(
             get_metadata_store(), filename=file.filename, file_path=str(tmp_path), size=tmp_path.stat().st_size,
-            acl_groups=groups, uploaded_by="admin",
+            acl_groups=groups, uploaded_by=_who(request),
             category=category, dataset_id=dataset_id,
             auto_categorize=do_auto_cat, build_graph=do_build_graph, inherited_groups=inherited,
         )
@@ -1197,6 +1192,19 @@ async def queue_status():
     return HTMLResponse(_part("queue_status.html", **_queue_context()))
 
 
+async def _lacking_in_graph(docs) -> list[tuple]:
+    """Documents that the graph lacks, or parts of them, and what is missing. Without those that are being worked on."""
+    from src.ingestion.queue import TERMINAL
+    from src.knowledge.graph_rag import incomplete_documents
+    try:
+        found = await incomplete_documents()
+    except Exception as error:
+        logger.warning("What the knowledge graph lacks can't be read: %s", error)
+        raise HTTPException(status_code=503, detail="Which documents are incomplete can't be checked right now. Try again in a minute.")
+    busy = {job.doc_id for job in ingest_queue.list_jobs() if job.step not in TERMINAL}
+    return [(doc, found[doc.doc_id]) for doc in docs if doc.doc_id in found and doc.doc_id not in busy]
+
+
 @router.get("/knowledge-graph", response_class=HTMLResponse)
 async def knowledge_graph_page(request: Request):
     redirect = _require_login(request)
@@ -1205,23 +1213,30 @@ async def knowledge_graph_page(request: Request):
     store = get_metadata_store()
     from src.knowledge.graph_rag import load_graph_for_ui
     entities, relationships = await load_graph_for_ui()
+    try:
+        lacking = await _lacking_in_graph(await store.list_documents())
+    except HTTPException:
+        lacking = None
     return templates.TemplateResponse(request, "knowledge_graph.html", {
+        "lacking": lacking,
         "entities": entities, "relationships": relationships, "datasets": await store.list_datasets(),
         "personas": await store.list_personas(active_only=True), "same": await store.list_merge_proposals()})
 
 
 @router.post("/api/knowledge-graph/rebuild")
-async def rebuild_knowledge_graph():
-    """Queue graph-only recovery for the current catalog; source/index data are retained."""
+async def rebuild_knowledge_graph(request: Request, only: Literal["", "incomplete"] = ""):
+    """Queue graph-only recovery for the current catalog, or for what is incomplete; source/index data are retained."""
     if ingest_queue.has_active_jobs():
         raise HTTPException(status_code=409, detail="Wait for current ingestion or graph rebuild jobs to finish")
     docs = await get_metadata_store().list_documents()
+    if only:
+        docs = [doc for doc, _ in await _lacking_in_graph(docs)]
     # Recheck after the database await so simultaneous requests cannot enqueue
     # two batches. Enqueue itself is synchronous and deduplicates active doc IDs.
     if ingest_queue.has_active_jobs():
         raise HTTPException(status_code=409, detail="Ingestion or a graph rebuild has just started")
     await ingest_queue.start_worker(get_vector_store(), get_metadata_store())
-    job_ids = [ingest_queue.enqueue_graph_rebuild(doc) for doc in docs]
+    job_ids = [ingest_queue.enqueue_graph_rebuild(doc, _who(request)) for doc in docs]
     return {"queued": len(job_ids), "job_ids": job_ids}
 
 
@@ -1301,19 +1316,7 @@ async def reject_merge(proposal_id: int):
     return HTMLResponse(_part("decided.html", columns=5, text="Left apart."))
 
 
-# ---- Access control (ACL groups + playground personas) ----
-
-async def _acl_group_html(store, group, *, editing=False) -> str:
-    if not group:
-        return "<tr><td colspan='6'>This group is no longer there. Reload the page.</td></tr>"
-    count = 0 if editing else (await store.document_acl_group_usage()).get(group.name, 0)
-    return _part("acl_group.html", group=group, count=count, editing=editing)
-
-
-async def _acl_groups_html(store) -> str:
-    return _part("acl_groups.html", swapped=True, acl_groups=await store.list_acl_groups(active_only=False),
-                 acl_usage=await store.document_acl_group_usage())
-
+# ---- Playground personas ----
 
 def _persona_html(persona, **editing) -> str:
     if not persona:
@@ -1323,78 +1326,6 @@ def _persona_html(persona, **editing) -> str:
 
 async def _personas_html(store) -> str:
     return _part("personas.html", swapped=True, personas=await store.list_personas(active_only=False))
-
-
-@router.post("/api/acl-groups/add")
-async def acl_group_add(
-    name: str = Form(""),
-    display_name: str = Form(""),
-    description: str = Form(""),
-):
-    store = get_metadata_store()
-    name = name.strip()
-    if not name:
-        return HTMLResponse(_said("The group needs a name.", False))
-    if await store.get_acl_group(name):
-        return HTMLResponse(_said(f'There already is a group "{name}".', False))
-    await store.add_acl_group(
-        name=name,
-        display_name=display_name.strip() or name,
-        description=description.strip(),
-    )
-    return HTMLResponse(_said(f'Group "{name}" created.') + await _acl_groups_html(store))
-
-
-@router.get("/api/acl-groups/{name}/edit")
-async def acl_group_edit_form(name: str):
-    store = get_metadata_store()
-    return HTMLResponse(await _acl_group_html(store, await store.get_acl_group(name), editing=True))
-
-
-@router.get("/api/acl-groups/{name}/row")
-async def acl_group_row(name: str):
-    store = get_metadata_store()
-    return HTMLResponse(await _acl_group_html(store, await store.get_acl_group(name)))
-
-
-@router.post("/api/acl-groups/{name}/update")
-async def acl_group_update(
-    name: str,
-    display_name: str = Form(""),
-    description: str = Form(""),
-):
-    store = get_metadata_store()
-    group = await store.update_acl_group(
-        name,
-        display_name=display_name.strip(),
-        description=description.strip(),
-    )
-    return HTMLResponse(await _acl_group_html(store, group))
-
-
-@router.post("/api/acl-groups/{name}/active")
-async def acl_group_set_active(name: str, active: str = Form("true")):
-    store = get_metadata_store()
-    return HTMLResponse(await _acl_group_html(store, await store.set_acl_group_active(name, _is_on(active))))
-
-
-@router.post("/api/acl-groups/discover")
-async def acl_group_discover():
-    """Register orphan group names found on documents."""
-    store = get_metadata_store()
-    orphans = await store.discover_orphan_acl_groups()
-    if not orphans:
-        return HTMLResponse(_said("All groups of the documents are in the list."))
-    added = []
-    for name in orphans:
-        g = await store.add_acl_group(
-            name=name,
-            display_name=name.replace("_", " ").title(),
-            description="Discovered from document ACLs",
-        )
-        if g:
-            added.append(name)
-    return HTMLResponse(_said(f"Added: {', '.join(added)}.") + await _acl_groups_html(store))
 
 
 # ---- API applications & keys (service credentials) ----
@@ -1481,7 +1412,7 @@ def _chosen_groups(groups, extra_groups: str) -> list[str]:
     """The ticked groups, a list or one text depending on their number, and those that were typed."""
     if isinstance(groups, str):
         groups = [groups] if groups else []
-    return list(dict.fromkeys([*groups, *(g.strip() for g in extra_groups.split(",") if g.strip())]))
+    return _groups(list(dict.fromkeys([*groups, *_names(extra_groups)])))
 
 
 @router.post("/api/personas/add")
@@ -1569,7 +1500,7 @@ async def persona_cover_uncovered(persona: str = Form("alice")):
         if not await store.get_acl_group(g):
             await store.add_acl_group(name=g, display_name=g.replace("_", " ").title(),
                                      description="Added while covering persona gaps")
-    return HTMLResponse(_said(f"{target.name} now has {', '.join(uncovered)} too.") + await _personas_html(store) + await _acl_groups_html(store))
+    return HTMLResponse(_said(f"{target.name} now has {', '.join(uncovered)} too.") + await _personas_html(store))
 
 
 @router.get("/settings")
@@ -1577,7 +1508,7 @@ async def settings_page(request: Request):
     redirect = _require_login(request)
     if redirect:
         return redirect
-    return RedirectResponse(url="/admin/settings/security", status_code=307)
+    return RedirectResponse(url="/admin/settings/sign-on", status_code=307)
 
 
 @router.get("/settings/{section}", response_class=HTMLResponse)
@@ -1585,11 +1516,11 @@ async def settings_section_page(request: Request, section: str):
     redirect = _require_login(request)
     if redirect:
         return redirect
-    if section not in ("security", "models", "retrieval", "system", "maintenance", "answers", "advanced", "profiles", "my-documents"):
+    if section not in ("security", "models", "retrieval", "system", "maintenance", "answers", "advanced", "profiles", "my-documents", "branding", "sign-on", "groups"):
         raise HTTPException(status_code=404)
     ctx = {"settings": settings, "active": section}
     if section == "models":
-        # What was saved, also if it only counts after a restart. The keys stay out of the page.
+        # What was saved, also if Sauron is still changing to it. The keys stay out of the page.
         from src.admin.settings_catalog import SECRET_FIELDS, configured_values
         values = configured_values()
         ctx["settings"] = {name: value for name, value in values.items() if name not in SECRET_FIELDS}
@@ -1597,6 +1528,15 @@ async def settings_section_page(request: Request, section: str):
     if section == "my-documents":
         from src.admin import my_documents_routes
         ctx |= await my_documents_routes.context(get_metadata_store(), saved="saved" in request.query_params)
+    if section == "branding":
+        from src.admin import branding_routes
+        ctx |= branding_routes.context(saved="saved" in request.query_params)
+    if section == "sign-on":
+        from src.admin import sso_routes
+        ctx |= await sso_routes.context(get_metadata_store(), request)
+    if section == "groups":
+        from src.admin import group_routes
+        ctx |= await group_routes.context(get_metadata_store(), request)
     if section == "profiles":
         from src.admin.profile_routes import list_profiles
         ctx["profile_book"] = list_profiles()
@@ -1612,14 +1552,9 @@ async def settings_section_page(request: Request, section: str):
         store = get_metadata_store()
         groups = await store.list_acl_groups(active_only=False)
         personas = await store.list_personas(active_only=False)
-        usage = await store.document_acl_group_usage()
-        orphans = await store.discover_orphan_acl_groups()
         uncovered = await store.uncovered_document_groups()
         ctx.update({
-            "acl_groups": groups,
             "personas": personas,
-            "acl_usage": usage,
-            "orphan_groups": orphans,
             "uncovered_groups": uncovered,
             "all_group_names": [g.name for g in groups if g.active],
             **await _api_apps_context(store),
@@ -1635,9 +1570,31 @@ def _apply_settings_update(form) -> dict:
     return values
 
 
+ABOUT_ACCESS = ("emergency_account", "wrong_passwords", "session_minutes", "control_panel_address", "access_log_days", "require_own_sign_in")
+
+
+def _access_changes(values: dict) -> list[str]:
+    """What a change of the settings means for the audit log. Passwords and keys stay out of it."""
+    def shown(value):
+        return {True: "on", False: "off", "": "nothing"}.get(value, value) if isinstance(value, (bool, str)) else value
+    changes = [f"Changed “{settings.__class__.model_fields[name].title}” from {shown(getattr(settings, name))} to {shown(values[name])}"
+               for name in ABOUT_ACCESS if values[name] != getattr(settings, name)]
+    changes += [f"Changed the {what} of the emergency account" for name, what in (("admin_username", "user name"), ("admin_password", "password"))
+                if values[name] != getattr(settings, name)]
+    return changes
+
+
+async def _why_not_without(request: Request) -> str:
+    """The emergency account can go when somebody has shown that there is another way in."""
+    if request.state.person.service_id == EMERGENCY:
+        return "Sign in with your company account first. Then you can switch the emergency account off."
+    return ""
+
+
 @router.post("/api/settings")
 async def save_settings(request: Request):
-    from src.admin.settings_catalog import prepare_update, persist_settings, apply_live, RESTART_FIELDS
+    from src.admin.at_once import follow
+    from src.admin.settings_catalog import EMBEDDING_FIELDS, apply_live, configured_values, persist_settings, prepare_update
     from pydantic import ValidationError
     try:
         values = prepare_update(await request.form())
@@ -1647,16 +1604,36 @@ async def save_settings(request: Request):
         return HTMLResponse(_said(f"Not saved. Check the value of: {fields}.", False), status_code=422)
     except ValueError as exc:
         return HTMLResponse(_said(str(exc), False), status_code=422)
-    pending = [k for k in RESTART_FIELDS if values[k] != getattr(settings, k)]
+    if settings.emergency_account and not values["emergency_account"] and (problem := await _why_not_without(request)):
+        return HTMLResponse(_said(problem, False), status_code=422)
+    from src.admin import sso_routes
+    required = values["require_own_sign_in"] != settings.require_own_sign_in
+    if required and values["require_own_sign_in"] and (problem := await sso_routes.why_not_required(get_metadata_store())):
+        return HTMLResponse(_said(problem, False), status_code=422)
+    agents = getattr(request.app.state, "agents", None)
+    if agents and values["mcp_path"] != settings.mcp_path and agents.taken(values["mcp_path"]):
+        return HTMLResponse(_said(f"Not saved. {brand} needs {values['mcp_path']} itself. Choose another path for the interface for agents.", False), status_code=422)
+    before = configured_values()
+    if values["embedding_mode"] == "api" and any(values[name] != before[name] for name in EMBEDDING_FIELDS):
+        try:
+            await _ask_embedding_service(values)
+        except Exception as error:
+            return HTMLResponse(_said(f"Not saved. The embedding model {values['embedding_model_name']} doesn't work: {error}", False), status_code=422)
+    changed = _access_changes(values)
     persist_settings(values)
     apply_live(values)
+    for what in changed:
+        await _record(request, what)
+    if required:
+        await get_metadata_store().end_page_access()  # these links name groups in the way that no longer counts
     if not settings.ssl_verify:
         from src.main import apply_ssl_verify_setting
         apply_ssl_verify_setting()
-    note = " Restart Sauron to apply: " + ", ".join(sorted(pending)) + "." if pending else " Changes are active."
-    if {"embedding_mode", "embedding_model_name", "embedding_passage_prefix"} & set(pending):
-        note += (" After that, Sauron computes the numbers of all passages again. No document has to be uploaded again, but "
-                 "no questions can be answered until it is done. This page shows how far it is.")
+    note = " Changes are active."
+    if await follow(request.app):
+        note = (f" {brand} is changing to the embedding model {values['embedding_model_name']}. If the stored passages come from another "
+                "one, it computes their numbers again. No document has to be uploaded again, but no questions can be answered until "
+                "it is done. The page Models shows how far it is.")
     return HTMLResponse(_said("Settings saved." + note))
 
 
@@ -1671,7 +1648,8 @@ async def embedding_status():
 async def index_status():
     """Which model the stored vectors belong to, and how far it is if they are computed again."""
     from src.retrieval import index_model
-    return HTMLResponse(_part("index_status.html", now=index_model.progress(), made=index_model.made_with()))
+    return HTMLResponse(_part("index_status.html", now=index_model.progress(), made=index_model.made_with(), chosen=_saved("embedding_model_name"),
+                              files=index_model.users("files"), questions=index_model.users("questions")))
 
 
 async def _model_choice(field: str, url: str, key: str, chosen: str, *, replace: str = "") -> HTMLResponse:
@@ -1699,7 +1677,7 @@ async def list_llm_models(vllm_base_url: str = Form(""), vllm_api_key: str = For
 
 
 def _saved(name: str) -> str:
-    """A setting as it was saved, also if it only counts after a restart."""
+    """A setting as it was saved, also if Sauron is still changing to it."""
     from src.admin.settings_catalog import configured_values
     return configured_values()[name]
 
@@ -1754,7 +1732,7 @@ async def test_llm_connection(vllm_base_url: str = Form(""), vllm_api_key: str =
         refused = await asyncio.to_thread(check_model, url, key, model)
     except Exception as e:
         return HTMLResponse(_said(f"{model} failed: {e}", False))
-    note = f" It doesn't accept {', '.join(refused)}, so Sauron leaves that out." if refused else ""
+    note = f" It doesn't accept {', '.join(refused)}, so {brand} leaves that out." if refused else ""
     return HTMLResponse(_said(f"{model} answered in {time.monotonic() - started:.1f}s.{note}"))
 
 
@@ -1763,20 +1741,32 @@ TRIAL = ("How do I restart the router?", ["The router was bought last year. Its 
                                           "Hold the power button for ten seconds. The device then starts again."])
 
 
+async def _ask_embedding_service(values: dict) -> int:
+    """How many numbers the model on another server gives for a text. Raises if it doesn't work."""
+    import requests
+    from src.ingestion.embedder import MODEL_PREFIXES, ask_service, model_family
+    url, model = values["embedding_api_url"], values["embedding_model_name"]
+    prefix = values["embedding_query_prefix"] or MODEL_PREFIXES[model_family(model)]["query"]
+    try:
+        [vector] = await asyncio.to_thread(ask_service, [prefix + TRIAL[0]], url=url, model=model, key=values["embedding_api_key"], patience=15)
+    except requests.exceptions.SSLError:
+        raise  # says what is wrong with the certificate
+    except requests.ConnectionError:
+        raise ValueError(f"{url} can't be reached.") from None
+    return len(vector)
+
+
 @router.post("/api/settings/test-embedding")
 async def test_embedding_connection(
     embedding_mode: str = Form(""), embedding_api_url: str = Form(""), embedding_model_name: str = Form(""),
     embedding_api_key: str = Form(""), embedding_query_prefix: str = Form(""),
 ):
-    from src.ingestion.embedder import MODEL_PREFIXES, ask_service, model_family
     model_name = embedding_model_name or _saved("embedding_model_name")
     try:
         if (embedding_mode or _saved("embedding_mode")) == "api":
-            prefix = embedding_query_prefix or MODEL_PREFIXES[model_family(model_name)]["query"]
-            [vector] = await asyncio.to_thread(
-                ask_service, [prefix + TRIAL[0]], url=embedding_api_url or _saved("embedding_api_url"), model=model_name,
-                key=embedding_api_key or _saved("embedding_api_key"), patience=15)
-            dim = len(vector)
+            dim = await _ask_embedding_service({
+                "embedding_model_name": model_name, "embedding_query_prefix": embedding_query_prefix,
+                "embedding_api_url": embedding_api_url or _saved("embedding_api_url"), "embedding_api_key": embedding_api_key or _saved("embedding_api_key")})
         else:
             from src.ingestion.embedding_model import load_embedding_model
             model = await asyncio.to_thread(load_embedding_model, model_name)
@@ -1868,7 +1858,7 @@ async def purge_orphan_chunks():
 
     status, orphan_ids = plan_orphan_purge(meta_ids, set(tbl["doc_id"].unique()), ingestion_active=False)
     if status == "refused_empty_metadata":
-        return HTMLResponse(_said("Nothing was deleted: Sauron knows no documents, so every passage would count as a leftover.", False))
+        return HTMLResponse(_said(f"Nothing was deleted: {brand} knows no documents, so every passage would count as a leftover.", False))
     if not orphan_ids:
         return HTMLResponse(_said("There are no leftovers."))
 
@@ -1915,6 +1905,7 @@ async def backfill_metadata():
         from src.ingestion.metadata_extractor import extract_metadata
         from src.ingestion.embedder import embed_texts
         vs = get_vector_store()
+        from src.retrieval import index_model
         from src.retrieval.models import ChunkMetadata
         from src.datasets.service import align_passages
 
@@ -1936,13 +1927,14 @@ async def backfill_metadata():
                 # Embed and store summary vector
                 if summary:
                     doc_context = f"Document: {doc.filename} (type: {doc.doc_type}, category: {doc.category})\nSummary: {summary}"
-                    vectors = await asyncio.to_thread(embed_texts, [doc_context])
-                    if vectors:
-                        meta = ChunkMetadata(
-                            doc_id=doc.doc_id, filename=doc.filename, doc_type=doc.doc_type,
-                            chunk_index=-1, start_char=0, acl_groups=doc.acl_groups,
-                            category=doc.category, chunk_size_tier="summary",
-                        )
+                    meta = ChunkMetadata(
+                        doc_id=doc.doc_id, filename=doc.filename, doc_type=doc.doc_type,
+                        chunk_index=-1, start_char=0, acl_groups=doc.acl_groups,
+                        category=doc.category, chunk_size_tier="summary",
+                    )
+                    await index_model.until_ready()
+                    with index_model.used_by("files"):
+                        vectors = await asyncio.to_thread(embed_texts, [doc_context])
                         await asyncio.to_thread(vs.upsert, texts=[doc_context], vectors=vectors, metadatas=[meta])
                         await align_passages(store, vs, doc.doc_id)
             except Exception as e:
@@ -2100,12 +2092,12 @@ async def restore_backup(backup_file: UploadFile = File(...)):
             # Validate: must contain data/ directory
             members = tar.getnames()
             if not any(m.startswith("data/") or m == "data" for m in members):
-                return HTMLResponse(_said("This file is not a backup of Sauron. Nothing was changed.", False))
+                return HTMLResponse(_said(f"This file is not a backup of {brand}. Nothing was changed.", False))
 
             # Safety: reject paths that escape the current directory
             for m in members:
                 if m.startswith("/") or ".." in m:
-                    return HTMLResponse(_said(f"This backup would write outside of Sauron ({m}). Nothing was changed.", False))
+                    return HTMLResponse(_said(f"This backup would write outside of {brand} ({m}). Nothing was changed.", False))
 
             # Back up current data before overwriting
             data_dir = Path("data")
@@ -2119,7 +2111,7 @@ async def restore_backup(backup_file: UploadFile = File(...)):
             tar.extractall(".")
 
         size_mb = len(contents) / (1024 * 1024)
-        return HTMLResponse(_said(f"{backup_file.filename} ({size_mb:.1f} MB) was restored. Restart Sauron now. The data of before is in data.pre-restore."))
+        return HTMLResponse(_said(f"{backup_file.filename} ({size_mb:.1f} MB) was restored. Restart {brand} now. The data of before is in data.pre-restore."))
     except Exception as e:
         return HTMLResponse(_said(f"The backup was not restored: {e}", False))
 
@@ -2131,8 +2123,17 @@ from src.admin.dataset_routes import router as dataset_router
 router.include_router(dataset_router)
 from src.admin.my_documents_routes import router as my_documents_router
 router.include_router(my_documents_router)
+from src.admin.branding_routes import router as branding_router
+router.include_router(branding_router)
+router.include_router(sign_in_routes.router)
+from src.admin.sso_routes import router as sso_router
+router.include_router(sso_router)
+from src.admin.group_routes import router as group_router
+router.include_router(group_router)
 from src.admin.overview_routes import router as overview_router
 router.include_router(overview_router)
+from src.admin.widget_routes import router as widget_router
+router.include_router(widget_router)
 
 
 @router.get("/diagrams", response_class=HTMLResponse)

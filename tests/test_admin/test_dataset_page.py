@@ -8,6 +8,7 @@ from fastapi import FastAPI
 
 from src.admin import routes
 from src.ingestion.queue import IngestQueue
+from tests.panel import TOKEN
 from tests.test_admin.test_dataset_access import library  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
@@ -18,10 +19,11 @@ async def page(library, monkeypatch):  # noqa: F811
     monkeypatch.setattr(routes, "get_metadata_store", lambda: library.store)
     monkeypatch.setattr(routes, "get_vector_store", lambda: library.vectors)
     monkeypatch.setattr(routes, "get_schema_registry", lambda: library.registry)
+    await library.store.add_acl_group("engineering")
     app = FastAPI()
     app.include_router(routes.router)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://sauron.test") as client:
-        client.cookies.set("sauron_session", routes._create_session())
+        client.cookies.set("sauron_session", TOKEN)
         library.client, library.url = client, f"/admin/datasets/{library.dataset.id}"
         library.api = f"/admin/api/datasets/{library.dataset.id}"
         yield library

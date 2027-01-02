@@ -2,6 +2,7 @@ import pytest
 from src.db.metadata import MetadataStore
 from src.db.hint_store import HintStore
 from src.admin import routes as admin_routes
+from tests.panel import TOKEN
 
 
 async def _wire(tmp_path, monkeypatch):
@@ -90,9 +91,8 @@ def test_hints_page_renders():
     from unittest.mock import patch, AsyncMock
     from fastapi.testclient import TestClient
     from src.main import create_app
-    client = TestClient(create_app())
-    with patch("src.admin.routes._is_authenticated", return_value=True), \
-         patch("src.admin.routes.get_metadata_store") as mock_get:
+    client = TestClient(create_app(), cookies={"sauron_session": TOKEN})
+    with patch("src.admin.routes.get_metadata_store") as mock_get:
         store = AsyncMock()
         store.load_all_hints.return_value = [
             SchemaHint(scope_type="category", scope_value="payroll_compensation",

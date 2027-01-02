@@ -12,6 +12,9 @@ SAURON is a self-hosted agentic RAG (Retrieval-Augmented Generation) system with
 - **Multi-Pass Indexing** -- Documents stored at 4 chunk granularities (1K/2K/4K/8K chars)
 - **Knowledge Graph** -- Category-aware entity/relationship extraction with LightRAG, 3D visualization, dataset and persona filtering
 - **Agentic Pipeline** -- LangGraph orchestration with query classification, sub-task decomposition, and strategy selection
+- **Single Sign-On** -- people use their company account (OpenID Connect: Keycloak, PingFederate, Microsoft Entra ID and others), and their company groups decide what they see
+- **Chat Widgets** -- put a chat on another website with one line of code; each widget searches only its own datasets, with or without sign-in: see [the guide](docs/chat-widgets.md)
+- **Your Own Branding** -- your name and your picture in place of Sauron's, on all pages and in all messages (**Settings → Branding**)
 - **Document-Level RBAC** -- ACL group filtering enforced at the search layer, per-dataset isolation
 - **Web Crawler** -- Multi-page crawling with Playwright fallback for bot-protected sites, auto-downloads PDFs/DOCX/PPTX
 - **Dataset Workspaces** -- Organize documents, connectors, and queries by project with filtering across the UI
@@ -217,6 +220,7 @@ Documents and connectors can be organized into **datasets** (projects/workspaces
 - A dataset's groups decide who can use its documents and the tables in them. A document can have its own groups instead
 - Its managing groups decide who can add, replace and delete files from Open WebUI, on the page [My documents](docs/my-documents.md)
 - A dataset that is off is left out of every answer and search
+- A dataset can be opened to everyone, for [chat widgets](docs/chat-widgets.md) without sign-in
 - The **Knowledge Graph** can be filtered by dataset (server-side entity filtering via document tracing)
 - The **Playground** can be scoped to a dataset (restricts vector search to the dataset's documents via `doc_id IN` filtering)
 - Filtering composes with persona/ACL filtering using intersection (AND) semantics
@@ -268,9 +272,10 @@ Requires the `tesseract` binary and a multimodal-capable model on `VLLM_BASE_URL
 
 ### Managing groups, test users, and application API keys
 
-Admin **Settings → Security** includes:
+**Settings → Single sign-on** lets people sign in with their company account, and maps the groups of the company to those of Sauron: see [the guide](docs/single-sign-on.md). **Settings → Groups** lists Sauron's groups, which company groups lead to each, and what uses it. New installations start without any group.
 
-- **ACL Groups** — register, edit, and deactivate group names; discover unregistered groups from existing documents
+**Settings → Security** includes:
+
 - **Playground Personas** — create/edit lab test users (Mike, Bob, …) and their group memberships (not production auth)
 - **Programs and their API keys** — named service clients (demo apps, OpenWebUI, MCP gateways). Keys are stored **hashed**; the full secret is shown **once** on create. Revoke or deactivate per app without redeploying.
 
@@ -283,11 +288,14 @@ Every service endpoint requires an application API key, including
 `/openapi.json`. Missing or invalid keys return **403** before the endpoint
 runs. New routes are protected automatically.
 
-The admin website keeps its username/password login. All `/admin` pages and
-`/admin/api/*` actions require an admin session; application API keys do not
-grant administrator access. Unauthenticated admin API requests return **401**.
-Only `/admin/login` and read-only `/admin/static/*` assets are public. Browser
-CORS preflight responses do not grant access to the subsequent request.
+Administrators sign in with their company account
+([single sign-on](docs/single-sign-on.md)) or with the emergency account, which
+has a password. All `/admin` pages and `/admin/api/*` actions require an admin
+session; application API keys do not grant administrator access. Unauthenticated
+admin API requests return **401**. Only the start page (`/`), the pages to sign in (`/admin/login`,
+`/admin/emergency`, `/admin/sign-in/<service>`, `/admin/signed-in`) and read-only
+`/admin/static/*` assets are public. Browser CORS preflight responses do not
+grant access to the subsequent request.
 
 Create a key under **Settings → Security → Programs and their API keys**, or set a
 unique `API_KEYS` bootstrap value. New installs have no built-in development
@@ -306,14 +314,15 @@ OpenAI-compatible `/v1/*` routes also accept an application key in
 for the API key. With a user JWT, also send `X-API-Key` to retain user ACLs.
 Native MCP still requires both an application key and its existing user identity.
 
-Mint a lab JWT using a trusted application key (this lab endpoint accepts
-client-supplied groups; it is not an identity-provider login):
+Mint a JWT using a trusted application key. This endpoint accepts any name and
+groups that the program sends, so whoever has an application key can read
+everything. Give keys only to programs that you trust:
 
 ```bash
 curl -s -X POST http://localhost:8080/api/v1/auth/token \
   -H "Content-Type: application/json" \
   -H "X-API-Key: <your-app-key>" \
-  -d '{"username":"mike","password":"demo","groups":["finance","executives"]}'
+  -d '{"username":"alice","password":"demo","groups":["finance","executives"]}'
 ```
 
 Then query (sync or async):
@@ -415,8 +424,11 @@ Details:
 | OpenWebUI | `X-Sauron-Username` (`{{USER_EMAIL}}`) | `X-Sauron-User-Groups` |
 | OpenWebUI with optional signed forwarding | `X-OpenWebUI-User-Jwt` | `X-Sauron-User-Groups` |
 | Direct Sauron client | `Authorization: Bearer <sauron-jwt>` | Signed `groups` claim |
+| OpenWebUI with the person's own sign-in | `Authorization: Bearer <their access token>` | Their company groups, as mapped in Sauron |
 
-OpenWebUI's login/session token must not be sent as `Authorization: Bearer`.
+OpenWebUI's own session token must not be sent as `Authorization: Bearer`. The
+access token of the person's company account can be, and can be required: see
+[chats in Open WebUI](docs/single-sign-on.md#chats-in-open-webui).
 
 **Trust OpenWebUI user headers** defaults to enabled and can be changed in
 **Settings → All Settings**. Previously configured `X-OpenWebUI-User-Name`
@@ -436,14 +448,16 @@ See [the answer-profile guide](docs/answer-profiles.md) for the workflow and lim
 | Questions | Every question with its result, time per step, sources and notes. Questions and user names are deleted after 90 days (**Settings → System**, `QUESTION_HISTORY_DAYS`, 0 keeps them) |
 | Documents | Upload, edit category/ACL, bulk select/delete, sortable columns |
 | Datasets | Choose who can use each dataset, turn it on or off, and upload, move or delete its documents |
+| Widgets | Chats for other websites: which datasets they search, who can use them and from where, their limits and look, and the code to paste. See [the widget guide](docs/chat-widgets.md) |
+| Settings → Branding | Your own name (up to 40 characters), a line under it, and a picture in place of the eye (PNG, JPEG or WebP, up to 20 MB). Zoom and move the picture to choose the part that is shown; it is made smaller by itself, and another part can be chosen later. They show at once in the control panel, when signing in, in My documents, in widgets, in messages and as the name of the model in Open WebUI. Technical names stay: addresses, headers, variables, the model's id `sauron`, backups and logs. `BRAND_NAME` and `BRAND_LINE` set the texts too; the control panel wins. The picture is kept in `data/branding` |
 | Connectors | Web crawler configuration with inline editing, additional URLs, crawl-now button |
 | Reading queue | Live ingestion progress with entity/relationship counts and active crawl status |
 | Categories | Create, edit, manage document categories with NARA GRS mapping |
 | Proposed categories | Accept or reject categories that Sauron proposes for new documents |
 | Playground | Query testing with step trace, validated answers, dataset and persona filters |
 | Knowledge Graph | GPU-accelerated (cosmos.gl) or 3D entity visualization with dataset, persona, and type filtering; click-to-highlight connections. Decide here on names that may mean the same thing |
-| Settings | Endpoints of the LLM, embedding model and reranker (incl. ignore SSL cert errors for private CAs), Security (ACL, personas, application API keys), backup & restore |
-| Audit Log | JSONL audit trail of all operations |
+| Settings | Endpoints of the LLM, embedding model and reranker (incl. ignore SSL cert errors for private CAs), Single sign-on and the emergency account, Groups, Security (test users, application API keys), backup & restore |
+| Audit Log | JSONL audit trail of all operations, who signed in, and changes of access |
 
 ## Quick Start
 
@@ -602,7 +616,7 @@ and extraction behavior; it does not reduce the image's total size.
   The runtime check also fails on outdated libraries bundled in wheels. See
   [docs/CERBERUS_REMEDIATION_2026-09.md](docs/CERBERUS_REMEDIATION_2026-09.md).
 
-Kubernetes / Run:ai: use the Helm chart under [`charts/sauron`](charts/sauron) (defaults to the GHCR image).
+Kubernetes / Run:ai: use the Helm chart under [`charts/sauron`](charts/sauron) (defaults to the GHCR image). For a cluster managed by Rancher, there is a [step-by-step guide](docs/rancher.md).
 
 Services:
 - **API + Admin UI + native MCP**: http://localhost:8080 (`/mcp` for MCP)
@@ -870,7 +884,9 @@ JWT_SECRET_KEY=change-me-in-production
 API_KEYS=your-api-key-here
 ```
 
-Prefer creating **per-application keys** in Admin → Security after first boot. Keep `JWT_SECRET_KEY` strong in production.
+The first start of a new installation writes the password of the emergency account `admin` to the log once. Set `ADMIN_PASSWORD` to choose it yourself. To sign in with company accounts, see [single sign-on](docs/single-sign-on.md).
+
+Prefer creating **per-application keys** in **Settings → Security** after first boot. Keep `JWT_SECRET_KEY` strong in production.
 
 ### Private CAs / self-signed model endpoints
 

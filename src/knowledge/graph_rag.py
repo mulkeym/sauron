@@ -1,6 +1,7 @@
 from __future__ import annotations
 """LightRAG adapter — uses LightRAG's built-in OpenAI adapter for best format compliance."""
 import asyncio
+import json
 import logging
 import shutil
 from pathlib import Path
@@ -9,13 +10,14 @@ import numpy as np
 from openai import APIStatusError, Omit
 
 from lightrag import QueryParam
-from src.knowledge.resilient_lightrag import ResilientLightRAG as LightRAG, FAILURES_KEY
+from src.knowledge.resilient_lightrag import FAILURES_KEY, GraphOutputLimit, ResilientLightRAG as LightRAG, plain_reason
 from lightrag.base import DocStatus
 from lightrag.llm.openai import openai_complete_if_cache
 from lightrag.utils import EmbeddingFunc, TruncatedResponse
 
 from src.config import settings
 from src.generation.accepted_settings import THINKING_HINT, AcceptedSettings
+from src.ingestion.embedder import API_AT_ONCE, API_BATCH
 from src.knowledge.kg_format import repair_extraction_format, should_skip_graph
 
 logger = logging.getLogger(__name__)
@@ -73,7 +75,8 @@ async def _llm_func(
     token_key = "max_completion_tokens" if _is_reasoning_model(settings.vllm_model_name) else "max_tokens"
     requested_limit = kwargs.pop("max_tokens", kwargs.pop("max_completion_tokens", settings.kg_llm_max_output_tokens))
     # Kept apart from kwargs so that one the model refuses can be left out.
-    adjustable = {token_key: min(int(requested_limit), settings.kg_llm_max_output_tokens)}
+    limit = min(int(requested_limit), settings.kg_llm_max_output_tokens)
+    adjustable = {token_key: limit}
     kwargs["enable_cot"] = False  # Never index reasoning as source evidence.
     if settings.llm_reasoning_effort != "default":
         kwargs["reasoning_effort"] = settings.llm_reasoning_effort
@@ -119,7 +122,9 @@ async def _llm_func(
     except asyncio.TimeoutError as exc:
         raise RuntimeError(f"Knowledge graph model call exceeded {deadline}s deadline") from exc
     if isinstance(result, TruncatedResponse):
-        raise RuntimeError("Knowledge graph output reached its token limit; increase the graph output limit or reduce graph chunk size")
+        # A longer text is then read in halves, see resilient_lightrag. Only for a short one people get to read this.
+        raise GraphOutputLimit(f"The model's list about a short text was longer than {limit:,} tokens. Another model may help, or a "
+                               "higher limit under Settings, Search and reading, Longest list from one piece")
     if not isinstance(result, str) or not result.strip():
         raise RuntimeError(
             "Knowledge graph model returned no text; check the model server's "
@@ -209,34 +214,33 @@ async def get_lightrag() -> LightRAG:
         return await _open_lightrag()
 
 
+def _from_settings() -> dict:
+    """What the settings say about the graph now, as far as it can change while the graph is open."""
+    at_once = _safe_concurrency(settings.llm_concurrency)
+    return {
+        "llm_model_name": settings.vllm_model_name,
+        "llm_model_max_async": at_once,
+        # Documents and chunks side by side. Embedding in Sauron is serial, so more wouldn't help there.
+        "max_parallel_insert": max(1, at_once // 2 if settings.embedding_mode == "local" else at_once),
+        # Align LightRAG's per-call LLM timeout with our configured request
+        # timeout (worker execution cap is ~2x this) so slow prose chunks have
+        # room to finish instead of being killed at the 360s default.
+        "default_llm_timeout": max(settings.vllm_request_timeout, settings.kg_llm_timeout_seconds),
+        # Larger chunks ⇒ fewer extract LLM calls (main KG speed lever for big PDFs).
+        "chunk_token_size": max(200, int(settings.kg_chunk_token_size)),
+        "chunk_overlap_token_size": max(0, int(settings.kg_chunk_overlap_token_size)),
+    }
+
+
 async def _open_lightrag() -> LightRAG:
     global _rag_instance, _initialized
-    embed_dim = _detect_embed_dim()
-    llm_async = _safe_concurrency(settings.llm_concurrency)
-    # Parallel insert tracks concurrent docs/chunks in the pipeline. With API
-    # embeddings we can match LLM concurrency; local embedding stays serial so
-    # keep insert parallelism modest.
-    if settings.embedding_mode == "local":
-        parallel_insert = max(1, llm_async // 2)
-        embed_async = 1
-        embed_batch = 4
-    else:
-        parallel_insert = max(1, llm_async)
-        embed_async = max(1, llm_async)
-        embed_batch = 16
-
-    logger.info(
-        f"Initializing LightRAG (embedding dim: {embed_dim}, "
-        f"llm_async={llm_async}, parallel_insert={parallel_insert}, "
-        f"chunk_tokens={settings.kg_chunk_token_size})"
-    )
+    embed_dim, local, wanted = _detect_embed_dim(), settings.embedding_mode == "local", _from_settings()
+    logger.info("Initializing LightRAG (embedding dim: %s, %s)", embed_dim, wanted)
 
     _rag_instance = LightRAG(
         working_dir="data/lightrag",
         llm_model_func=_llm_func,
-        llm_model_name=settings.vllm_model_name,
-        llm_model_max_async=llm_async,
-        max_parallel_insert=parallel_insert,
+        **wanted,
 
         embedding_func=EmbeddingFunc(
             embedding_dim=embed_dim,
@@ -245,17 +249,9 @@ async def _open_lightrag() -> LightRAG:
         ),
         # Local CPU embedding is not thread-safe (nomic-bert rotary cache corruption).
         # Serialize with max_async=1 for local mode; API servers handle concurrency internally.
-        embedding_func_max_async=embed_async,
-        embedding_batch_num=embed_batch,
+        embedding_func_max_async=1 if local else API_AT_ONCE,
+        embedding_batch_num=4 if local else API_BATCH,
         default_embedding_timeout=120,
-        # Align LightRAG's per-call LLM timeout with our configured request
-        # timeout (worker execution cap is ~2x this) so slow prose chunks have
-        # room to finish instead of being killed at the 360s default.
-        default_llm_timeout=max(settings.vllm_request_timeout, settings.kg_llm_timeout_seconds),
-
-        # Larger chunks ⇒ fewer extract LLM calls (main KG speed lever for big PDFs).
-        chunk_token_size=max(200, int(settings.kg_chunk_token_size)),
-        chunk_overlap_token_size=max(0, int(settings.kg_chunk_overlap_token_size)),
 
         # Storage — file-based, zero infrastructure
         kv_storage="JsonKVStorage",
@@ -266,13 +262,42 @@ async def _open_lightrag() -> LightRAG:
         # Retrieval
         top_k=30,
         chunk_top_k=5,
-        enable_llm_cache=True,
+        enable_llm_cache=False,  # It would keep the wording of every question for ever. What is read from files has a switch of its own.
     )
 
     await _rag_instance.initialize_storages()
     _initialized = True
     logger.info("LightRAG initialized successfully")
     return _rag_instance
+
+
+async def fit() -> None:
+    """Take over changed settings. A document that is being added is finished with the earlier ones first."""
+    async with _insert_lock:
+        rag, wanted = _rag_instance, _from_settings()
+        if rag is None or not _initialized or all(getattr(rag, name) == value for name, value in wanted.items()):
+            return
+        for name, value in wanted.items():
+            setattr(rag, name, value)
+        pieces = rag.addon_params["chunker"]
+        pieces["chunk_token_size"] = wanted["chunk_token_size"]
+        pieces["fixed_token"]["chunk_overlap_token_size"] = wanted["chunk_overlap_token_size"]
+        for role in list(rag.role_llm_funcs):  # each has a queue of its own. Calls in the earlier ones are finished.
+            rag.update_llm_role_config(role, model_func=_llm_func, model=wanted["llm_model_name"],
+                                       max_async=wanted["llm_model_max_async"], timeout=wanted["default_llm_timeout"])
+        logger.info("The knowledge graph follows changed settings: %s", wanted)
+
+
+async def close_lightrag() -> None:
+    """Close the graph, once nothing is being added to it. The next use opens it again from its files."""
+    async with _insert_lock:
+        rag = _rag_instance
+        if rag is None or not _initialized:
+            return
+        _reset_singleton()
+        await rag.finalize_storages()
+        for queue in (*rag.role_llm_funcs.values(), rag.embedding_func.func):
+            await queue.shutdown(graceful=True, timeout=10)
 
 
 async def get_graph_counts() -> tuple[int, int]:
@@ -438,6 +463,21 @@ async def hard_purge_lightrag(*, reason: str = "") -> None:
         await _hard_purge_lightrag_unlocked(reason=reason)
 
 
+async def forget_questions() -> int:
+    """Delete the questions that LightRAG kept when its cache for them was still on."""
+    file = LIGHTRAG_DIR / "kv_store_llm_response_cache.json"
+
+    def kept() -> list[str]:
+        entries = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+        return [key for key, entry in entries.items() if entry.get("cache_type") in ("keywords", "query")]
+    if not (old := await asyncio.to_thread(kept)):
+        return 0
+    cache = (await get_lightrag()).llm_response_cache
+    await cache.delete(old)
+    await cache.index_done_callback()
+    return len(old)
+
+
 async def _list_lightrag_doc_statuses(rag: LightRAG) -> dict[str, str]:
     """Read all statuses using the bulk API supported by LightRAG 1.5.7.
 
@@ -460,6 +500,28 @@ async def list_lightrag_doc_ids() -> dict[str, str]:
     return await _list_lightrag_doc_statuses(rag)
 
 
+async def incomplete_documents() -> dict[str, dict]:
+    """The documents that the graph lacks, as a whole or in part: how many parts, and the first reason."""
+    if not (LIGHTRAG_DIR / "kv_store_doc_status.json").exists() and _rag_instance is None:
+        return {}
+    rag = await get_lightrag()
+    found = {}
+    for doc_id, row in (await rag.doc_status.get_docs_by_statuses([s for s in DocStatus if s != DocStatus.PROCESSED])).items():
+        row = row if isinstance(row, dict) else vars(row)
+        failures = (row.get("metadata") or {}).get(FAILURES_KEY) or {}
+        found[doc_id] = {"missing": len(failures), "parts": row.get("chunks_count") or 0,
+                         "reason": plain_reason(next(iter(failures.values()), "") or row.get("error_msg") or "")[:300]}
+    return found
+
+
+async def _forget_replies(rag: LightRAG, doc_id: str) -> None:
+    """LightRAG itself forgets only replies about pieces that were read to the end. The others name what the document does too."""
+    cache = rag.llm_response_cache
+    if left := [key for key, entry in cache._data.items() if str(entry.get("chunk_id") or "").startswith(f"{doc_id}-chunk-")]:
+        await cache.delete(left)
+        await cache.index_done_callback()
+
+
 async def _delete_lightrag_doc(rag: LightRAG, doc_id: str, *, clear_cache: bool = True) -> bool:
     """Check LightRAG's result and persisted status; a returned failure is not success."""
     try:
@@ -470,6 +532,8 @@ async def _delete_lightrag_doc(rag: LightRAG, doc_id: str, *, clear_cache: bool 
             raise RuntimeError(f"LightRAG deletion returned {status or 'no status'}: {result}")
         if await rag.doc_status.get_by_id(doc_id) is not None:
             raise RuntimeError("LightRAG document status still exists after deletion")
+        if clear_cache:
+            await _forget_replies(rag, doc_id)
         return True
     except asyncio.TimeoutError:
         logger.warning(f"LightRAG delete timed out for {doc_id}")
@@ -730,10 +794,11 @@ def _get_dataset_allowed_entities(ds_id: int) -> set[str] | None:
     return _files_to_allowed_entities(allowed_files)
 
 
-async def _get_allowed_filenames_for_query(user_groups: list[str] | None, dataset_id: int,
+async def _get_allowed_filenames_for_query(user_groups: list[str] | None, dataset_ids,
                                             allowed_doc_ids=None) -> set[str]:
     """Reject ambiguous filenames until the graph carries immutable source IDs."""
     from src.api.routes_ingest import get_metadata_store
+    from src.retrieval.query_scope import in_datasets
     store = get_metadata_store()
     docs = await store.list_documents()
     off = await store.off_dataset_ids()
@@ -742,7 +807,7 @@ async def _get_allowed_filenames_for_query(user_groups: list[str] | None, datase
     for d in docs:
         permitted = (user_groups is not None and d.dataset_id not in off
             and ("ALL" in user_groups or set(user_groups).intersection(d.acl_groups))
-            and (not dataset_id or d.dataset_id == dataset_id)
+            and in_datasets(d, dataset_ids)
             and (allowed_ids is None or d.doc_id in allowed_ids))
         (allowed_files if permitted else denied_files).add(d.filename)
     return allowed_files - denied_files
@@ -756,13 +821,13 @@ def _file_path_allowed(file_path: str, allowed_files: set[str] | None) -> bool:
 
 
 async def query_graph(question: str, mode: str = "hybrid", user_groups: list[str] | None = None,
-                      dataset_id: int = 0, allowed_doc_ids=None) -> dict:
+                      dataset_ids=None, allowed_doc_ids=None) -> dict:
     """Return source-filtered graph data, without an extra answer-generation pass."""
     empty = {"context": "", "mode": mode}
     if not user_groups or allowed_doc_ids == []:
         return empty
     try:
-        allowed_files = await _get_allowed_filenames_for_query(user_groups, dataset_id, allowed_doc_ids)
+        allowed_files = await _get_allowed_filenames_for_query(user_groups, dataset_ids, allowed_doc_ids)
         if not allowed_files:
             return empty
         rag = await get_lightrag()

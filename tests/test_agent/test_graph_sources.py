@@ -39,7 +39,7 @@ async def test_graph_hint_recovers_originals_with_existing_budget_and_scope(monk
     vs.expand_figure_source_pages.side_effect = lambda chunks, *args: chunks
     store = SimpleNamespace(list_documents=AsyncMock(return_value=[document()]))
     state = {'question': 'create a tech file', 'query_type': 'procedure', 'user_groups': ['team'],
-        'allowed_doc_ids': ['d'], 'dataset_id': 1, 'graph_retrieval_hints': [hint()],
+        'allowed_doc_ids': ['d'], 'dataset_ids': [1], 'graph_retrieval_hints': [hint()],
         'edition_decisions': {'d': {'source_revision': 'current'}}}
     result = await retrieve_graph_sources(state, vs, store)
     assert result['retrieved_chunks'] == [source]

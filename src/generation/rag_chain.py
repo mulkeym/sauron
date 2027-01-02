@@ -80,9 +80,9 @@ async def agent_query_streamed(
     question: str, user_groups: list[str], vector_store, schema_registry,
     metadata_store=None, step_callback=None, skip_cache: bool = False,
     session_headers=None, agent_id: str | None = None, session_id: str | None = None, conversation=None,
-    typed_question: str | None = None, activity=None,
+    typed_question: str | None = None, activity=None, dataset_ids=None,
 ) -> RAGResponse:
-    """Answer a question, reporting each step.
+    """Answer a question, reporting each step. With ``dataset_ids``, only documents of these datasets are used.
 
     A ``conversation`` is used once, to work out what the message asks for. From then on
     ``question`` is the complete one and ``typed_question`` what the person wrote. Only their
@@ -91,11 +91,10 @@ async def agent_query_streamed(
     """
     from src.agent.followup import Asked, resolve
     from src.generation.llm_client import llm_session
-    from src.retrieval.index_model import require_ready
-    require_ready()
+    from src.retrieval import index_model
     from src.agent.profiles import active_snapshot
-    answer_profile = active_snapshot()
-    with llm_session(headers=session_headers, agent_id=agent_id, session_id=session_id):
+    with index_model.question(), llm_session(headers=session_headers, agent_id=agent_id, session_id=session_id):
+        answer_profile = active_snapshot()
         asked = Asked(question, typed_question is not None)
         if conversation and typed_question is None:
             typed_question = question
@@ -109,7 +108,7 @@ async def agent_query_streamed(
             schema_registry=schema_registry, metadata_store=metadata_store,
             step_callback=step_callback, skip_cache=skip_cache, answer_profile=answer_profile, conversation=conversation,
             typed_question=typed_question, stands_alone=asked.stands_alone,
-            chat_note=asked.note(typed_question or question), activity=activity,
+            chat_note=asked.note(typed_question or question), activity=activity, dataset_ids=dataset_ids,
         )
 
         from src.figures.service import answer_images
@@ -128,7 +127,7 @@ async def agent_query_streamed(
 async def _agent_query_streamed_bound(
     question: str, user_groups: list[str], vector_store, schema_registry,
     metadata_store=None, step_callback=None, skip_cache: bool = False, answer_profile=None, conversation=None,
-    typed_question: str | None = None, stands_alone: bool = False, chat_note: str = "", activity=None,
+    typed_question: str | None = None, stands_alone: bool = False, chat_note: str = "", activity=None, dataset_ids=None,
 ) -> RAGResponse:
     from src.agent.profiles import active_snapshot
     answer_profile = answer_profile or active_snapshot()
@@ -139,7 +138,7 @@ async def _agent_query_streamed_bound(
         step_callback("cache_check")
     # Shared cache decision (embed -> lookup -> LLM applicability judge) — same
     # path the admin playground uses, so the two cannot diverge.
-    decision = await judged_cache_lookup(question, user_groups, skip_cache=skip_cache, metadata_store=metadata_store, answer_profile=answer_profile, conversation=conversation, typed_question=typed_question)
+    decision = await judged_cache_lookup(question, user_groups, skip_cache=skip_cache, metadata_store=metadata_store, answer_profile=answer_profile, conversation=conversation, typed_question=typed_question, dataset_ids=dataset_ids)
     if decision.accepted:
         cached = decision.cached
         citations = [Citation(**c) for c in cached.get("citations", [])]
@@ -155,7 +154,7 @@ async def _agent_query_streamed_bound(
         schema_registry=schema_registry, metadata_store=metadata_store,
         step_callback=step_callback,
         answer_profile=answer_profile, conversation=conversation, typed_question=typed_question,
-        stands_alone=stands_alone, chat_note=chat_note,
+        stands_alone=stands_alone, chat_note=chat_note, dataset_ids=dataset_ids,
         **({"activity": activity} if activity is not None else {}),
     )
 

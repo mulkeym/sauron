@@ -10,6 +10,12 @@
   <td><div class="acts end"><button type="button" class="btn small" hx-post="/admin/api/knowledge-graph/merge/{{ p.id }}/approve" hx-target="closest tr" hx-swap="outerHTML">Join</button>
     <button type="button" class="btn small" hx-post="/admin/api/knowledge-graph/merge/{{ p.id }}/reject" hx-target="closest tr" hx-swap="outerHTML">Leave apart</button></div></td></tr>{% endfor %}</tbody></table></div></section>
 {% endif %}
+{% if lacking is none %}<section class="part"><h2>Incomplete documents</h2><p>Which documents are incomplete can't be checked right now. Reload this page in a minute.</p></section>
+{% elif lacking %}<section class="part"><h2>Incomplete documents</h2><p>The graph lacks these, or parts of them. Search still finds their text. Only these documents are read for the graph again, with the model of now.</p>
+  <div class="scroll"><table><thead><tr><th>Document</th><th>Missing</th><th>Why</th></tr></thead>
+  <tbody>{% for doc, state in lacking %}<tr><td class="t">{{ doc.filename }}</td><td>{% if state.missing and state.missing < state.parts %}{{ state.missing }} of {{ state.parts }} parts{% else %}All of it{% endif %}</td><td>{{ state.reason or "It was interrupted." }}</td></tr>{% endfor %}</tbody></table></div>
+  <div class="acts gap"><button id="kg-complete-button" type="button" class="btn main">Complete {{ "it" if lacking|length == 1 else "them" }}</button><span id="kg-complete-message" role="status" aria-live="polite"></span></div></section>
+{% endif %}
 <div class="tools">
   <label class="find">{{ ui.icon("look") }}<span class="hide">Find a name</span><input type="search" id="kg-search" placeholder="Find a name" autocomplete="off"></label>
   <label class="hide" for="kg-filter">Kind</label><select id="kg-filter" autocomplete="off"><option value="">All kinds</option></select>
@@ -30,6 +36,7 @@
   <div class="acts gap"><button id="kg-rebuild-button" type="button" class="btn">Build again</button><span id="kg-rebuild-message" role="status" aria-live="polite"></span></div>
   <details id="kg-rebuild-details" hidden><summary>Each document</summary><ul id="kg-rebuild-jobs" class="plain-list"></ul></details>
   <p class="fine">It runs in the <a href="/admin/queue">reading queue</a>. After a restart of Sauron, start it again. Reload this page to see the new graph.</p></section>
+<script src="/admin/static/graph_rebuild.js" defer></script>
 <script type="application/json" id="graph-data">{{ {"entities": entities, "relationships": relationships}|tojson }}</script>
 <script src="/admin/static/vendor/3d-force-graph.min.js" defer></script>
 <script src="/admin/static/vendor/cosmos-graph.min.js" defer></script>

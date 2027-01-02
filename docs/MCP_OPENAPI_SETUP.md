@@ -17,7 +17,7 @@ and `{{USER_EMAIL}}`.
 
 OpenWebUI is the MCP **client**. Sauron never sees the user's OpenWebUI
 password or login cookie. OpenWebUI is the source of truth for *who is
-chatting* until a corporate IdP is connected.
+chatting* until you require [each person's own sign-in](single-sign-on.md#chats-in-open-webui).
 
 There are two pieces on every call:
 
@@ -36,7 +36,7 @@ Sauron will reject the call if they are missing.
 | `X-API-Key` | **Yes** | The Sauron application key for OpenWebUI | Identifies the MCP client |
 | `X-Sauron-Username` | **Yes** (unless using a Sauron Bearer JWT) | `{{USER_EMAIL}}` | Who is asking |
 | `X-Sauron-User-Groups` | Yes, for document ACL | `{{USER_GROUPS}}` | Which Sauron ACL groups apply |
-| `Authorization` | **Do not set** in OpenWebUI | Leave Authentication as **None** | Reserved for Sauron JWTs on scripts |
+| `Authorization` | No | Leave Authentication as **None**, or choose **OAuth** once [single sign-on](single-sign-on.md#chats-in-open-webui) is set up in Sauron | The person's own sign-in. Scripts send Sauron JWTs here |
 | `X-OpenWebUI-User-Jwt` | No | Leave unset for username/group mode | If supplied, must validate against Sauron’s configured shared secret |
 | `X-OpenWebUI-Chat-Id` or `X-Session-Id` | No | `{{CHAT_ID}}` if the UI offers it | Groups Switchyard LLM calls |
 
@@ -105,6 +105,9 @@ No shared JWT secret is required for username/group mode. Leave
 `FORWARD_USER_INFO_HEADER_JWT_SECRET` unset and Authentication **None**.
 If `X-OpenWebUI-User-Jwt` or `Authorization` is supplied, Sauron validates
 that credential; invalid or expired tokens never fall back to unsigned headers.
+The one exception is the trial period of [single sign-on](single-sign-on.md#chats-in-open-webui):
+until you require the person's own sign-in, Sauron only counts the tokens of company
+accounts, and the username and group headers decide.
 
 ### What Sauron does with that request
 
@@ -161,8 +164,9 @@ The same Sauron application-key management used by the REST API applies here.
 A DB-backed, dedicated OpenWebUI application key is preferred because it can be
 revoked and its use is recorded.
 
-Changing `MCP_ENABLED` or `MCP_PATH` requires a Sauron restart because the MCP
-ASGI application is mounted during process startup.
+The interface can be switched off and moved to another path under **Settings → System**
+while Sauron runs. Calls that have begun are still answered. Enter the new address in
+OpenWebUI afterwards.
 
 ## 2. Configure OpenWebUI identity forwarding
 

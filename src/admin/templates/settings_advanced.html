@@ -2,7 +2,7 @@
 {% import "macros.html" as ui %}
 {% block title %}All settings - Sauron{% endblock %}
 {% block settings_content %}
-{% call ui.head("All settings", "Every setting there is. Some only take effect after Sauron is restarted; they say so.") %}{% endcall %}
+{% call ui.head("All settings", "Every setting there is. What you save counts at once.") %}{% endcall %}
 <form hx-post="/admin/api/settings" hx-target="#save-status">
   <input type="hidden" name="keep_blank_secrets" value="true">
   {% for group, fields in catalog.items() %}

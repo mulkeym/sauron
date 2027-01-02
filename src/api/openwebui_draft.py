@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+from src.branding import branded
 from src.citations import numbered_citations
 
 NOTICE = "*This is a draft. Sauron has not checked it yet. The checked answer appears below when it's ready.*\n\n"
@@ -56,7 +57,7 @@ class Draft:
         if text is None:
             self._start()
             again, self.showed = self.showed, False
-            return AGAIN if again else ""
+            return branded(AGAIN) if again else ""
         self.buffer += text
         return self._ready(final=False)
 

@@ -31,15 +31,9 @@ def desk(shelf, monkeypatch):  # noqa: F811
     shelf.submit = submit
 
     async def work():
-        shelf.queue._queue = asyncio.Queue()
-        for job in reversed(shelf.queue.list_jobs()):
-            if job.step == IngestStep.QUEUED:
-                shelf.queue._queue.put_nowait(job.job_id)
-        worker = asyncio.create_task(shelf.queue._worker_loop(shelf.vectors, shelf.store))
-        await asyncio.wait_for(shelf.queue._queue.join(), 60)
-        worker.cancel()
-        await asyncio.gather(worker, return_exceptions=True)
-        shelf.queue._queue = None
+        await shelf.queue.start_worker(shelf.vectors, shelf.store)
+        await asyncio.wait_for(shelf.queue._workers.queue.join(), 60)
+        await shelf.queue.stop_worker()
     shelf.work = work
 
     async def kept():

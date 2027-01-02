@@ -339,7 +339,7 @@ async def test_http_authorization_and_admin_page(tmp_path, figures_root, monkeyp
     from src.auth.jwt import create_token
     from src.auth.models import UserContext
     from src.api import routes_ingest
-    from src.admin import routes as admin
+    from tests.panel import sign_in
     ms, record = await populated(tmp_path)
     monkeypatch.setattr(routes_ingest, "_metadata_store", ms)
     path = f"/api/v1/documents/doc-1/figures/{record.figure_id}/content"
@@ -356,7 +356,7 @@ async def test_http_authorization_and_admin_page(tmp_path, figures_root, monkeyp
             denied = create_token("finance", ["finance"])
             assert (await client.get(path, headers={"X-API-Key": "test-key-1", "Authorization": "Bearer " + denied})).status_code == 404
             assert (await client.get('/admin/api/figure-documents/doc-1/figures/' + record.figure_id + '/content')).status_code == 401
-            monkeypatch.setattr(admin, "_is_authenticated", lambda _: True)
+            sign_in(client)
             page = await client.get('/admin/diagrams')
             assert page.status_code == 200
             assert 'diagram-search' in page.text

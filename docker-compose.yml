@@ -84,10 +84,32 @@ services:
       - LANCEDB_TABLE_NAME=${LANCEDB_TABLE_NAME:-chunks}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-change-me-in-production}
       - API_KEYS=${API_KEYS:-}
+      # The emergency account of the control panel. Without a password, a new installation makes one and writes it
+      # to its log once. What is saved in the control panel wins, here and for everything about signing in.
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      # Single sign-on, if it isn't set up in the control panel: docs/single-sign-on.md
+      - CONTROL_PANEL_ADDRESS=${CONTROL_PANEL_ADDRESS:-}
+      - SSO_ON=${SSO_ON:-}
+      - SSO_ADDRESS=${SSO_ADDRESS:-}
+      - SSO_CLIENT_ID=${SSO_CLIENT_ID:-}
+      - SSO_CLIENT_SECRET=${SSO_CLIENT_SECRET:-}
+      - SSO_NAME=${SSO_NAME:-}
+      - SSO_SCOPES=${SSO_SCOPES:-}
+      - SSO_CERTIFICATE_FILE=${SSO_CERTIFICATE_FILE:-}
+      - SSO_GROUPS_FIELD=${SSO_GROUPS_FIELD:-}
+      - SSO_GROUPS=${SSO_GROUPS:-}
+      - SSO_PANEL_GROUPS=${SSO_PANEL_GROUPS:-}
+      - SSO_PROGRAMS=${SSO_PROGRAMS:-}
+      - REQUIRE_OWN_SIGN_IN=${REQUIRE_OWN_SIGN_IN:-false}
       - SOURCE_ORIGINALS_DIR=${SOURCE_ORIGINALS_DIR:-}
       # Only if you use the control panel through a proxy that adds HTTPS: the proxy's IP address or network.
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
-      # What is saved in the control panel wins over these three.
+      # What is saved in the control panel wins over these seven.
+      - BRAND_NAME=${BRAND_NAME:-}
+      - BRAND_LINE=${BRAND_LINE:-}
+      - WIDGETS_ADDRESS=${WIDGETS_ADDRESS:-}
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
       - FIGURE_PUBLIC_BASE_URL=${FIGURE_PUBLIC_BASE_URL:-}
       - FIGURE_LINK_TTL_SECONDS=${FIGURE_LINK_TTL_SECONDS:-}
       - FIGURE_LINK_SIGNING_SECRET=${FIGURE_LINK_SIGNING_SECRET:-}

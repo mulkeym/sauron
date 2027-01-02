@@ -1,0 +1,23 @@
+{% import "macros.html" as ui %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sauron</title>
+{{ ui.tab_icon() }}
+<script src="/admin/static/theme.js"></script>
+<link rel="stylesheet" href="/admin/static/style.css">
+</head>
+<body class="message">
+<main>
+  {{ ui.eye(96) }}
+  <h1>SAURON</h1>
+  {% if ui.full_name() %}<p>{{ ui.full_name() }}</p>{% endif %}
+  <nav class="choices" aria-label="Where to go">
+    <a href="{{ my_documents_front() }}">{{ ui.icon("up") }}<strong>My documents</strong><span>Add, replace and delete the files that Sauron answers from</span></a>
+    <a href="/admin/">{{ ui.icon("gear") }}<strong>Control panel</strong><span>Settings, datasets and answer quality</span></a>
+  </nav>
+</main>
+</body>
+</html>

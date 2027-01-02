@@ -86,6 +86,117 @@ class PageAccess(Base):
     expires_at: Mapped[int] = mapped_column(index=True)
 
 
+class SignInService(Base):
+    """A service where people sign in with their company account. src/sso/store.py reads it."""
+    __tablename__ = "sign_in_services"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String, default="")  # on the button
+    state: Mapped[str] = mapped_column(String, default="new")  # new, on, off
+    connection: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)  # in use
+    draft: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)  # being set up or changed
+    environment: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)  # what variables said last
+    last_sign_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class CompanyGroup(Base):
+    """A group of a sign-in service that was seen or typed in, and what it gives. Whose it was isn't kept."""
+    __tablename__ = "company_groups"
+    __table_args__ = (UniqueConstraint("service_id", "value"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    service_id: Mapped[int] = mapped_column(index=True)
+    value: Mapped[str] = mapped_column(String)
+    label: Mapped[str] = mapped_column(String, default="")
+    gives: Mapped[list] = mapped_column(JSON, default=list)  # groups of Sauron
+    panel: Mapped[bool] = mapped_column(default=False)  # opens the control panel
+    ignored: Mapped[bool] = mapped_column(default=False)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class SignInBegun(Base):
+    """Somebody was sent to a service and isn't back yet."""
+    __tablename__ = "sign_ins_begun"
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    browser_hash: Mapped[str] = mapped_column(String(64))
+    service_id: Mapped[int]
+    place: Mapped[str] = mapped_column(String)  # panel, documents
+    purpose: Mapped[str] = mapped_column(String)  # sign-in, try
+    next: Mapped[str] = mapped_column(String, default="")
+    return_to: Mapped[str] = mapped_column(String)
+    nonce: Mapped[str] = mapped_column(String)
+    verifier: Mapped[str] = mapped_column(String)
+    expires_at: Mapped[int] = mapped_column(index=True)
+
+
+class SignedIn(Base):
+    """A session of the control panel, of "My documents" or of a chat widget. Its token is never kept."""
+    __tablename__ = "signed_in"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    place: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String, default="")
+    service_id: Mapped[int] = mapped_column(index=True)  # 0 = the emergency account
+    subject: Mapped[str] = mapped_column(String, default="")
+    # Not what they give, so that a changed mapping counts at once.
+    company_groups: Mapped[list] = mapped_column(JSON, default=list)
+    state: Mapped[str] = mapped_column(String, default="ok")  # why there are no groups: missing, too_many
+    expires_at: Mapped[int] = mapped_column(index=True)
+
+
+class Widget(Base):
+    """A chat for other websites."""
+    __tablename__ = "chat_widgets"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    slug: Mapped[str] = mapped_column(String, unique=True)  # in the code that people paste, so it never changes
+    name: Mapped[str] = mapped_column(String)
+    title: Mapped[str] = mapped_column(String)
+    greeting: Mapped[str] = mapped_column(String, default="")
+    questions: Mapped[list] = mapped_column(JSON, default=list)
+    datasets: Mapped[list] = mapped_column(JSON, default=list)  # the only ones it searches
+    who: Mapped[str] = mapped_column(String)  # signed, anyone
+    from_where: Mapped[str] = mapped_column(String)  # listed, anywhere: only for anyone
+    networks: Mapped[list] = mapped_column(JSON, default=list)
+    sites: Mapped[list] = mapped_column(JSON, default=list)  # that browsers show it on
+    per_person: Mapped[int] = mapped_column()  # questions in an hour
+    per_day: Mapped[int] = mapped_column()
+    at_once: Mapped[int] = mapped_column()
+    color: Mapped[str] = mapped_column(String)
+    picture: Mapped[str] = mapped_column(String)  # bubble, eye
+    corner: Mapped[str] = mapped_column(String)  # right, left
+    theme: Mapped[str] = mapped_column(String)  # device, light, dark
+    on: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class WidgetQuestion(Base):
+    """Counts for the limits of a widget. A day later it is deleted."""
+    __tablename__ = "widget_questions"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    widget_id: Mapped[int] = mapped_column(index=True)
+    person: Mapped[str] = mapped_column(String(64))  # a keyed hash
+    at: Mapped[int] = mapped_column(index=True)
+
+
+class AccessEvent(Base):
+    """Sign-ins, refused ones, and changes of who may do what. For the audit log."""
+    __tablename__ = "access_events"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+    who: Mapped[str] = mapped_column(String, default="")
+    what: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)  # in, refused, change
+
+
+class QuestionPerson(Base):
+    """Who asks through Open WebUI, and whether their own sign-in comes with the questions."""
+    __tablename__ = "question_people"
+    name: Mapped[str] = mapped_column(String, primary_key=True)
+    with_own_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    without_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    programs: Mapped[list] = mapped_column(JSON, default=list)  # for which the sign-in was made
+    service_id: Mapped[int | None] = mapped_column(nullable=True)  # where these programs can be accepted
+    problem: Mapped[str] = mapped_column(String, default="")
+
+
 class Dataset(Base):
     __tablename__ = "datasets"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)

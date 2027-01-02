@@ -2,6 +2,8 @@
 import re
 from types import SimpleNamespace
 
+import pytest
+
 from tests.test_admin.test_overview import panel  # noqa: F401  (a fixture)
 from tests.test_admin.test_pages_without_internet_browser import _open_graph, open_page  # noqa: F401  (a fixture)
 
@@ -125,7 +127,7 @@ def test_names_in_the_graph_are_text(open_page):
     assert page.locator("#detail-title").inner_text() == HOSTILE
     assert page.locator("#detail-table tbody").inner_text().split("\t") == ["Router", HOSTILE]
     assert HOSTILE in page.locator("#graph-tip").inner_text()
-    assert page.locator("img").count() == 0 and page.title() == "Knowledge graph - Sauron"
+    assert page.locator('img:not([src^="/admin/static/eye.svg"])').count() == 0 and page.title() == "Knowledge graph - Sauron"
     assert errors == []
 
 
@@ -141,6 +143,22 @@ def test_a_browser_without_3d_graphics_still_gets_the_names(open_page):
     assert page.get_by_role("cell", name="Router").is_visible()
     page.select_option("#kg-renderer", "3d")
     assert "can't draw" in page.locator("#graph-status").inner_text() and errors == []
+
+
+@pytest.mark.parametrize("slow", [(), ("vendor/3d-force-graph.min.js", "vendor/cosmos-graph.min.js")], ids=["", "before_the_drawing_libraries_are_there"])
+def test_only_incomplete_documents_are_built_again(open_page, slow):
+    asked = []
+    lacking = [({"filename": HOSTILE}, {"missing": 2, "parts": 6, "reason": HOSTILE}), ({"filename": "b.pdf"}, {"missing": 4, "parts": 4, "reason": ""})]
+    page, _, errors = open_page(
+        "knowledge_graph.html", entities=[], relationships=[], personas=[], datasets=[], lacking=lacking, slow=slow,
+        answers={"/admin/api/knowledge-graph/rebuild?only=incomplete": lambda: asked.append("incomplete") or {"json": {"queued": 2, "job_ids": ["1", "2"]}},
+                 "/admin/api/knowledge-graph/rebuild": lambda: {"json": {"running": bool(asked), "jobs": [
+                     {"filename": "b.pdf", "status": "queued", "error": "", "progress": "", "warnings": []}] if asked else []}}})
+    assert page.locator("tbody tr", has_text="2 of 6 parts").count() == 1 and page.locator("tbody tr", has_text="All of it").count() == 1
+    page.get_by_role("button", name="Complete them").click()
+    page.locator("#kg-complete-message", has_text="0 of 1 documents are done.").wait_for()
+    assert asked == ["incomplete"]
+    assert page.locator("#kg-rebuild-button").is_disabled() and page.locator("#kg-complete-button").is_disabled() and errors == []
 
 
 def _backups(open_page, asked, **answers):
@@ -175,7 +193,7 @@ def test_what_was_typed_survives_the_end_of_a_session(open_page):
     assert not box.is_visible() and page.url.endswith("/admin/page"), "said once, and what is typed on the page stays"
     page.get_by_role("button", name="Look for them").click()
     box.wait_for()
-    page.context.route("**/admin/login", lambda route: route.fulfill(**_html("Sign in here")))
+    page.context.route("**/admin/", lambda route: route.fulfill(**_html("Sign in here")))
     with page.context.expect_page() as other:
         box.get_by_role("button", name="Sign in").click()
     other.value.get_by_text("Sign in here").wait_for()

@@ -6,7 +6,7 @@
     <p>Moving it changes nobody's access.</p>
     {% endif %}
     {% if back %}
-    <p class="warn">{{ source.name }} is off. After the move, answers can use it again, for {{ groups | join(", ") or "nobody" }}.</p>
+    <p class="warn">{{ source.name }} is off. After the move, answers can use it again, for {{ groups|named|join(", ") or "nobody" }}.</p>
     {% endif %}
     {% if dataset and not dataset.active %}
     <p class="warn">{{ dataset.name }} is off, so answers won't use this document until you turn {{ dataset.name }} on.</p>

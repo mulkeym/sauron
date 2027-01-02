@@ -3,7 +3,7 @@
 {% block title %}Playground - Sauron{% endblock %}
 {% block content %}
 {% call ui.head("Playground", "Ask as someone else would, and see how the answer comes about.") %}{% endcall %}
-{% if uncovered_groups %}<div class="note gap-after"><strong>No persona has the groups {{ uncovered_groups|join(", ") }}</strong>Give them to one under <a href="/admin/settings/security#personas">Settings, Security</a>, or choose “Other groups” here.</div>{% endif %}
+{% if uncovered_groups and personas %}<div class="note gap-after"><strong>No persona has the groups {{ uncovered_groups|join(", ") }}</strong>Give them to one under <a href="/admin/settings/security#personas">Settings, Security</a>, or choose “Other groups” here.</div>{% endif %}
 <form id="play-form" class="stack ask">
   <div class="f"><label for="play_question">Question</label><textarea id="play_question" name="question" rows="3" required placeholder="How do we add a new branch site?"></textarea></div>
   <div class="fields">

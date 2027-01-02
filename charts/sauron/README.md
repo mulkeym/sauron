@@ -4,6 +4,8 @@ Deploy [SAURON](https://github.com/mulkeym/sauron) (API + Admin UI + native MCP)
 
 This chart is designed for **self-hosted, air-gapped** clusters that pull images from **on-prem Harbor**.
 
+**On a Rancher cluster (RKE2 or K3s), follow [the step-by-step guide](../../docs/rancher.md)** with [`values-rancher.yaml`](values-rancher.yaml).
+
 ## Chart location (for “Helm repo URL”)
 
 If your platform asks for a **Helm / help repo URL**, point it at this GitHub repository and chart path:
@@ -105,8 +107,7 @@ helm upgrade --install sauron ./charts/sauron \
   --set image.repository=library/sauron \
   --set image.tag=1.0.0 \
   --set config.vllmBaseUrl=http://vllm:8000/v1 \
-  --set secrets.jwtSecretKey="$(openssl rand -hex 32)" \
-  --set secrets.adminPassword='change-me'
+  --set secrets.adminPassword='<a strong password for the emergency account>'
 ```
 
 ### Air-gapped production-style
@@ -154,8 +155,10 @@ helm upgrade --install sauron ./charts/sauron \
 | `config.vllmBaseUrl` | OpenAI-compatible LLM base URL |
 | `config.embeddingMode` | `local` (default, offline) or `api` |
 | `config.mcpEnabled` / `mcpPath` / `mcpStatelessHttp` | Native MCP mount configuration |
-| `persistence.*` | PVC for LanceDB + SQLite + DuckDB |
-| `secrets.*` / `secrets.existingSecret` | JWT, API keys, admin password, OpenWebUI identity secret |
+| `config.proxyNetwork` | Network from which the cluster's entry point connects, such as `10.42.0.0/16`. Needed to tell visitors apart |
+| `trustedCertificates.configMap` | ConfigMap with the certificates of your own authority (`ca.crt`) |
+| `persistence.*` | PVC for LanceDB + SQLite + DuckDB. `persistence.keep` (on) leaves it when the chart is uninstalled |
+| `secrets.*` / `secrets.existingSecret` | JWT, API keys, password of the emergency account, OpenWebUI identity secret |
 | `api.enabled` / `config.mcpEnabled` | Toggle the API container or its mounted MCP endpoint |
 | `ingress.*` | Optional external access |
 
@@ -175,6 +178,28 @@ kubectl exec -n sauron deploy/sauron -c api -- python -c "import urllib.request;
 `/api/health` also remains available with an `X-API-Key` header. Update custom
 HTTP probes that still call it anonymously. API keys are empty by default;
 configure a unique bootstrap key or create application keys after admin login.
+
+## Signing in
+
+Without `secrets.adminPassword`, a new installation makes a password for the emergency account `admin` and writes it to its log once:
+
+```bash
+kubectl logs -n sauron deploy/sauron -c api | grep "new installation"
+```
+
+To have people sign in with their company account, set it up in the control panel, or with variables: `SSO_CLIENT_SECRET` in `secrets.extra` or your own Secret, the others in `config.extraEnv`. See [single sign-on](../../docs/single-sign-on.md#set-it-up-with-variables).
+
+```yaml
+config:
+  extraEnv:
+    SSO_ON: "true"
+    SSO_ADDRESS: https://login.example.org/realms/company
+    SSO_CLIENT_ID: sauron
+    SSO_NAME: Keycloak
+    SSO_GROUPS: '{"/network": ["network"]}'
+    SSO_PANEL_GROUPS: '["/sauron-admins"]'
+    CONTROL_PANEL_ADDRESS: https://sauron.example.org
+```
 
 ## Run:ai notes
 
@@ -240,16 +265,16 @@ If your platform prefers an OCI Helm chart in Harbor rather than a Git URL:
 
 ```bash
 helm package ./charts/sauron
-helm push sauron-0.2.0.tgz oci://harbor.example.local/helm-charts
+helm push sauron-0.3.0.tgz oci://harbor.example.local/helm-charts
 # Install:
-helm upgrade --install sauron oci://harbor.example.local/helm-charts/sauron --version 0.2.0
+helm upgrade --install sauron oci://harbor.example.local/helm-charts/sauron --version 0.3.0
 ```
 
 ## Uninstall
 
 ```bash
 helm uninstall sauron -n sauron
-# PVC is retained by default Kubernetes behavior only if you used retain policies;
-# delete the PVC explicitly if you want to wipe data:
+# The volume with all documents stays, unless you set persistence.keep to false.
+# Installing again with the same name uses it again. To delete the documents for good:
 # kubectl -n sauron delete pvc -l app.kubernetes.io/instance=sauron
 ```

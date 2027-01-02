@@ -31,7 +31,7 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 /* Datasets */
 .rail { background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 20px 12px 12px; min-height: 0; }
 .rail h1 { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 650; letter-spacing: -.01em; padding: 0 10px 18px; }
-.rail h1 img { position: relative; top: -4px; } /* the pupil level with the name */
+.rail h1 img[src*="eye.svg"] { position: relative; top: -4px; } /* the pupil level with the name */
 .rail h2 { font-size: 13px; font-weight: 500; color: var(--muted); padding: 0 10px 6px; }
 .sets { list-style: none; padding: 0; overflow: auto; flex: 1; }
 .sets button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; text-align: left; }
@@ -41,7 +41,7 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .who { border-top: 1px solid var(--line); padding: 12px 10px 0; display: flex; align-items: center; gap: 8px; }
 .who strong { display: block; font-weight: 600; }
 .who span { color: var(--muted); font-size: 13px; }
-.who button { margin-left: auto; }
+.who button { margin-left: auto; } .who .link { display: block; margin: 3px 0 0; font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; } .who .link[hidden] { display: none; }
 .square { width: 34px; height: 34px; display: inline-grid; place-items: center; border-radius: 8px; color: var(--muted); }
 .square:hover { background: var(--hover); color: var(--ink); }
 
@@ -52,7 +52,7 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .head p { color: var(--muted); margin-top: 5px; max-width: 70ch; }
 .head p b { color: var(--ink); font-weight: 600; }
 .head .main { margin-left: auto; }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); font-weight: 550; white-space: nowrap; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); color: var(--ink); font-weight: 550; white-space: nowrap; }
 .btn:hover { background: var(--hover); }
 .btn.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); padding: 0 16px; }
 .btn.main:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
@@ -130,7 +130,7 @@ td.c-size, th.c-size { text-align: right; } td.c-more { padding: 0 6px 0 0; text
 .details p { color: var(--muted); }
 .cut { margin: 20px 28px 0; }
 .note { border-radius: 10px; padding: 12px 14px; background: var(--warn-soft); color: var(--warn); }
-.note.bad { background: var(--bad-soft); color: var(--bad); }
+.note.bad { background: var(--bad-soft); color: var(--bad); } .head .note { margin-top: 8px; color: var(--warn); }
 .note strong { display: block; font-weight: 600; margin-bottom: 2px; }
 .note button { display: block; margin-top: 8px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .notes { display: grid; gap: 10px; }
@@ -171,8 +171,8 @@ dialog .row { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8p
   .details { position: fixed; inset: 0 0 0 auto; width: min(400px, 100vw); background: var(--ground); box-shadow: var(--lift); z-index: 10; }
 }
 @media (max-width: 860px) {
-  .app, .app.with-details { grid-template-columns: minmax(0, 1fr); }
-  .rail { display: none; }
+  .app, .app.with-details { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .rail { display: contents; } .rail > :not(.who) { display: none; } .who { order: 1; padding: 10px 16px; min-width: 0; } .who > div { min-width: 0; } .who strong { overflow-wrap: anywhere; }
   .sets-small { display: flex; align-items: center; gap: 10px; padding: 14px 16px 0; } .sets-small select { flex: 1; min-width: 0; height: 40px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); padding: 0 10px; font-weight: 600; }
   .head { padding: 16px 16px 0; flex-direction: column; gap: 14px; } .head .main { margin: 0; width: 100%; } .head h2 { display: none; } .head p { margin: 0; }
   .tools { flex-wrap: wrap; padding: 14px 16px 8px; } .find { flex: 1 1 100%; } .tabs { overflow-x: auto; } .tabs button { white-space: nowrap; padding: 0 10px; }
@@ -188,7 +188,8 @@ dialog .row { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8p
 
 /* Before the page opens, and when it can't */
 .message { display: grid; place-items: center; padding: 24px; }
-.message main { max-width: 420px; } .message img { display: block; margin: 0 0 12px -4px; }
+.message main { max-width: 420px; } .message img { display: block; margin-bottom: 12px; } .message img[src*="eye.svg"] { margin-left: -4px; }
 .message h1 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; margin-bottom: 10px; }
 .message p { color: var(--muted); font-size: 15px; } .message p b { color: var(--ink); font-weight: 600; }
 .message .btn { margin-top: 22px; height: 42px; padding: 0 22px; }
+.message .ways { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; } .message .ways .btn { margin: 0; text-decoration: none; } .message .under { margin-top: 24px; font-size: 13px; } .message .note { margin-top: 18px; overflow-wrap: anywhere; }
